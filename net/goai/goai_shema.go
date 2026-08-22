@@ -218,7 +218,11 @@ func (oai *OpenApiV3) structToSchema(object any) (*Schema, error) {
 
 				if value, ok := strings.CutPrefix(rule, validationRuleKeyForMaxLength); ok {
 					maxlength := gconv.Uint64(value)
-					ref.Value.MaxLength = &maxlength
+					if ref.Value.Type == TypeArray {
+						ref.Value.MaxItems = &maxlength
+					} else {
+						ref.Value.MaxLength = &maxlength
+					}
 				}
 
 				if value, ok := strings.CutPrefix(rule, validationRuleKeyForMin); ok {
@@ -230,16 +234,25 @@ func (oai *OpenApiV3) structToSchema(object any) (*Schema, error) {
 
 				if value, ok := strings.CutPrefix(rule, validationRuleKeyForMinLength); ok {
 					minlength := gconv.Uint64(value)
-					ref.Value.MinLength = minlength
+					if ref.Value.Type == TypeArray {
+						ref.Value.MinItems = minlength
+					} else {
+						ref.Value.MinLength = minlength
+					}
 				}
 
 				if value, ok := strings.CutPrefix(rule, validationRuleKeyForLength); ok {
 					lengthRule := gstr.Split(value, ",")
 					if len(lengthRule) == 2 {
 						minlength := gconv.Uint64(lengthRule[0])
-						ref.Value.MinLength = minlength
 						maxlength := gconv.Uint64(lengthRule[1])
-						ref.Value.MaxLength = &maxlength
+						if ref.Value.Type == TypeArray {
+							ref.Value.MinItems = minlength
+							ref.Value.MaxItems = &maxlength
+						} else {
+							ref.Value.MinLength = minlength
+							ref.Value.MaxLength = &maxlength
+						}
 					}
 				}
 
