@@ -4,11 +4,6 @@
 // If a copy of the MIT was not distributed with this file,
 // You can obtain one at https://github.com/gogf/gf.
 //
-// This file documents the known behavior of pointer slice element converting that is
-// reported in the review of the "bind struct pointer slice elements by value type" change.
-// The cases below intentionally assert the current behavior instead of the expected one,
-// so that any future fix has to update these assertions explicitly.
-
 package gconv_test
 
 import (
@@ -29,27 +24,20 @@ type Duration int64
 // built-in "Time"/"time.Time" case in doConvert.
 type Time int64
 
-// TestStructPointerSliceRawMessageStringInput documents how json.RawMessage pointer
-// elements are encoded when the input element is a raw JSON string.
-//
-// Known issue: the element type name is resolved to "json.RawMessage", which routes the
-// converting through doConvert's json.Marshal case. The original JSON text is therefore
-// re-encoded into a JSON string instead of being passed through to UnmarshalJSON.
 func TestStructPointerSliceRawMessageStringInput(t *testing.T) {
 	input := map[string]any{
 		"Values": []string{`{"a":1}`, `2`},
 	}
 	gtest.C(t, func(t *gtest.T) {
-		// Pointer elements: raw JSON text is wrapped into a JSON string.
 		var target struct{ Values []*json.RawMessage }
 		err := gconv.NewConverter().Struct(input, &target)
 		t.AssertNil(err)
 		t.Assert(len(target.Values), 2)
-		t.Assert(string(*target.Values[0]), `"{\"a\":1}"`)
-		t.Assert(string(*target.Values[1]), `"2"`)
+		t.Assert(string(*target.Values[0]), `{"a":1}`)
+		t.Assert(string(*target.Values[1]), `2`)
 	})
 	gtest.C(t, func(t *gtest.T) {
-		// Value elements behave exactly the same, which is the consistency this change brings.
+		// Value elements retain their existing JSON encoding.
 		var target struct{ Values []json.RawMessage }
 		err := gconv.NewConverter().Struct(input, &target)
 		t.AssertNil(err)
@@ -81,38 +69,33 @@ func TestStructPointerSliceRawMessageObjectInput(t *testing.T) {
 	})
 }
 
-// TestStructPointerSliceCustomNamedTypeCollision documents that user-defined named types
-// which collide with a doConvert case name cannot be converted.
-//
-// Known issue: elem.Type().Name() yields "Duration"/"Time" without a package path, so the
-// converting returns a time.Duration/time.Time value that cannot be assigned to the
-// user-defined target type. Non-pointer elements already behaved this way before the change.
 func TestStructPointerSliceCustomNamedTypeCollision(t *testing.T) {
 	gtest.C(t, func(t *gtest.T) {
-		// Pointer elements: used to work through the "*gf_test.Duration" default path.
 		var target struct{ Values []*Duration }
 		err := gconv.NewConverter().Struct(map[string]any{"Values": []any{100, 200}}, &target)
-		t.AssertNE(err, nil)
-		t.Assert(len(target.Values), 0)
-	})
-	gtest.C(t, func(t *gtest.T) {
-		// Value elements: same failure, which is a pre-existing issue.
-		var target struct{ Values []Duration }
-		err := gconv.NewConverter().Struct(map[string]any{"Values": []any{100, 200}}, &target)
-		t.AssertNE(err, nil)
-		t.Assert(len(target.Values), 0)
+		t.AssertNil(err)
+		t.Assert(len(target.Values), 2)
+		t.Assert(*target.Values[0], Duration(100))
+		t.Assert(*target.Values[1], Duration(200))
 	})
 	gtest.C(t, func(t *gtest.T) {
 		var target struct{ Values []*Time }
-		err := gconv.NewConverter().Struct(map[string]any{"Values": []any{100}}, &target)
-		t.AssertNE(err, nil)
-		t.Assert(len(target.Values), 0)
+		err := gconv.NewConverter().Struct(map[string]any{"Values": 100}, &target)
+		t.AssertNil(err)
+		t.Assert(len(target.Values), 1)
+		t.Assert(*target.Values[0], Time(100))
 	})
+}
+
+func TestStructPointerSliceRawMessageBytesInput(t *testing.T) {
 	gtest.C(t, func(t *gtest.T) {
-		var target struct{ Values []Time }
-		err := gconv.NewConverter().Struct(map[string]any{"Values": []any{100}}, &target)
-		t.AssertNE(err, nil)
-		t.Assert(len(target.Values), 0)
+		var target struct{ Values []*json.RawMessage }
+		err := gconv.NewConverter().Struct(map[string]any{
+			"Values": [][]byte{[]byte(`{"a": 1}`)},
+		}, &target)
+		t.AssertNil(err)
+		t.Assert(len(target.Values), 1)
+		t.Assert(string(*target.Values[0]), `{"a": 1}`)
 	})
 }
 
