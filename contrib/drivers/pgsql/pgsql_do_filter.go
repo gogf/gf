@@ -29,11 +29,17 @@ func (d *Driver) DoFilter(
 		return "", nil, err
 	}
 	// Handle pgsql jsonb feature support, which contains place-holder char '?'.
+	// The jsonb existence operators `?`, `?|`, `?&` and `&?` may follow a
+	// `::jsonb` cast and were converted to `$n` by the step above, so they must
+	// be restored to `?`. Only whitespace, `)` and `&` (the prefix of `&?`) are
+	// allowed between the cast and the placeholder. A comma or comparison
+	// operator there means the `$n` is a genuine bound parameter (e.g.
+	// `'{}'::jsonb, ?` or `data::jsonb = ?`), which must stay as `$n`.
 	// Refer:
 	// https://github.com/gogf/gf/issues/1537
 	// https://www.postgresql.org/docs/12/functions-json.html
 	newSql, err = gregex.ReplaceStringFuncMatch(
-		`(::jsonb([^\w\d]*)\$\d)`,
+		`(::jsonb([\s)&]*)\$\d)`,
 		newSql,
 		func(match []string) string {
 			return fmt.Sprintf(`::jsonb%s?`, match[2])

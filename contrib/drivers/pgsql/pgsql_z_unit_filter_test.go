@@ -131,6 +131,47 @@ func Test_DoFilter_JsonbOperator(t *testing.T) {
 	})
 }
 
+// Test_DoFilter_JsonbCastParameter tests that a real bound parameter following
+// a `::jsonb` cast is not mistaken for the jsonb `?` operator.
+func Test_DoFilter_JsonbCastParameter(t *testing.T) {
+	var (
+		ctx    = gctx.New()
+		driver = pgsql.Driver{}
+	)
+
+	gtest.C(t, func(t *gtest.T) {
+		// `'{}'::jsonb` followed by a comma and a bound parameter.
+		sql := "SELECT '{}'::jsonb, ?::text"
+		newSql, _, err := driver.DoFilter(ctx, nil, sql, nil)
+		t.AssertNil(err)
+		t.Assert(newSql, "SELECT '{}'::jsonb, $1::text")
+	})
+
+	gtest.C(t, func(t *gtest.T) {
+		// Multiple parameters with a jsonb cast literal in between.
+		sql := "INSERT INTO t (id, data) VALUES (?, '{}'::jsonb, ?)"
+		newSql, _, err := driver.DoFilter(ctx, nil, sql, nil)
+		t.AssertNil(err)
+		t.Assert(newSql, "INSERT INTO t (id, data) VALUES ($1, '{}'::jsonb, $2)")
+	})
+
+	gtest.C(t, func(t *gtest.T) {
+		// A comparison operator after the cast, followed by a bound parameter.
+		sql := "SELECT * FROM t WHERE data::jsonb = ?"
+		newSql, _, err := driver.DoFilter(ctx, nil, sql, nil)
+		t.AssertNil(err)
+		t.Assert(newSql, "SELECT * FROM t WHERE data::jsonb = $1")
+	})
+
+	gtest.C(t, func(t *gtest.T) {
+		// The jsonb operators themselves are still restored correctly.
+		sql := "SELECT * FROM t WHERE COALESCE((data)::jsonb, '{}'::jsonb) ?| ?"
+		newSql, _, err := driver.DoFilter(ctx, nil, sql, nil)
+		t.AssertNil(err)
+		t.Assert(newSql, "SELECT * FROM t WHERE COALESCE((data)::jsonb, '{}'::jsonb) ?| $2")
+	})
+}
+
 // Test_DoFilter_ComplexQuery tests complex queries with multiple features
 func Test_DoFilter_ComplexQuery(t *testing.T) {
 	var (
