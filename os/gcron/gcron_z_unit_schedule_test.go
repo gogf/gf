@@ -67,6 +67,8 @@ func TestPattern_ValueOutOfRange(t *testing.T) {
 			"70/5 * * * * *",
 			"0,61 * * * * *",
 			"# 60 * * * *",
+			"10-5 * * * * *",
+			"* * * * * Mon-Sun",
 		} {
 			s, err := newSchedule(spec)
 			t.AssertNE(err, nil)

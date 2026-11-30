@@ -251,9 +251,9 @@ func parsePatternItem(
 				rangeMax = number
 			}
 		}
-		// A value out of the field range never meets any time,
-		// so the job would be accepted but never run.
-		if rangeMin < min || rangeMin > max || rangeMax < min || rangeMax > max {
+		// A value out of the field range, or a reversed range like 10-5,
+		// never meets any time, so the job would be accepted but never run.
+		if rangeMin < min || rangeMax > max || rangeMin > rangeMax {
 			return nil, gerror.NewCodef(
 				gcode.CodeInvalidParameter, `invalid pattern item: "%s"`, itemElem,
 			)
