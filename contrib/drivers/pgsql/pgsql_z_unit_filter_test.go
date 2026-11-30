@@ -123,6 +123,33 @@ func Test_DoFilter_JsonbOperator(t *testing.T) {
 	})
 
 	gtest.C(t, func(t *gtest.T) {
+		// Test jsonb @? jsonpath existence operator: its leading `?` becomes
+		// $1 first and is restored, leaving the bound parameter as $2.
+		sql := "SELECT * FROM users WHERE (data)::jsonb @? ?"
+		newSql, _, err := driver.DoFilter(ctx, nil, sql, nil)
+		t.AssertNil(err)
+		t.Assert(newSql, "SELECT * FROM users WHERE (data)::jsonb @? $2")
+	})
+
+	gtest.C(t, func(t *gtest.T) {
+		// `@@` is not the `@?` operator, so the following `?` stays a real bound parameter.
+		sql := "SELECT * FROM users WHERE data::jsonb @@ ?"
+		newSql, _, err := driver.DoFilter(ctx, nil, sql, nil)
+		t.AssertNil(err)
+		t.Assert(newSql, "SELECT * FROM users WHERE data::jsonb @@ $1")
+	})
+
+	gtest.C(t, func(t *gtest.T) {
+		// The `@?` operator placeholder can have more than one digit: with nine
+		// earlier parameters it becomes $10 and is restored, while the real
+		// bound parameter $11 must be kept.
+		sql := "SELECT * FROM t WHERE a=? AND b=? AND c=? AND d=? AND e=? AND f=? AND g=? AND h=? AND i=? AND (data)::jsonb @? ?"
+		newSql, _, err := driver.DoFilter(ctx, nil, sql, nil)
+		t.AssertNil(err)
+		t.Assert(newSql, "SELECT * FROM t WHERE a=$1 AND b=$2 AND c=$3 AND d=$4 AND e=$5 AND f=$6 AND g=$7 AND h=$8 AND i=$9 AND (data)::jsonb @? $11")
+	})
+
+	gtest.C(t, func(t *gtest.T) {
 		// Test combination of jsonb and regular placeholders
 		sql := "SELECT * FROM users WHERE id = ? AND (data)::jsonb ?| ?"
 		newSql, _, err := driver.DoFilter(ctx, nil, sql, nil)

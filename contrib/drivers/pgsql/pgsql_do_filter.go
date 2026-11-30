@@ -39,10 +39,24 @@ func (d *Driver) DoFilter(
 	// https://github.com/gogf/gf/issues/1537
 	// https://www.postgresql.org/docs/12/functions-json.html
 	newSql, err = gregex.ReplaceStringFuncMatch(
-		`(::jsonb([\s)&]*)\$\d)`,
+		`(::jsonb([\s)&]*)\$\d+)`,
 		newSql,
 		func(match []string) string {
 			return fmt.Sprintf(`::jsonb%s?`, match[2])
+		},
+	)
+	if err != nil {
+		return "", nil, err
+	}
+	// Restore the `@?` jsonpath existence operator: the leading `?` was
+	// converted to `$n` above, leaving `@$n`. Accept exactly one `@` between
+	// the cast and the placeholder so that `@@` and `@>` keep their real
+	// bound parameter.
+	newSql, err = gregex.ReplaceStringFuncMatch(
+		`(::jsonb([\s)]*)@\$\d+)`,
+		newSql,
+		func(match []string) string {
+			return fmt.Sprintf(`::jsonb%s@?`, match[2])
 		},
 	)
 	if err != nil {
