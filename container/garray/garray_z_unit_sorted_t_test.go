@@ -9,6 +9,7 @@
 package garray_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -383,6 +384,16 @@ func TestSortedTArray_Clone_KeepsUnique(t *testing.T) {
 		array2 := array1.Clone()
 		array2.Add(2)
 		t.Assert(array2.Slice(), []int{1, 2, 2})
+	})
+	// The copy is sorted by the sorter of current array, not by the default one.
+	gtest.C(t, func(t *gtest.T) {
+		array1 := garray.NewSortedTArrayFrom([]int{1, 2, 3}, gutil.ComparatorT)
+		array1.SetSorter(func(values []int, comparator func(a, b int) int) {
+			slices.SortFunc(values, func(a, b int) int { return comparator(b, a) })
+		})
+		t.Assert(array1.Slice(), []int{3, 2, 1})
+		t.Assert(array1.Clone().Slice(), []int{3, 2, 1})
+		t.Assert(array1.DeepCopy().(*garray.SortedTArray[int]).Slice(), []int{3, 2, 1})
 	})
 }
 
