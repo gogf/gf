@@ -1168,6 +1168,28 @@ func Test_ListKVMap_MarshalJSON_Error(t *testing.T) {
 	})
 }
 
+func Test_ListKVMap_MarshalJSON_EscapeKeyAndError(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		m := gmap.NewListKVMap[string, int]()
+		m.Set(`a"b`, 1)
+		m.Set(`c\d`, 2)
+		b, err := json.Marshal(m)
+		t.AssertNil(err)
+		t.Assert(string(b), `{"a\"b":1,"c\\d":2}`)
+
+		n := gmap.NewListKVMap[string, int]()
+		t.AssertNil(json.Unmarshal(b, n))
+		t.Assert(n.Get(`a"b`), 1)
+		t.Assert(n.Get(`c\d`), 2)
+	})
+	gtest.C(t, func(t *gtest.T) {
+		m := gmap.NewListKVMap[string, any]()
+		m.Set("f", func() {})
+		_, err := m.MarshalJSON()
+		t.AssertNE(err, nil)
+	})
+}
+
 // Test empty map operations
 func Test_ListKVMap_EmptyMapOperations(t *testing.T) {
 	gtest.C(t, func(t *gtest.T) {
