@@ -10,6 +10,7 @@ import (
 	"math"
 	"reflect"
 	"strconv"
+	"strings"
 
 	"github.com/gogf/gf/v2/encoding/gbinary"
 	"github.com/gogf/gf/v2/errors/gcode"
@@ -129,6 +130,8 @@ func (c *Converter) Int64(anyInput any) (int64, error) {
 					return -v, nil
 				}
 				return v, nil
+			} else if isMinus && isMinInt64(s[2:], 16) {
+				return math.MinInt64, nil
 			}
 		}
 		// Decimal.
@@ -137,6 +140,8 @@ func (c *Converter) Int64(anyInput any) (int64, error) {
 				return -v, nil
 			}
 			return v, nil
+		} else if isMinus && isMinInt64(s, 10) {
+			return math.MinInt64, nil
 		}
 		// Float64.
 		valueInt64, err := c.Float64(s)
@@ -161,4 +166,14 @@ func (c *Converter) Int64(anyInput any) (int64, error) {
 		`unsupport value type for converting to int64: %v`,
 		reflect.TypeOf(anyInput),
 	)
+}
+
+// isMinInt64 reports whether s, the digits of a negative number, is the
+// absolute value of math.MinInt64. ParseInt cannot parse it without the sign.
+func isMinInt64(s string, base int) bool {
+	s = strings.TrimLeft(s, "0")
+	if base == 16 {
+		return s == "8000000000000000"
+	}
+	return s == "9223372036854775808"
 }
