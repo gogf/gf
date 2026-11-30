@@ -228,7 +228,7 @@ gh api repos/gogf/gf/releases/generate-notes -f tag_name=vX.Y.Z -f previous_tag_
 
 2. 按提交类型重新分组，格式对齐`v2.10.4`（参考`https://github.com/gogf/gf/releases/tag/v2.10.4`）：`## What's Changed`下依次放`## feat`、`## fix`、`## perf`、`## refactor`、`## test`、`## docs`、`## ci`、`## chore`，只保留实际出现的类型；每条沿用自动生成的单行`* <type>(<scope>): <subject> by @<author> in <PR 链接>`，不新增、不删除条目、不改写作者；发版自身的`chore(release): bump version to vX.Y.Z`照参考版本保留在`## chore`。
    组内排序：没有 scope 的条目（如`fix: update gf cli to vX.Y.Z`）排在该组最前，其余按 scope（包路径）字母序升序，同一个包的条目必须相邻，同包内按 PR 号升序。这样`encoding/gini`、`encoding/gjson`、`net/ghttp`、`os/gtime`等不会分散在列表各处。
-3. 同一份内容做成双语：英文块在前，末尾保留`**Full Changelog**`链接；用`---`分隔后写`# 更新说明`中文块，章节名用`## 新功能 feat`、`## 问题修复 fix`、`## 代码重构 refactor`、`## 测试 test`、`## 文档 docs`、`## CI`、`## 其他 chore`，每条只翻译描述，保留`类型(范围)：`前缀与`by @作者 in 链接`，末尾写`**完整变更**`链接。中英文条目数量必须一致。
+3. 同一份内容做成双语：英文块在前，末尾保留`**Full Changelog**`链接；用`---`分隔后写`# 更新说明`中文块，章节名依次用`## 新功能 feat`、`## 问题修复 fix`、`## 性能优化 perf`、`## 代码重构 refactor`、`## 测试 test`、`## 文档 docs`、`## CI`、`## 其他 chore`，与英文各章节一一对应，同样只保留实际出现的类型；每条只翻译描述，保留`类型(范围)：`前缀与`by @作者 in 链接`，末尾写`**完整变更**`链接。自动生成结果里出现`## New Contributors`时，英文侧保留该章节并放在`**Full Changelog**`之前，中文侧在`**完整变更**`之前写`## 新贡献者`，每条译为`* @<作者> 在 <PR 链接> 中完成了首次贡献`；没有首次贡献者时两侧都不写。中英文条目数量必须一致。
 4. 写入并核对：
 
 ```bash
@@ -240,7 +240,7 @@ gh release view vX.Y.Z -R gogf/gf --json body --jq '.body' | grep -E "^#|^\*\*"
 
 ### 10. 同步站点发布文档（可选）
 
-`gf-site`仓库可用时（默认与本仓库同级，例如`../gf-site`），把同一批变更整理成站点发布文档，分类口径与步骤 9 保持一致。
+`gf-site`仓库可用时（默认与本仓库同级，例如`../gf-site`），把同一批变更整理成站点发布文档。步骤 9 的按提交类型分组（`## feat`、`## fix` 等）只约束 GitHub Release 正文；站点文档沿用第 4 点的组件分节结构，不要套用步骤 9 的提交类型标题。
 
 1. 选择目录：补丁版本放在`docs/release/v<major>.<minor>.x/`（例如`docs/release/v2.10.x/`）；新子版本放在`docs/release/`根目录，命名为`v<major>.<minor> YYYY-MM-DD.md`。
 2. 文件名用`vX.Y.Z YYYY-MM-DD.md`，日期取正式发布日（与 Release 的`publishedAt`一致），不要写草稿日期。
