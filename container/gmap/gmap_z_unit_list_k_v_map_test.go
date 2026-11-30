@@ -596,6 +596,26 @@ func Test_ListKVMap_Clone(t *testing.T) {
 	})
 }
 
+func Test_ListKVMap_Clone_DeepCopy_KeepOrder(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		m := gmap.NewListKVMap[int, int]()
+		keys := make([]int, 0, 100)
+		for i := 100; i > 0; i-- {
+			m.Set(i, i)
+			keys = append(keys, i)
+		}
+		t.Assert(m.Clone().Keys(), keys)
+		t.Assert(m.DeepCopy().(*gmap.ListKVMap[int, int]).Keys(), keys)
+
+		lm := gmap.NewListMap()
+		for _, k := range keys {
+			lm.Set(k, k)
+		}
+		t.Assert(lm.Clone().Keys(), lm.Keys())
+		t.Assert(lm.DeepCopy().(*gmap.ListMap).Keys(), lm.Keys())
+	})
+}
+
 func Test_ListKVMap_Flip(t *testing.T) {
 	// Test with same type for key and value (string -> string)
 	gtest.C(t, func(t *gtest.T) {
