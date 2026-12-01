@@ -274,7 +274,7 @@ func promptDocMirror(choice *docWizardChoice, probes []DocMirrorProbe) error {
 	for _, probe := range reachable {
 		options = append(options, huh.NewOption(docMirrorOptionLabel(probe), probe.Prefix))
 	}
-	options = append(options, huh.NewOption("Custom URL...", docCustomProxyValue))
+	options = append(options, huh.NewOption("Custom proxy...", docCustomProxyValue))
 	value := reachable[0].Prefix
 	err := docRunForm(huh.NewForm(huh.NewGroup(
 		huh.NewSelect[string]().

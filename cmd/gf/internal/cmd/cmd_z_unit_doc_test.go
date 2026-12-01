@@ -11,12 +11,15 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -909,7 +912,7 @@ func Test_Doc_NewDocServer(t *testing.T) {
 		dir := gfile.Temp(guid.S())
 		defer gfile.RemoveAll(dir)
 		server := newDocServer(dir, 9090)
-		t.Assert(server.Addr, ":9090")
+		t.Assert(server.Addr, "127.0.0.1:9090")
 		t.AssertNE(server.Handler, nil)
 	})
 }
@@ -1632,4 +1635,153 @@ func Test_Doc_CleanURLHandler(t *testing.T) {
 		code, _ = request("/../../etc/passwd")
 		t.Assert(code, http.StatusNotFound)
 	})
+}
+
+func Test_Doc_CatalogPrefersVersionedBranch(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		for _, branches := range [][]string{
+			{"gh-pages-lite-zh", "gh-pages-lite-zh-2.10.x"},
+			{"gh-pages-lite-zh-2.10.x", "gh-pages-lite-zh"},
+		} {
+			catalog := newDocCatalog(parseDocBranches(branches))
+			entry, ok := catalog.entry(DocLanguageZH, DocVersionLatestID)
+			t.Assert(ok, true)
+			t.Assert(entry.Branch, "gh-pages-lite-zh-2.10.x")
+		}
+	})
+}
+
+func Test_Doc_DownloadResumeAfterInterruption(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		content := bytes.Repeat([]byte("resume-data"), 100)
+		var (
+			lock     sync.Mutex
+			requests int
+			gotRange string
+		)
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			lock.Lock()
+			requests++
+			current := requests
+			lock.Unlock()
+			w.Header().Set("ETag", `"etag-1"`)
+			if current == 1 {
+				w.Header().Set("Content-Length", strconv.Itoa(len(content)))
+				w.WriteHeader(http.StatusOK)
+				if _, err := w.Write(content[:300]); err != nil {
+					return
+				}
+				if flusher, ok := w.(http.Flusher); ok {
+					flusher.Flush()
+				}
+				if hijacker, ok := w.(http.Hijacker); ok {
+					conn, _, err := hijacker.Hijack()
+					if err != nil {
+						return
+					}
+					if err = conn.Close(); err != nil {
+						return
+					}
+				}
+				return
+			}
+
+			rangeHeader := r.Header.Get("Range")
+			lock.Lock()
+			gotRange = rangeHeader
+			lock.Unlock()
+			start := 0
+			if rangeHeader != "" {
+				rangeValue := strings.TrimPrefix(rangeHeader, "bytes=")
+				startValue := strings.SplitN(rangeValue, "-", 2)[0]
+				parsed, err := strconv.Atoi(startValue)
+				if err != nil {
+					http.Error(w, "invalid range", http.StatusBadRequest)
+					return
+				}
+				start = parsed
+			}
+			if start >= len(content) {
+				http.Error(w, "range out of bounds", http.StatusRequestedRangeNotSatisfiable)
+				return
+			}
+			w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, len(content)-1, len(content)))
+			w.Header().Set("Content-Length", strconv.Itoa(len(content)-start))
+			w.WriteHeader(http.StatusPartialContent)
+			if _, err := w.Write(content[start:]); err != nil {
+				return
+			}
+		}))
+		defer server.Close()
+
+		setting, base := newDocTestSetting(t, docResolved{
+			Language: DocLanguageZH,
+			Edition:  DocEditionLite,
+			Version:  "2.9.x",
+			Branch:   "gh-pages-lite-zh-2.9.x",
+		})
+		defer gfile.RemoveAll(base)
+		setting.DocURL = server.URL + "/docs.zip"
+
+		t.AssertNE(setting.downloadArchive(ctx), nil)
+		info, err := os.Stat(setting.DocPartFile)
+		t.AssertNil(err)
+		t.Assert(info.Size() > 0, true)
+		t.Assert(gfile.Exists(setting.DocMetaFile), true)
+
+		t.AssertNil(setting.downloadArchive(ctx))
+		lock.Lock()
+		t.Assert(gotRange, fmt.Sprintf("bytes=%d-", info.Size()))
+		lock.Unlock()
+		t.Assert(bytes.Equal(gfile.GetBytes(setting.DocZipFile), content), true)
+		t.Assert(gfile.Exists(setting.DocMetaFile), false)
+	})
+}
+
+func Test_Doc_ExtractCustomRootDir(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		setting, base := newDocTestSetting(t, docResolved{
+			Language: DocLanguageZH,
+			Edition:  DocEditionLite,
+			Version:  "2.9.x",
+			Branch:   "gh-pages-lite-zh-2.9.x",
+		})
+		defer gfile.RemoveAll(base)
+		t.AssertNil(gfile.PutBytes(
+			setting.DocZipFile, buildDocTestZip(t, "custom-docs-root"),
+		))
+
+		t.AssertNil(setting.extractArchive())
+		t.Assert(setting.DocsReady(), true)
+	})
+}
+
+func Test_Doc_IndexListWithSource(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		base := gfile.Temp(guid.S())
+		defer gfile.RemoveAll(base)
+		_, err := Doc.Index(ctx, cDocInput{
+			Path:   base,
+			List:   true,
+			Source: "https://internal.example/docs.zip",
+		})
+		t.AssertNE(err, nil)
+	})
+}
+
+func Test_Doc_LogProgressWriterIgnoresOutputError(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		writer := newDocLogProgressWriter(failingDocWriter{}, 10, 0)
+		n, err := writer.Write(bytes.Repeat([]byte("x"), 100))
+		t.AssertNil(err)
+		t.Assert(n, 100)
+	})
+}
+
+// failingDocWriter always fails writes, simulating a closed stdout.
+type failingDocWriter struct{}
+
+// Write implements io.Writer.
+func (failingDocWriter) Write(p []byte) (int, error) {
+	return 0, errors.New("closed")
 }

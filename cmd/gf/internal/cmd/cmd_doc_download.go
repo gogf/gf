@@ -335,6 +335,14 @@ func (d *DocSetting) downloadOnce(
 	if err != nil {
 		return false, gerror.Wrapf(err, "open documentation file %s", d.DocPartFile)
 	}
+	// Persist the validator before copying, otherwise an interrupted transfer
+	// leaves a part file without resume metadata and the next run restarts.
+	if err = d.writePartValidator(response); err != nil {
+		if closeErr := file.Close(); closeErr != nil {
+			return false, gerror.Wrap(closeErr, "close documentation file")
+		}
+		return false, err
+	}
 	progress, err := newDocProgressWriter(total, start)
 	if err != nil {
 		if closeErr := file.Close(); closeErr != nil {
@@ -356,11 +364,11 @@ func (d *DocSetting) downloadOnce(
 			return false, gerror.Wrap(err, "finish download progress")
 		}
 	}
-	if err = d.writePartValidator(response); err != nil {
-		return false, err
-	}
 	if err = os.Rename(d.DocPartFile, d.DocZipFile); err != nil {
 		return false, gerror.Wrapf(err, "save documentation archive %s", d.DocZipFile)
+	}
+	if err = gfile.RemoveAll(d.DocMetaFile); err != nil {
+		mlog.Print("Failed to remove resume metadata:", err)
 	}
 	return false, nil
 }
@@ -441,9 +449,13 @@ func (d *DocSetting) extractArchive() error {
 	}
 	sourceDir := filepath.Join(d.StagingDir, filepath.Base(d.DocDir))
 	if !gfile.Exists(filepath.Join(sourceDir, docIndexFile)) {
-		return &docArchiveCorruptedError{
-			err: gerror.Newf("documentation archive does not contain %s", docIndexFile),
+		// Custom archives may use any top-level directory name, so detect the
+		// single documentation root instead of requiring the built-in branch name.
+		detected, err := findDocRootDir(d.StagingDir)
+		if err != nil {
+			return &docArchiveCorruptedError{err: err}
 		}
+		sourceDir = detected
 	}
 	if err := gfile.RemoveAll(d.DocDir); err != nil {
 		return gerror.Wrapf(err, "clean documentation directory %s", d.DocDir)
@@ -456,6 +468,31 @@ func (d *DocSetting) extractArchive() error {
 	}
 	mlog.Print("Documentation extracted:", d.DocDir)
 	return nil
+}
+
+// findDocRootDir returns the single top-level directory of a staging directory
+// that contains the documentation entry file.
+func findDocRootDir(stagingDir string) (string, error) {
+	entries, err := gfile.ScanDir(stagingDir, "*", false)
+	if err != nil {
+		return "", gerror.Wrapf(err, "scan staging directory %s", stagingDir)
+	}
+	var candidates []string
+	for _, entry := range entries {
+		if gfile.IsDir(entry) && gfile.Exists(filepath.Join(entry, docIndexFile)) {
+			candidates = append(candidates, entry)
+		}
+	}
+	switch len(candidates) {
+	case 1:
+		return candidates[0], nil
+	case 0:
+		return "", gerror.Newf("documentation archive does not contain %s", docIndexFile)
+	default:
+		return "", gerror.Newf(
+			"documentation archive contains multiple top-level directories with %s", docIndexFile,
+		)
+	}
 }
 
 // newDocProgressWriter builds a progress bar for interactive terminals and a
@@ -543,7 +580,9 @@ func (w *docLogProgressWriter) Write(data []byte) (int, error) {
 		line = fmt.Sprintf("Downloading ... %s", formatDocBytes(w.written))
 	}
 	if _, err := fmt.Fprintln(w.out, line); err != nil {
-		return len(data), err
+		// Progress output failures, such as a closed stdout from `gf doc | head`,
+		// must not abort an otherwise healthy archive download.
+		return len(data), nil
 	}
 	return len(data), nil
 }

@@ -58,6 +58,8 @@ const (
 	// DocVersionLatest selects the newest available documentation.
 	DocVersionLatest = "latest"
 	// DocVersionLatestID is the concrete version stored in the latest branches.
+	// It must be bumped together with the gf-site latest-branch release, before
+	// the unversioned branches are updated to the next documentation version.
 	DocVersionLatestID = "2.10.x"
 	// docBranchFull is the complete gh-pages branch.
 	docBranchFull = "gh-pages"
@@ -191,24 +193,37 @@ func projectGoFrameVersion() (string, error) {
 	return parseGoFrameVersionFromGoMod(gfile.GetContents(goModPath))
 }
 
-// newDocCatalog deduplicates and sorts documentation entries.
+// newDocCatalog deduplicates and sorts documentation entries. When the moving
+// latest branch and an immutable versioned snapshot branch map to the same
+// version, the snapshot branch wins so a version never silently serves newer
+// content.
 func newDocCatalog(entries []docEntry) docCatalog {
 	var (
-		seen   = make(map[string]struct{}, len(entries))
+		seen   = make(map[string]int, len(entries))
 		merged = make([]docEntry, 0, len(entries))
 	)
 	for _, entry := range entries {
 		key := string(entry.Language) + "|" + entry.Version
-		if _, ok := seen[key]; ok {
+		if index, ok := seen[key]; ok {
+			if docBranchIsVersioned(entry.Branch) && !docBranchIsVersioned(merged[index].Branch) {
+				merged[index] = entry
+			}
 			continue
 		}
-		seen[key] = struct{}{}
+		seen[key] = len(merged)
 		merged = append(merged, entry)
 	}
 	sort.SliceStable(merged, func(i, j int) bool {
 		return docEntrySortKey(merged[i]) < docEntrySortKey(merged[j])
 	})
 	return docCatalog{entries: merged}
+}
+
+// docBranchIsVersioned reports whether a gf-site branch is a versioned
+// documentation snapshot, for example "gh-pages-lite-zh-2.9.x".
+func docBranchIsVersioned(branch string) bool {
+	matches, err := gregex.MatchString(`^gh-pages-lite-(zh|en)-\d+\.\d+\.x$`, branch)
+	return err == nil && len(matches) > 1
 }
 
 // docEntrySortKey builds a deterministic ordering key: language first, then

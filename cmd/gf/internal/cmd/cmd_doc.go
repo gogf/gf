@@ -64,8 +64,8 @@ func (c cDoc) Index(ctx context.Context, in cDocInput) (out *cDocOutput, err err
 		baseDir := docBaseDir(in.Path)
 		mlog.Print("Directory where the document is downloaded:", baseDir)
 		mlog.Print("Cleaning document directory")
-		if err = gfile.RemoveAll(baseDir); err != nil {
-			return nil, gerror.Wrapf(err, "clean documentation directory %s", baseDir)
+		if err = (&DocSetting{BaseDir: baseDir}).Clean(); err != nil {
+			return nil, err
 		}
 		return out, nil
 	}
@@ -73,6 +73,9 @@ func (c cDoc) Index(ctx context.Context, in cDocInput) (out *cDocOutput, err err
 	source, err := normalizeDocSource(in.Source)
 	if err != nil {
 		return nil, err
+	}
+	if in.List && source != "" {
+		return nil, gerror.New("--list cannot be used with --source")
 	}
 	proxy, err := normalizeDocProxy(in.Proxy)
 	if err != nil {
@@ -246,8 +249,10 @@ func (c cDoc) Index(ctx context.Context, in cDocInput) (out *cDocOutput, err err
 // printDocDownloadSummary prints the resolved download selection.
 func printDocDownloadSummary(setting *DocSetting, choice docWizardChoice, size string) {
 	mlog.Print("Documentation download:")
-	mlog.Print("  Language:", docLanguageLabel(choice.Language))
-	mlog.Print("  Version:", choice.Version)
+	if choice.Edition != DocEditionFull {
+		mlog.Print("  Language:", docLanguageLabel(choice.Language))
+		mlog.Print("  Version:", choice.Version)
+	}
 	mlog.Print("  Edition:", choice.Edition)
 	mlog.Print("  Branch:", setting.Branch)
 	if choice.URL != "" {
@@ -280,7 +285,7 @@ func newDocServer(dir string, port int) *http.Server {
 	mux := http.NewServeMux()
 	mux.Handle("/", newDocFileHandler(dir))
 	return &http.Server{
-		Addr:              fmt.Sprintf(":%d", port),
+		Addr:              fmt.Sprintf("127.0.0.1:%d", port),
 		Handler:           mux,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
@@ -308,6 +313,10 @@ func docCleanURLFile(dir, urlPath string) string {
 		return ""
 	}
 	candidate := filepath.Join(dir, relativePath+".html")
+	rel, err := filepath.Rel(dir, candidate)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return ""
+	}
 	if !gfile.IsFile(candidate) {
 		return ""
 	}
