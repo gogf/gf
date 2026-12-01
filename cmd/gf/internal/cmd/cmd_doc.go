@@ -281,53 +281,68 @@ func docLanguageLabel(language DocLanguage) string {
 }
 
 // newDocServer builds the local documentation HTTP server.
-func newDocServer(dir string, port int) *http.Server {
+func newDocServer(dir string, port int) (*http.Server, error) {
+	handler, err := newDocFileHandler(dir)
+	if err != nil {
+		return nil, err
+	}
 	mux := http.NewServeMux()
-	mux.Handle("/", newDocFileHandler(dir))
+	mux.Handle("/", handler)
 	return &http.Server{
 		Addr:              fmt.Sprintf("127.0.0.1:%d", port),
 		Handler:           mux,
 		ReadHeaderTimeout: 10 * time.Second,
-	}
+	}, nil
 }
 
 // newDocFileHandler serves the documentation directory and resolves the clean
 // URLs used by the static site, for example "/docs/cli" to "docs/cli.html".
-func newDocFileHandler(dir string) http.Handler {
+// The page index is built once from the local directory, so request paths are
+// only matched against known pages instead of being joined into file paths.
+func newDocFileHandler(dir string) (http.Handler, error) {
+	pages, err := docHTMLPages(dir)
+	if err != nil {
+		return nil, err
+	}
 	fileServer := http.FileServer(http.Dir(dir))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if file := docCleanURLFile(dir, r.URL.Path); file != "" {
-			http.ServeFile(w, r, file)
+		requestPath := strings.TrimSuffix(r.URL.Path, "/")
+		if _, ok := pages[requestPath]; ok {
+			cleanRequest := r.Clone(r.Context())
+			cleanRequest.URL.Path = requestPath + ".html"
+			cleanRequest.URL.RawPath = ""
+			fileServer.ServeHTTP(w, cleanRequest)
 			return
 		}
 		fileServer.ServeHTTP(w, r)
-	})
+	}), nil
 }
 
-// docCleanURLFile returns the html file matching an extensionless request path,
-// or an empty string when the path should be served as-is.
-func docCleanURLFile(dir, urlPath string) string {
-	cleanPath := filepath.Clean(filepath.FromSlash("/" + urlPath))
-	relativePath := strings.TrimPrefix(cleanPath, string(filepath.Separator))
-	if relativePath == "" {
-		return ""
+// docHTMLPages indexes the clean URL paths of all html pages under dir.
+func docHTMLPages(dir string) (map[string]struct{}, error) {
+	files, err := gfile.ScanDirFile(dir, "*.html", true)
+	if err != nil {
+		return nil, gerror.Wrapf(err, "scan documentation directory %s", dir)
 	}
-	candidate := filepath.Join(dir, relativePath+".html")
-	rel, err := filepath.Rel(dir, candidate)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return ""
+	pages := make(map[string]struct{}, len(files))
+	for _, file := range files {
+		relativePath, relErr := filepath.Rel(dir, file)
+		if relErr != nil {
+			return nil, gerror.Wrapf(relErr, "resolve documentation file %s", file)
+		}
+		pages["/"+strings.TrimSuffix(filepath.ToSlash(relativePath), ".html")] = struct{}{}
 	}
-	if !gfile.IsFile(candidate) {
-		return ""
-	}
-	return candidate
+	return pages, nil
 }
 
 // serveDocDir starts a local HTTP server for the extracted documentation.
 func serveDocDir(dir string, port int) error {
-	server := newDocServer(dir, port)
+	server, err := newDocServer(dir, port)
+	if err != nil {
+		return err
+	}
 	mlog.Printf("Access address http://127.0.0.1:%d in %s", port, dir)
-	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	if err = server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return gerror.Wrapf(err, "serve documentation on port %d", port)
 	}
 	return nil

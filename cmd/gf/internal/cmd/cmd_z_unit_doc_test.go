@@ -911,7 +911,9 @@ func Test_Doc_NewDocServer(t *testing.T) {
 	gtest.C(t, func(t *gtest.T) {
 		dir := gfile.Temp(guid.S())
 		defer gfile.RemoveAll(dir)
-		server := newDocServer(dir, 9090)
+		t.AssertNil(gfile.Mkdir(dir))
+		server, err := newDocServer(dir, 9090)
+		t.AssertNil(err)
 		t.Assert(server.Addr, "127.0.0.1:9090")
 		t.AssertNE(server.Handler, nil)
 	})
@@ -1600,9 +1602,11 @@ func Test_Doc_CleanURLHandler(t *testing.T) {
 		t.AssertNil(gfile.PutContents(filepath.Join(dir, "index.html"), "home"))
 		t.AssertNil(gfile.PutContents(filepath.Join(dir, "preface.html"), "preface"))
 		t.AssertNil(gfile.PutContents(filepath.Join(dir, "docs", "cli.html"), "cli"))
+		t.AssertNil(gfile.PutContents(filepath.Join(dir, "docs", "guide", "index.html"), "guide"))
 		t.AssertNil(gfile.PutContents(filepath.Join(dir, "assets", "app.css"), "css"))
 
-		handler := newDocFileHandler(dir)
+		handler, err := newDocFileHandler(dir)
+		t.AssertNil(err)
 		request := func(path string) (int, string) {
 			recorder := httptest.NewRecorder()
 			handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, path, nil))
@@ -1624,6 +1628,10 @@ func Test_Doc_CleanURLHandler(t *testing.T) {
 		code, body = request("/docs/cli/")
 		t.Assert(code, http.StatusOK)
 		t.Assert(body, "cli")
+
+		code, body = request("/docs/guide/")
+		t.Assert(code, http.StatusOK)
+		t.Assert(body, "guide")
 
 		code, body = request("/assets/app.css")
 		t.Assert(code, http.StatusOK)
