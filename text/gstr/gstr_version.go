@@ -137,6 +137,10 @@ func CompareVersionGo(a, b string) int {
 	if i := Pos(b, "+"); i > 0 {
 		b = b[:i]
 	}
+	var (
+		preA = Contains(a, "-")
+		preB = Contains(b, "-")
+	)
 	a = Replace(a, "-", ".")
 	b = Replace(b, "-", ".")
 	var (
@@ -173,6 +177,14 @@ func CompareVersionGo(a, b string) int {
 		if v1 < v2 {
 			return -1
 		}
+	}
+
+	// "v1.2.3-beta" < "v1.2.3"
+	if preA && !preB {
+		return -1
+	}
+	if !preA && preB {
+		return 1
 	}
 
 	// Specially in Golang:
