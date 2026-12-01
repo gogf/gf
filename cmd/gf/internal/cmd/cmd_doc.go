@@ -13,6 +13,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/gogf/gf/v2/errors/gerror"
@@ -276,12 +278,40 @@ func docLanguageLabel(language DocLanguage) string {
 // newDocServer builds the local documentation HTTP server.
 func newDocServer(dir string, port int) *http.Server {
 	mux := http.NewServeMux()
-	mux.Handle("/", http.FileServer(http.Dir(dir)))
+	mux.Handle("/", newDocFileHandler(dir))
 	return &http.Server{
 		Addr:              fmt.Sprintf(":%d", port),
 		Handler:           mux,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
+}
+
+// newDocFileHandler serves the documentation directory and resolves the clean
+// URLs used by the static site, for example "/docs/cli" to "docs/cli.html".
+func newDocFileHandler(dir string) http.Handler {
+	fileServer := http.FileServer(http.Dir(dir))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if file := docCleanURLFile(dir, r.URL.Path); file != "" {
+			http.ServeFile(w, r, file)
+			return
+		}
+		fileServer.ServeHTTP(w, r)
+	})
+}
+
+// docCleanURLFile returns the html file matching an extensionless request path,
+// or an empty string when the path should be served as-is.
+func docCleanURLFile(dir, urlPath string) string {
+	cleanPath := filepath.Clean(filepath.FromSlash("/" + urlPath))
+	relativePath := strings.TrimPrefix(cleanPath, string(filepath.Separator))
+	if relativePath == "" {
+		return ""
+	}
+	candidate := filepath.Join(dir, relativePath+".html")
+	if !gfile.IsFile(candidate) {
+		return ""
+	}
+	return candidate
 }
 
 // serveDocDir starts a local HTTP server for the extracted documentation.

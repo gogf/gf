@@ -1589,3 +1589,47 @@ func Test_Doc_PromptDocLocalDocs(t *testing.T) {
 		t.Assert(download, true)
 	})
 }
+
+func Test_Doc_CleanURLHandler(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		dir := gfile.Temp(guid.S())
+		defer gfile.RemoveAll(dir)
+		t.AssertNil(gfile.PutContents(filepath.Join(dir, "index.html"), "home"))
+		t.AssertNil(gfile.PutContents(filepath.Join(dir, "preface.html"), "preface"))
+		t.AssertNil(gfile.PutContents(filepath.Join(dir, "docs", "cli.html"), "cli"))
+		t.AssertNil(gfile.PutContents(filepath.Join(dir, "assets", "app.css"), "css"))
+
+		handler := newDocFileHandler(dir)
+		request := func(path string) (int, string) {
+			recorder := httptest.NewRecorder()
+			handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, path, nil))
+			return recorder.Code, recorder.Body.String()
+		}
+
+		code, body := request("/")
+		t.Assert(code, http.StatusOK)
+		t.Assert(body, "home")
+
+		code, body = request("/preface")
+		t.Assert(code, http.StatusOK)
+		t.Assert(body, "preface")
+
+		code, body = request("/docs/cli")
+		t.Assert(code, http.StatusOK)
+		t.Assert(body, "cli")
+
+		code, body = request("/docs/cli/")
+		t.Assert(code, http.StatusOK)
+		t.Assert(body, "cli")
+
+		code, body = request("/assets/app.css")
+		t.Assert(code, http.StatusOK)
+		t.Assert(body, "css")
+
+		code, _ = request("/missing")
+		t.Assert(code, http.StatusNotFound)
+
+		code, _ = request("/../../etc/passwd")
+		t.Assert(code, http.StatusNotFound)
+	})
+}
