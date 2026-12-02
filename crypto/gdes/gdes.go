@@ -5,6 +5,9 @@
 // You can obtain one at https://github.com/gogf/gf.
 
 // Package gdes provides useful API for DES encryption/decryption algorithms.
+//
+// DES and Triple DES are considered cryptographically weak and are provided only
+// for compatibility with legacy systems. New code should use AES instead.
 package gdes
 
 import (
