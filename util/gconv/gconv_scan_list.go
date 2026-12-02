@@ -256,7 +256,7 @@ func doScanList(
 		relationFromAttrField          reflect.Value
 		relationBindToFieldNameChecked bool
 	)
-	for i := 0; i < arrayValue.Len(); i++ {
+	for i := range arrayValue.Len() {
 		arrayElemValue := arrayValue.Index(i)
 		// The FieldByName should be called on non-pointer reflect.Value.
 		if arrayElemValue.Kind() == reflect.Pointer {
