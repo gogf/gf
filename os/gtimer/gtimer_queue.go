@@ -18,27 +18,27 @@ import (
 // each element additionally has a "priority" associated with it. In a priority queue, an element with
 // high priority is served before an element with low priority.
 // priorityQueue is based on heap structure.
-type priorityQueue struct {
+type priorityQueue[T any] struct {
 	mu           sync.Mutex
-	heap         *priorityQueueHeap // the underlying queue items manager using heap.
-	nextPriority *gtype.Int64       // nextPriority stores the next priority value of the heap, which is used to check if necessary to call the Pop of heap by Timer.
+	heap         *priorityQueueHeap[T] // the underlying queue items manager using heap.
+	nextPriority *gtype.Int64          // nextPriority stores the next priority value of the heap, which is used to check if necessary to call the Pop of heap by Timer.
 }
 
 // priorityQueueHeap is a heap manager, of which the underlying `array` is an array implementing a heap structure.
-type priorityQueueHeap struct {
-	array []priorityQueueItem
+type priorityQueueHeap[T any] struct {
+	array []priorityQueueItem[T]
 }
 
 // priorityQueueItem stores the queue item which has a `priority` attribute to sort itself in heap.
-type priorityQueueItem struct {
-	value    any
+type priorityQueueItem[T any] struct {
+	value    T
 	priority int64
 }
 
 // newPriorityQueue creates and returns a priority queue.
-func newPriorityQueue() *priorityQueue {
-	queue := &priorityQueue{
-		heap:         &priorityQueueHeap{array: make([]priorityQueueItem, 0)},
+func newPriorityQueue[T any]() *priorityQueue[T] {
+	queue := &priorityQueue[T]{
+		heap:         &priorityQueueHeap[T]{array: make([]priorityQueueItem[T], 0)},
 		nextPriority: gtype.NewInt64(math.MaxInt64),
 	}
 	heap.Init(queue.heap)
@@ -46,17 +46,17 @@ func newPriorityQueue() *priorityQueue {
 }
 
 // NextPriority retrieves and returns the minimum and the most priority value of the queue.
-func (q *priorityQueue) NextPriority() int64 {
+func (q *priorityQueue[T]) NextPriority() int64 {
 	return q.nextPriority.Val()
 }
 
 // Push pushes a value to the queue.
 // The `priority` specifies the priority of the value.
 // The lesser the `priority` value the higher priority of the `value`.
-func (q *priorityQueue) Push(value any, priority int64) {
+func (q *priorityQueue[T]) Push(value T, priority int64) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	heap.Push(q.heap, priorityQueueItem{
+	heap.Push(q.heap, priorityQueueItem[T]{
 		value:    value,
 		priority: priority,
 	})
@@ -69,16 +69,19 @@ func (q *priorityQueue) Push(value any, priority int64) {
 }
 
 // Pop retrieves, removes and returns the most high priority value from the queue.
-func (q *priorityQueue) Pop() any {
+// The second return value is false if the queue is empty.
+func (q *priorityQueue[T]) Pop() (value T, ok bool) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	if v := heap.Pop(q.heap); v != nil {
-		var nextPriority int64 = math.MaxInt64
-		if len(q.heap.array) > 0 {
-			nextPriority = q.heap.array[0].priority
-		}
-		q.nextPriority.Set(nextPriority)
-		return v.(priorityQueueItem).value
+	if len(q.heap.array) == 0 {
+		return
 	}
-	return nil
+	value = heap.Pop(q.heap).(priorityQueueItem[T]).value
+	ok = true
+	var nextPriority int64 = math.MaxInt64
+	if len(q.heap.array) > 0 {
+		nextPriority = q.heap.array[0].priority
+	}
+	q.nextPriority.Set(nextPriority)
+	return
 }
