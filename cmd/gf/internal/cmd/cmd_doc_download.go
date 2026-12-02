@@ -254,13 +254,7 @@ func (d *DocSetting) downloadArchive(ctx context.Context) error {
 	if err != nil {
 		return gerror.Wrapf(err, "open documentation file %s", d.DocPartFile)
 	}
-	progress, err := newDocProgressWriter(response.ContentLength)
-	if err != nil {
-		if closeErr := file.Close(); closeErr != nil {
-			return gerror.Wrap(closeErr, "close documentation file")
-		}
-		return err
-	}
+	progress := newDocProgressWriter(response.ContentLength)
 	if _, err = io.Copy(io.MultiWriter(file, progress), response.Body); err != nil {
 		if closeErr := file.Close(); closeErr != nil {
 			return gerror.Wrap(closeErr, "close documentation file")
@@ -354,9 +348,9 @@ func findDocRootDir(stagingDir string) (string, error) {
 
 // newDocProgressWriter builds a progress bar for interactive terminals and a
 // periodic log writer for redirected output.
-func newDocProgressWriter(total int64) (io.Writer, error) {
+func newDocProgressWriter(total int64) io.Writer {
 	if !utils.IsInteractiveTerminal(os.Stderr) {
-		return newDocLogProgressWriter(os.Stdout, total), nil
+		return newDocLogProgressWriter(os.Stdout, total)
 	}
 	if total <= 0 {
 		return progressbar.NewOptions64(
@@ -366,14 +360,14 @@ func newDocProgressWriter(total int64) (io.Writer, error) {
 			progressbar.OptionShowBytes(true),
 			progressbar.OptionShowCount(),
 			progressbar.OptionShowIts(),
-		), nil
+		)
 	}
 	return progressbar.NewOptions64(
 		total,
 		progressbar.OptionSetWriter(os.Stderr),
 		progressbar.OptionShowBytes(true),
 		progressbar.OptionShowCount(),
-	), nil
+	)
 }
 
 // docLogProgressWriter prints download progress periodically for non-TTY output.

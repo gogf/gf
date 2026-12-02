@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"testing"
 	"time"
 
@@ -347,6 +348,138 @@ func Test_Doc_DownloadHTTPError(t *testing.T) {
 		err := setting.downloadArchive(ctx)
 		t.AssertNE(err, nil)
 		t.Assert(gfile.Exists(setting.DocZipFile), false)
+	})
+}
+
+func Test_Doc_DownloadArchive(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		content := bytes.Repeat([]byte("archive"), 20)
+		var gotRange string
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			gotRange = r.Header.Get("Range")
+			w.Header().Set("Content-Length", strconv.Itoa(len(content)))
+			if _, err := w.Write(content); err != nil {
+				return
+			}
+		}))
+		defer server.Close()
+
+		setting, base := newDocTestSetting(t, docResolved{
+			Language: DocLanguageZH,
+			Edition:  DocEditionLite,
+			Version:  "2.9.x",
+			Branch:   "gh-pages-lite-zh-2.9.x",
+		})
+		defer gfile.RemoveAll(base)
+		setting.DocURL = server.URL + "/docs.zip"
+		// A stale in-progress file must be overwritten instead of continued.
+		t.AssertNil(os.WriteFile(setting.DocPartFile, content[:10], 0644))
+
+		t.AssertNil(setting.downloadArchive(ctx))
+		t.Assert(gotRange, "")
+		t.Assert(bytes.Equal(gfile.GetBytes(setting.DocZipFile), content), true)
+		t.Assert(gfile.Exists(setting.DocPartFile), false)
+	})
+}
+
+func Test_Doc_DownloadWriteError(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		content := bytes.Repeat([]byte("broken"), 100)
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Length", strconv.Itoa(len(content)))
+			w.WriteHeader(http.StatusOK)
+			if _, err := w.Write(content[:50]); err != nil {
+				return
+			}
+			if flusher, ok := w.(http.Flusher); ok {
+				flusher.Flush()
+			}
+			if hijacker, ok := w.(http.Hijacker); ok {
+				conn, _, err := hijacker.Hijack()
+				if err != nil {
+					return
+				}
+				if err = conn.Close(); err != nil {
+					return
+				}
+			}
+		}))
+		defer server.Close()
+
+		setting, base := newDocTestSetting(t, docResolved{
+			Language: DocLanguageZH,
+			Edition:  DocEditionLite,
+			Version:  "2.9.x",
+			Branch:   "gh-pages-lite-zh-2.9.x",
+		})
+		defer gfile.RemoveAll(base)
+		setting.DocURL = server.URL + "/docs.zip"
+
+		t.AssertNE(setting.downloadArchive(ctx), nil)
+		t.Assert(gfile.Exists(setting.DocZipFile), false)
+	})
+}
+
+func Test_Doc_DownloadOpenFileError(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if _, err := w.Write([]byte("archive")); err != nil {
+				return
+			}
+		}))
+		defer server.Close()
+
+		setting, base := newDocTestSetting(t, docResolved{
+			Language: DocLanguageZH,
+			Edition:  DocEditionLite,
+			Version:  "2.9.x",
+			Branch:   "gh-pages-lite-zh-2.9.x",
+		})
+		defer gfile.RemoveAll(base)
+		setting.DocURL = server.URL + "/docs.zip"
+		t.AssertNil(gfile.Mkdir(setting.DocPartFile))
+
+		t.AssertNE(setting.downloadArchive(ctx), nil)
+	})
+}
+
+func Test_Doc_DownloadRenameError(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if _, err := w.Write([]byte("archive")); err != nil {
+				return
+			}
+		}))
+		defer server.Close()
+
+		setting, base := newDocTestSetting(t, docResolved{
+			Language: DocLanguageZH,
+			Edition:  DocEditionLite,
+			Version:  "2.9.x",
+			Branch:   "gh-pages-lite-zh-2.9.x",
+		})
+		defer gfile.RemoveAll(base)
+		setting.DocURL = server.URL + "/docs.zip"
+		t.AssertNil(gfile.Mkdir(setting.DocZipFile))
+
+		t.AssertNE(setting.downloadArchive(ctx), nil)
+	})
+}
+
+func Test_Doc_DownloadNilContext(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		setting, base := newDocTestSetting(t, docResolved{
+			Language: DocLanguageZH,
+			Edition:  DocEditionLite,
+			Version:  "2.9.x",
+			Branch:   "gh-pages-lite-zh-2.9.x",
+		})
+		defer gfile.RemoveAll(base)
+		setting.DocURL = "https://example.com/docs.zip"
+
+		// A nil context makes request creation fail before any network access.
+		t.AssertNE(setting.downloadArchive(nil), nil)
+		t.Assert(gfile.Exists(setting.DocPartFile), false)
 	})
 }
 
