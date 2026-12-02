@@ -532,7 +532,14 @@ func (a *SortedTArray[T]) Clone() (newArray *SortedTArray[T]) {
 	a.mu.RLock()
 	array := cloneSlice(a.array)
 	a.mu.RUnlock()
-	return NewSortedTArrayFrom[T](array, a.comparator, a.mu.IsSafe())
+	// The copy keeps the unique mark and the sorter of current array.
+	// The sorter is set before sorting, or the default one would reorder the copy.
+	newArray = NewSortedTArraySize[T](0, a.comparator, a.mu.IsSafe())
+	newArray.unique = a.unique
+	newArray.sorter = a.sorter
+	newArray.array = array
+	newArray.getSorter()(newArray.array, newArray.getComparator())
+	return newArray
 }
 
 // Clear deletes all items of current array.
@@ -851,5 +858,12 @@ func (a *SortedTArray[T]) DeepCopy() any {
 	for i, v := range a.array {
 		newSlice[i], _ = deepcopy.Copy(v).(T)
 	}
-	return NewSortedTArrayFrom[T](newSlice, a.comparator, a.mu.IsSafe())
+	// The copy keeps the unique mark and the sorter of current array.
+	// The sorter is set before sorting, or the default one would reorder the copy.
+	newArray := NewSortedTArraySize[T](0, a.comparator, a.mu.IsSafe())
+	newArray.unique = a.unique
+	newArray.sorter = a.sorter
+	newArray.array = newSlice
+	newArray.getSorter()(newArray.array, newArray.getComparator())
+	return newArray
 }
