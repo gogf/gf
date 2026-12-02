@@ -870,13 +870,17 @@ func (a *analyzer) getSortedPackages() []string {
 // collectEdges collects all dependency edges using new traversal system.
 func (a *analyzer) collectEdges(in Input) map[string]bool {
 	opts := a.convertInputToFilterOptions(in)
-	opts.Normalize(a.modulePrefix)
+	if err := opts.Normalize(a.modulePrefix); err != nil {
+		return nil
+	}
 
 	store := a.buildPackageStore()
 	edges := make(map[string]bool)
 	visited := make(map[string]bool)
 
-	for pkgPath := range store.packages {
+	// Start from the root packages so that the depth limit is meaningful. Iterating
+	// over every package would add the direct edges of all of them regardless of depth.
+	for _, pkgPath := range a.findRootPackages() {
 		a.collectEdgesRecursiveNew(pkgPath, opts, store, edges, visited, 0, in)
 	}
 	return edges

@@ -47,14 +47,14 @@
         <div class="control-group">
             <label data-i18n="viewLabel">View:</label>
             <div class="btn-group">
-                <button class="btn active" id="btnGraph" onclick="setView('graph')" data-i18n="viewGraph" data-i18n-title="viewGraphTooltip">Graph</button>
-                <button class="btn" id="btnTree" onclick="setView('tree')" data-i18n="viewTree" data-i18n-title="viewTreeTooltip">Tree</button>
+                <button class="btn" id="btnGraph" onclick="setView('graph')" data-i18n="viewGraph" data-i18n-title="viewGraphTooltip">Graph</button>
+                <button class="btn active" id="btnTree" onclick="setView('tree')" data-i18n="viewTree" data-i18n-title="viewTreeTooltip">Tree</button>
                 <button class="btn" id="btnList" onclick="setView('list')" data-i18n="viewList" data-i18n-title="viewListTooltip">List</button>
             </div>
         </div>
         <div class="control-group">
             <label data-i18n="depthLabel">Depth:</label>
-            <select id="depth" onchange="refresh()" data-i18n-title="depthTooltip">
+            <select id="depth" onchange="scheduleRefresh()" data-i18n-title="depthTooltip">
                 <option value="1">1</option>
                 <option value="2">2</option>
                 <option value="3" selected>3</option>
@@ -63,30 +63,30 @@
             </select>
         </div>
         <div class="control-group">
-            <input type="checkbox" id="reverse" onchange="refresh()" data-i18n-title="reverseTooltip">
+            <input type="checkbox" id="reverse" onchange="scheduleRefresh()" data-i18n-title="reverseTooltip">
             <label for="reverse" data-i18n="reverseLabel">Reverse (show who uses)</label>
         </div>
         <div class="control-group">
-            <input type="checkbox" id="group" onchange="refresh()" data-i18n-title="groupTooltip">
+            <input type="checkbox" id="group" checked onchange="scheduleRefresh()" data-i18n-title="groupTooltip">
             <label for="group" data-i18n="groupLabel">Group by directory</label>
         </div>
         <div class="control-group">
-            <input type="checkbox" id="internal" checked onchange="refresh()" data-i18n-title="internalTooltip">
+            <input type="checkbox" id="internal" checked onchange="scheduleRefresh()" data-i18n-title="internalTooltip">
             <label for="internal" data-i18n="internalLabel">Internal only</label>
         </div>
         <div class="control-group">
-            <input type="checkbox" id="external" onchange="refresh()" data-i18n-title="externalTooltip">
+            <input type="checkbox" id="external" onchange="scheduleRefresh()" data-i18n-title="externalTooltip">
             <label for="external" data-i18n="externalLabel">External packages</label>
         </div>
         <div class="control-group">
-            <input type="checkbox" id="moduleLevel" onchange="refresh()" data-i18n-title="moduleLevelTooltip">
+            <input type="checkbox" id="moduleLevel" onchange="scheduleRefresh()" data-i18n-title="moduleLevelTooltip">
             <label for="moduleLevel" data-i18n="moduleLevelLabel">Module level</label>
         </div>
         <div class="control-group">
-            <input type="checkbox" id="directOnly" onchange="refresh()" data-i18n-title="directOnlyTooltip">
+            <input type="checkbox" id="directOnly" onchange="scheduleRefresh()" data-i18n-title="directOnlyTooltip">
             <label for="directOnly" data-i18n="directOnlyLabel">Direct only</label>
         </div>
-        <div class="control-group graph-only" id="layoutGroup">
+        <div class="control-group graph-only hidden" id="layoutGroup">
             <label data-i18n="layoutLabel">Layout:</label>
             <div class="btn-group">
                 <button class="btn active" id="layoutTD" onclick="setLayout('TD')" data-i18n="layoutTD" data-i18n-title="layoutTDTooltip">Top-Down</button>
@@ -149,7 +149,7 @@
             </div>
         </div>
     </div>
-    <div class="zoom-controls" id="zoomControls">
+    <div class="zoom-controls hidden" id="zoomControls">
         <button class="zoom-btn" onclick="zoomIn()" data-i18n-title="zoomInTooltip">+</button>
         <button class="zoom-btn" onclick="zoomOut()" data-i18n-title="zoomOutTooltip">−</button>
         <button class="zoom-btn" onclick="fitToScreen()" data-i18n-title="fitToScreenTooltip">⊡</button>

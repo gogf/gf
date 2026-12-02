@@ -1,6 +1,6 @@
 // Main Application Module
 let currentZoom = 1;
-let currentView = 'graph';
+let currentView = 'tree';
 let currentLayout = 'TD';
 let selectedPackage = null;
 let allPackages = [];
@@ -20,6 +20,17 @@ let zoomIndicatorTimeout = null;
 const MIN_ZOOM = 0.1;
 const MAX_ZOOM = 10;
 const ZOOM_STEP = 0.1;
+// Mermaid renders the graph synchronously on the main thread, so a graph larger
+// than this is not rendered to keep the page responsive.
+const MAX_RENDER_EDGES = 200;
+
+// Sequence number of the latest graph request. Responses from older requests
+// are dropped so that rapid filter changes cannot overwrite a newer result.
+let graphRequestId = 0;
+
+// Delay used to coalesce rapid filter changes into a single refresh.
+const REFRESH_DEBOUNCE_MS = 200;
+let refreshTimer = null;
 
 // Theme Management
 const theme = {
@@ -73,9 +84,6 @@ const theme = {
             }
         });
         
-        if (currentView === 'graph') {
-            refresh();
-        }
     }
 };
 
@@ -680,6 +688,17 @@ function setView(view) {
     refresh();
 }
 
+// Schedule a debounced refresh, coalescing rapid filter changes.
+function scheduleRefresh() {
+    if (refreshTimer) {
+        clearTimeout(refreshTimer);
+    }
+    refreshTimer = setTimeout(() => {
+        refreshTimer = null;
+        refresh();
+    }, REFRESH_DEBOUNCE_MS);
+}
+
 // Main refresh function
 async function refresh() {
     const depth = document.getElementById('depth').value;
@@ -735,6 +754,8 @@ async function showPackageInfo(pkg) {
 
 // Refresh graph view
 async function refreshGraph(depth, group, reverse, internal, external, moduleLevel, directOnly) {
+    const requestId = ++graphRequestId;
+
     document.getElementById('graphView').classList.remove('hidden');
     document.getElementById('textView').classList.add('hidden');
 
@@ -762,8 +783,21 @@ async function refreshGraph(depth, group, reverse, internal, external, moduleLev
         const response = await fetch(url);
         const data = await response.json();
 
+        // Drop stale responses when filters change faster than the fetch resolves.
+        if (requestId !== graphRequestId || currentView !== 'graph') {
+            return;
+        }
+
         document.getElementById('nodeCount').textContent = data.nodes.length;
         document.getElementById('edgeCount').textContent = data.edges.length;
+
+        // Mermaid renders synchronously on the main thread, which freezes the
+        // page for large graphs. Skip rendering instead of blocking the UI.
+        if (data.truncated || data.edges.length > MAX_RENDER_EDGES) {
+            document.getElementById('mermaidGraph').innerHTML =
+                `<div class="loading">${i18n.t('graphTooLarge')}</div>`;
+            return;
+        }
 
         // Generate mermaid code
         // Build node id to label map
@@ -794,8 +828,11 @@ async function refreshGraph(depth, group, reverse, internal, external, moduleLev
             autoFitGraph();
         }, 100);
     } catch (e) {
+        if (requestId !== graphRequestId) {
+            return;
+        }
         console.error('Failed to render graph:', e);
-        document.getElementById('mermaidGraph').innerHTML = 
+        document.getElementById('mermaidGraph').innerHTML =
             `<div class="loading">${i18n.t('renderError')}</div>`;
     }
 }

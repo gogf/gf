@@ -25,10 +25,17 @@ import (
 //go:embed static/*
 var staticFiles embed.FS
 
+// Graph data limits, protecting the browser from rendering a huge mermaid graph.
+const (
+	maxGraphNodes = 200
+	maxGraphEdges = 400
+)
+
 // graphData represents the graph structure for visualization.
 type graphData struct {
-	Nodes []graphNode `json:"nodes"`
-	Edges []graphEdge `json:"edges"`
+	Nodes     []graphNode `json:"nodes"`
+	Edges     []graphEdge `json:"edges"`
+	Truncated bool        `json:"truncated"`
 }
 
 type graphNode struct {
@@ -467,16 +474,33 @@ func (a *analyzer) buildGraphData(in Input) *graphData {
 		Edges: make([]graphEdge, 0),
 	}
 
-	nodeSet := make(map[string]bool)
 	edges := a.collectEdges(in)
-
+	edgeKeys := make([]string, 0, len(edges))
 	for edge := range edges {
+		edgeKeys = append(edgeKeys, edge)
+	}
+	// Sorting keeps the truncated result stable between requests.
+	sort.Strings(edgeKeys)
+
+	nodeSet := make(map[string]bool)
+	for _, edge := range edgeKeys {
 		parts := strings.Split(edge, " --> ")
 		if len(parts) != 2 {
 			continue
 		}
 		from, to := parts[0], parts[1]
-
+		if len(data.Edges) >= maxGraphEdges {
+			data.Truncated = true
+			break
+		}
+		if !nodeSet[from] && len(data.Nodes) >= maxGraphNodes {
+			data.Truncated = true
+			continue
+		}
+		if !nodeSet[to] && len(data.Nodes) >= maxGraphNodes {
+			data.Truncated = true
+			continue
+		}
 		if !nodeSet[from] {
 			nodeSet[from] = true
 			data.Nodes = append(data.Nodes, graphNode{
