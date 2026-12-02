@@ -237,10 +237,12 @@ func (r *Request) doGetRequestStruct(pointer any, mapping ...map[string]string) 
 // Such values are not uploading files, so the fields are kept empty for the following
 // validation, instead of failing the struct converting with a panic, see issue #4193.
 func (r *Request) removeNonFileValues(data map[string]any, pointer any) {
-	// The registered fields are precomputed at handler registering, which avoids the
-	// reflection of the struct fields for most requests.
-	fields := r.reqStructFields()
-	if len(fields) == 0 {
+	var fields []gstructs.Field
+	if r.isServeHandlerReqStruct(pointer) {
+		// The registered fields are precomputed at handler registering, which avoids
+		// the reflection of the struct fields for most requests.
+		fields = r.reqStructFields()
+	} else {
 		var err error
 		fields, err = gstructs.Fields(gstructs.FieldsInput{
 			Pointer:         pointer,
@@ -265,6 +267,18 @@ func (r *Request) removeNonFileValues(data map[string]any, pointer any) {
 			delete(data, foundKey)
 		}
 	}
+}
+
+// isServeHandlerReqStruct checks whether the given pointer is the request struct of the
+// serving handler, whose fields are precomputed at handler registering.
+func (r *Request) isServeHandlerReqStruct(pointer any) bool {
+	if r.serveHandler == nil || r.serveHandler.Handler == nil {
+		return false
+	}
+	funcType := r.serveHandler.Handler.Info.Type
+	return funcType != nil &&
+		funcType.NumIn() == 2 &&
+		reflect.TypeOf(pointer) == funcType.In(1)
 }
 
 // mergeDefaultStructValue merges the request parameters with default values from struct tag definition.
