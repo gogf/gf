@@ -21,12 +21,6 @@ type DefaultHandlerResponse struct {
 	Data    any    `json:"data"    dc:"Result data for certain request according API definition"`
 }
 
-const (
-	contentTypeEventStream  = "text/event-stream"
-	contentTypeOctetStream  = "application/octet-stream"
-	contentTypeMixedReplace = "multipart/x-mixed-replace"
-)
-
 var (
 	// streamContentType is the content types for stream response.
 	streamContentType = []string{contentTypeEventStream, contentTypeOctetStream, contentTypeMixedReplace}
@@ -42,7 +36,7 @@ func MiddlewareHandlerResponse(r *Request) {
 	}
 
 	// It does not output common response content if it is stream response.
-	mediaType, _, _ := mime.ParseMediaType(r.Response.Header().Get("Content-Type"))
+	mediaType, _, _ := mime.ParseMediaType(r.Response.Header().Get(HeaderContentType))
 	for _, ct := range streamContentType {
 		if mediaType == ct {
 			return

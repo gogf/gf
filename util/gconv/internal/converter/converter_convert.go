@@ -366,8 +366,10 @@ func (c *Converter) doConvert(in doConvertInput, option ConvertOption) (converte
 			MapOption:   option.MapOption,
 		})
 
-	case "RawMessage", "json.RawMessage":
+	case "RawMessage", "json.RawMessage", "jsontext.Value":
 		// issue 3449
+		// json.RawMessage is an alias of jsontext.Value when jsonv2 is enabled,
+		// which is the default since Go 1.27.
 		bytes, err := json.Marshal(in.FromValue)
 		if err != nil {
 			return nil, err
@@ -395,11 +397,7 @@ func (c *Converter) doConvertForDefault(in doConvertInput, option ConvertOption)
 		}
 
 		// custom converter.
-		var (
-			ok              bool
-			dstReflectValue reflect.Value
-		)
-		dstReflectValue, ok, err = c.callCustomConverterWithRefer(fromReflectValue, referReflectValue)
+		dstReflectValue, ok, err := c.callCustomConverterWithRefer(fromReflectValue, referReflectValue)
 		if err != nil {
 			return nil, err
 		}
@@ -419,7 +417,7 @@ func (c *Converter) doConvertForDefault(in doConvertInput, option ConvertOption)
 		switch referReflectValue.Kind() {
 		case reflect.Pointer:
 			// Type converting for custom type pointers.
-			// Example:
+			// Eg:
 			// type PayMode int
 			// type Req struct{
 			//     Mode *PayMode

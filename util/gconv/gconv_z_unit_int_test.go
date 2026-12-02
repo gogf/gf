@@ -7,6 +7,7 @@
 package gconv_test
 
 import (
+	"math"
 	"reflect"
 	"testing"
 
@@ -159,6 +160,15 @@ func TestInt64(t *testing.T) {
 		for _, test := range intTests {
 			t.AssertEQ(gconv.Int64(test.value), test.expect64)
 		}
+	})
+}
+
+func TestInt64MinValue(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		t.AssertEQ(gconv.Int64("-9223372036854775808"), int64(math.MinInt64))
+		t.AssertEQ(gconv.Int64("-0x8000000000000000"), int64(math.MinInt64))
+		t.AssertEQ(gconv.Int64("-9223372036854775807"), int64(math.MinInt64+1))
+		t.AssertEQ(gconv.Int64("9223372036854775807"), int64(math.MaxInt64))
 	})
 }
 

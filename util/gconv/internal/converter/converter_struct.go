@@ -19,6 +19,8 @@ import (
 	"github.com/gogf/gf/v2/util/gconv/internal/structcache"
 )
 
+var rawMessageType = reflect.TypeFor[json.RawMessage]()
+
 // StructOption is the option for Struct converting.
 type StructOption struct {
 	// ParamKeyToAttrMap is the map for custom parameter key to attribute name mapping.
@@ -130,6 +132,14 @@ func (c *Converter) Struct(params, pointer any, option ...StructOption) (err err
 		return nil
 	}
 
+	// Time destinations must keep the source location. Do not fall through to
+	// generic map/JSON converting, which serializes gtime without timezone.
+	// This runs after custom converters so registered type converters keep
+	// documented precedence over the built-in time fast path.
+	if ok, err = c.assignIfTimeDestination(pointerElemReflectValue, paramsInterface); ok || err != nil {
+		return err
+	}
+
 	// Normal unmarshalling interfaces checks.
 	if ok, err = bindVarToReflectValueWithInterfaceCheck(pointerReflectValue, paramsInterface); ok {
 		return err
@@ -169,11 +179,10 @@ func (c *Converter) Struct(params, pointer any, option ...StructOption) (err err
 			return err
 		}
 		if paramsMap == nil {
-			// fails converting params to map, so it cannot be converted to struct pointer.
 			return gerror.NewCodef(
 				gcode.CodeInvalidParameter,
-				`convert params "%v" to "%s" failed`,
-				params, pointerReflectValue.Type(),
+				`convert params from "%#v" to "map[string]any" failed`,
+				params,
 			)
 		}
 	}
@@ -529,12 +538,17 @@ func (c *Converter) bindVarToReflectValue(structFieldValue reflect.Value, value 
 	case reflect.Struct:
 		// Recursively converting for struct attribute.
 		if err = c.Struct(value, structFieldValue, option); err != nil {
-			return err
+			// Note there's reflect conversion mechanism here.
+			structFieldValue.Set(reflect.ValueOf(value).Convert(structFieldValue.Type()))
 		}
 
 	// Note that the slice element might be type of struct,
 	// so it uses Struct function doing the converting internally.
 	case reflect.Slice, reflect.Array:
+		// It uses the underlying slice of a wrapper like *gvar.Var, so that each element is converted.
+		if v, ok := value.(localinterface.IVal); ok && utils.IsSlice(v.Val()) {
+			value = v.Val()
+		}
 		var (
 			reflectArray  reflect.Value
 			reflectValue  = reflect.ValueOf(value)
@@ -555,7 +569,7 @@ func (c *Converter) bindVarToReflectValue(structFieldValue reflect.Value, value 
 				for i := 0; i < reflectValue.Len(); i++ {
 					converted = false
 					elemTypeName = elemType.Name()
-					if elemTypeName == "" {
+					if elemTypeName == "" || elemType == rawMessageType {
 						elemTypeName = elemType.String()
 					}
 					var elem reflect.Value
@@ -614,7 +628,7 @@ func (c *Converter) bindVarToReflectValue(structFieldValue reflect.Value, value 
 				}
 			default:
 			}
-			if elemTypeName == "" {
+			if elemTypeName == "" || elemType == rawMessageType {
 				elemTypeName = elemType.String()
 			}
 			if elemType.Kind() == reflect.Pointer {
@@ -660,8 +674,6 @@ func (c *Converter) bindVarToReflectValue(structFieldValue reflect.Value, value 
 			elem := item.Elem()
 			if err = c.bindVarToReflectValue(elem, value, option); err == nil {
 				structFieldValue.Set(elem.Addr())
-			} else {
-				return err
 			}
 		} else {
 			// Not empty pointer, it assigns values to it.

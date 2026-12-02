@@ -20,6 +20,9 @@ import (
 // see Model.Where.
 func (m *Model) Delete(where ...any) (result sql.Result, err error) {
 	var ctx = m.GetCtx()
+	if err = m.checkPartitionForWrite("DELETE"); err != nil {
+		return nil, err
+	}
 	if len(where) > 0 {
 		return m.Where(where[0], where[1:]...).Delete()
 	}
@@ -36,7 +39,7 @@ func (m *Model) Delete(where ...any) (result sql.Result, err error) {
 	if m.unscoped {
 		fieldNameDelete = ""
 	}
-	if !gstr.ContainsI(conditionStr, " WHERE ") || (fieldNameDelete != "" && !gstr.ContainsI(conditionStr, " AND ")) {
+	if !gstr.ContainsI(conditionStr, sqlWhere) || (fieldNameDelete != "" && !gstr.ContainsI(conditionStr, sqlAnd)) {
 		intlog.Printf(
 			ctx,
 			`sql condition string "%s" has no WHERE for DELETE operation, fieldNameDelete: %s`,

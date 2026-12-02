@@ -8,13 +8,14 @@
 package ghttp
 
 import (
-	"fmt"
 	"io"
+	"mime"
 	"net/http"
-	"net/url"
+	"path"
+	"strings"
 	"time"
+	"unicode"
 
-	"github.com/gogf/gf/v2/internal/utils"
 	"github.com/gogf/gf/v2/net/ghttp/internal/response"
 	"github.com/gogf/gf/v2/net/gtrace"
 	"github.com/gogf/gf/v2/os/gfile"
@@ -88,23 +89,34 @@ func (r *Response) ServeFileDownload(path string, name ...string) {
 			downloadName = gfile.Basename(path)
 		}
 	}
-	r.Header().Set("Content-Type", "application/force-download")
-	r.Header().Set("Accept-Ranges", "bytes")
-	if utils.IsASCII(downloadName) {
-		r.Header().Set("Content-Disposition", fmt.Sprintf(`attachment;filename=%s`, url.QueryEscape(downloadName)))
-	} else {
-		r.Header().Set("Content-Disposition", fmt.Sprintf(`attachment;filename*=UTF-8''%s`, url.QueryEscape(downloadName)))
-	}
-
-	r.Header().Set("Access-Control-Expose-Headers", "Content-Disposition")
+	r.Header().Set(HeaderContentDisposition, formatContentDisposition(downloadName))
+	r.Header().Set(HeaderAccessControlExposeHeaders, HeaderContentDisposition)
 	r.Server.serveFile(r.Request, serveFile)
+}
+
+// formatContentDisposition returns an RFC 6266 attachment value with a sanitized
+// filename parameter.
+func formatContentDisposition(name string) string {
+	// Normalize backslashes first so paths are split the same way on all platforms.
+	name = path.Base(strings.ReplaceAll(strings.TrimSpace(name), `\`, "/"))
+	name = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, name)
+	name = strings.Trim(strings.TrimSpace(name), "/")
+	if name == "" || name == "." || name == ".." {
+		name = "download"
+	}
+	return mime.FormatMediaType("attachment", map[string]string{"filename": name})
 }
 
 // RedirectTo redirects the client to another location.
 // The optional parameter `code` specifies the http status code for redirecting,
 // which commonly can be 301 or 302. It's 302 in default.
 func (r *Response) RedirectTo(location string, code ...int) {
-	r.Header().Set("Location", location)
+	r.Header().Set(HeaderLocation, location)
 	if len(code) > 0 {
 		r.WriteHeader(code[0])
 	} else {
@@ -133,9 +145,9 @@ func (r *Response) ServeContent(name string, modTime time.Time, content io.ReadS
 
 // Flush outputs the buffer content to the client and clears the buffer.
 func (r *Response) Flush() {
-	r.Header().Set(responseHeaderTraceID, gtrace.GetTraceID(r.Request.Context()))
+	r.Header().Set(HeaderTraceId, gtrace.GetTraceID(r.Request.Context()))
 	if r.Server.config.ServerAgent != "" {
-		r.Header().Set("Server", r.Server.config.ServerAgent)
+		r.Header().Set(HeaderServer, r.Server.config.ServerAgent)
 	}
 	r.BufferWriter.Flush()
 }

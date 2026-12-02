@@ -31,7 +31,7 @@ func (v *Validator) doCheckMap(ctx context.Context, params any) Error {
 	// Sequence has order for error results.
 	case []string:
 		for _, tag := range assertValue {
-			name, rule, msg := ParseTagValue(tag)
+			name, rule, msg := v.parseTagValue(tag)
 			if len(name) == 0 {
 				continue
 			}
@@ -49,11 +49,11 @@ func (v *Validator) doCheckMap(ctx context.Context, params any) Error {
 					if len(msgArray[k]) == 0 {
 						continue
 					}
-					array := strings.Split(ruleItem, ":")
+					ruleName, _, _ := strings.Cut(ruleItem, ":")
 					if _, ok := customMessage[name]; !ok {
 						customMessage[name] = make(map[string]string)
 					}
-					customMessage[name].(map[string]string)[strings.TrimSpace(array[0])] = strings.TrimSpace(msgArray[k])
+					customMessage[name].(map[string]string)[strings.TrimSpace(ruleName)] = strings.TrimSpace(msgArray[k])
 				}
 			}
 			checkRules = append(checkRules, fieldRule{
@@ -87,16 +87,10 @@ func (v *Validator) doCheckMap(ctx context.Context, params any) Error {
 			customMessage = msg
 		}
 	}
-	var (
-		value     any
-		validator = v.Clone()
-	)
+	var value any
 
 	// It checks the struct recursively if its attribute is an embedded struct.
 	// Ignore inputParamMap, assoc, rules and messages from parent.
-	validator.assoc = nil
-	validator.rules = nil
-	validator.messages = nil
 	for _, item := range inputParamMap {
 		originTypeAndKind := reflection.OriginTypeAndKind(item)
 		switch originTypeAndKind.OriginKind {
