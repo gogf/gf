@@ -705,7 +705,10 @@ func (m ListKVMap[K, V]) MarshalJSON() (jsonBytes []byte, err error) {
 		if valueJSONErr != nil {
 			return nil, valueJSONErr
 		}
-		keyBytes, _ := json.Marshal(fmt.Sprintf("%v", key))
+		keyBytes, keyJSONErr := json.Marshal(fmt.Sprintf("%v", key))
+		if keyJSONErr != nil {
+			return nil, keyJSONErr
+		}
 		if buffer.Len() > 1 {
 			buffer.WriteByte(',')
 		}
