@@ -237,13 +237,19 @@ func (r *Request) doGetRequestStruct(pointer any, mapping ...map[string]string) 
 // Such values are not uploading files, so the fields are kept empty for the following
 // validation, instead of failing the struct converting with a panic, see issue #4193.
 func (r *Request) removeNonFileValues(data map[string]any, pointer any) {
-	fields, err := gstructs.Fields(gstructs.FieldsInput{
-		Pointer:         pointer,
-		RecursiveOption: gstructs.RecursiveOptionEmbedded,
-	})
-	if err != nil {
-		// The `pointer` is not a struct, which has no file field to handle.
-		return
+	// The registered fields are precomputed at handler registering, which avoids the
+	// reflection of the struct fields for most requests.
+	fields := r.reqStructFields()
+	if len(fields) == 0 {
+		var err error
+		fields, err = gstructs.Fields(gstructs.FieldsInput{
+			Pointer:         pointer,
+			RecursiveOption: gstructs.RecursiveOptionEmbedded,
+		})
+		if err != nil {
+			// The `pointer` is not a struct, which has no file field to handle.
+			return
+		}
 	}
 	for _, field := range fields {
 		if !isFileType(field.Field.Type) {
