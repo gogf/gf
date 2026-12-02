@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"crypto/cipher"
 	"crypto/des"
+	"slices"
 
 	"github.com/gogf/gf/v2/errors/gcode"
 	"github.com/gogf/gf/v2/errors/gerror"
@@ -53,6 +54,9 @@ func DecryptECB(cipherText []byte, key []byte, padding int) ([]byte, error) {
 	}
 
 	blockSize := block.BlockSize()
+	if len(cipherText)%blockSize != 0 {
+		return nil, gerror.NewCode(gcode.CodeInvalidParameter, "cipherText is not a multiple of the block size")
+	}
 	for i, count := 0, len(text)/blockSize; i < count; i++ {
 		begin, end := i*blockSize, i*blockSize+blockSize
 		block.Decrypt(text[begin:end], cipherText[begin:end])
@@ -122,6 +126,9 @@ func DecryptECBTriple(cipherText []byte, key []byte, padding int) ([]byte, error
 	}
 
 	blockSize := block.BlockSize()
+	if len(cipherText)%blockSize != 0 {
+		return nil, gerror.NewCode(gcode.CodeInvalidParameter, "cipherText is not a multiple of the block size")
+	}
 	text := make([]byte, len(cipherText))
 	for i, count := 0, len(text)/blockSize; i < count; i++ {
 		begin, end := i*blockSize, i*blockSize+blockSize
@@ -169,6 +176,9 @@ func DecryptCBC(cipherText []byte, key []byte, iv []byte, padding int) ([]byte, 
 
 	if len(iv) != block.BlockSize() {
 		return nil, gerror.NewCode(gcode.CodeInvalidParameter, "iv length invalid")
+	}
+	if len(cipherText)%block.BlockSize() != 0 {
+		return nil, gerror.NewCode(gcode.CodeInvalidParameter, "cipherText is not a multiple of the block size")
 	}
 
 	text := make([]byte, len(cipherText))
@@ -242,6 +252,9 @@ func DecryptCBCTriple(cipherText []byte, key []byte, iv []byte, padding int) ([]
 	if len(iv) != block.BlockSize() {
 		return nil, gerror.NewCode(gcode.CodeInvalidParameter, "invalid iv length")
 	}
+	if len(cipherText)%block.BlockSize() != 0 {
+		return nil, gerror.NewCode(gcode.CodeInvalidParameter, "cipherText is not a multiple of the block size")
+	}
 
 	text := make([]byte, len(cipherText))
 	decrypter := cipher.NewCBCDecrypter(block, iv)
@@ -258,13 +271,33 @@ func DecryptCBCTriple(cipherText []byte, key []byte, iv []byte, padding int) ([]
 func PaddingPKCS5(text []byte, blockSize int) []byte {
 	padding := blockSize - len(text)%blockSize
 	padText := bytes.Repeat([]byte{byte(padding)}, padding)
-	return append(text, padText...)
+	return slices.Concat(text, padText)
 }
 
 func UnPaddingPKCS5(text []byte) []byte {
+	unpadded, err := unPaddingPKCS5(text)
+	if err != nil {
+		return nil
+	}
+	return unpadded
+}
+
+// unPaddingPKCS5 validates and removes PKCS#5 padding from the text.
+func unPaddingPKCS5(text []byte) ([]byte, error) {
 	length := len(text)
-	padText := int(text[length-1])
-	return text[:(length - padText)]
+	if length == 0 {
+		return nil, gerror.NewCode(gcode.CodeInvalidParameter, "invalid text length")
+	}
+	padding := int(text[length-1])
+	if padding == 0 || padding > length {
+		return nil, gerror.NewCode(gcode.CodeInvalidParameter, "invalid padding")
+	}
+	for i := length - padding; i < length; i++ {
+		if int(text[i]) != padding {
+			return nil, gerror.NewCode(gcode.CodeInvalidParameter, "invalid padding")
+		}
+	}
+	return text[:length-padding], nil
 }
 
 func Padding(text []byte, padding int) ([]byte, error) {
@@ -292,7 +325,7 @@ func UnPadding(text []byte, padding int) ([]byte, error) {
 		}
 
 	case PKCS5PADDING:
-		return UnPaddingPKCS5(text), nil
+		return unPaddingPKCS5(text)
 
 	default:
 		return nil, gerror.NewCodef(gcode.CodeInvalidParameter, `unsupported padding type "%d"`, padding)
