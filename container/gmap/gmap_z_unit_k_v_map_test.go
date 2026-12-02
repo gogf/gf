@@ -328,6 +328,14 @@ func Test_KVMap_MapCopy(t *testing.T) {
 		m.Set("d", "4")
 		t.Assert(data["d"], "")
 	})
+
+	gtest.C(t, func(t *gtest.T) {
+		// A nil underlying map still returns a non-nil empty copy.
+		m := gmap.NewKVMapFrom[string, string](nil)
+		data := m.MapCopy()
+		t.AssertNE(data, nil)
+		t.Assert(len(data), 0)
+	})
 }
 
 func Test_KVMap_MapStrAny(t *testing.T) {
@@ -773,6 +781,13 @@ func Test_KVMap_MarshalJSON(t *testing.T) {
 		t.AssertNil(err)
 		t.Assert(data["a"], 1)
 		t.Assert(data["b"], 2)
+	})
+	gtest.C(t, func(t *gtest.T) {
+		var m gmap.KVMap[int, int]
+		m.Set(1, 10)
+		b, err := json.Marshal(m)
+		t.AssertNil(err)
+		t.Assert(string(b), `{"1":10}`)
 	})
 }
 
@@ -1647,9 +1662,10 @@ func Test_KVMap_TypedNil(t *testing.T) {
 				return nil
 			})
 		}
-		t.Assert(m1.Size(), 10)
+		t.Assert(m1.Size(), 5)
+
 		m2 := gmap.NewKVMap[int, *Student](true)
-		m2.RegisterNilChecker(func(student *Student) bool {
+		m2.SetNilChecker(func(student *Student) bool {
 			return student == nil
 		})
 		for i := 0; i < 10; i++ {
@@ -1679,7 +1695,8 @@ func Test_NewKVMapWithChecker_TypedNil(t *testing.T) {
 				return nil
 			})
 		}
-		t.Assert(m1.Size(), 10)
+		t.Assert(m1.Size(), 5)
+
 		m2 := gmap.NewKVMapWithChecker[int, *Student](func(student *Student) bool {
 			return student == nil
 		}, true)

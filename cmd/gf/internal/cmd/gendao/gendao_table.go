@@ -8,16 +8,16 @@ package gendao
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/os/gfile"
 	"github.com/gogf/gf/v2/os/gview"
-	"github.com/gogf/gf/v2/text/gstr"
 	"github.com/gogf/gf/v2/util/gconv"
 
 	"github.com/gogf/gf/cmd/gf/v2/internal/consts"
@@ -67,13 +67,7 @@ func generateTableSingle(ctx context.Context, in generateTableSingleInput) {
 		mlog.Fatalf(`fetching tables fields failed for table "%s": %+v`, in.TableName, err)
 	}
 
-	tableNameSnakeCase := gstr.CaseSnake(in.NewTableName)
-	fileName := gstr.Trim(tableNameSnakeCase, "-_.")
-	if len(fileName) > 5 && fileName[len(fileName)-5:] == "_test" {
-		// Add suffix to avoid the table name which contains "_test",
-		// which would make the go file a testing file.
-		fileName += "_table"
-	}
+	fileName := formatFileName(in.NewTableName, in.FileNameCase)
 	path := filepath.FromSlash(gfile.Join(in.DirPathTable, fileName+".go"))
 	in.genItems.AppendGeneratedFilePath(path)
 	if in.OverwriteDao || !gfile.Exists(path) {
@@ -111,8 +105,8 @@ func generateTableFields(fields map[string]*gdb.TableField) string {
 	for fieldName := range fields {
 		fieldNames = append(fieldNames, fieldName)
 	}
-	sort.Slice(fieldNames, func(i, j int) bool {
-		return fields[fieldNames[i]].Index < fields[fieldNames[j]].Index // asc
+	slices.SortFunc(fieldNames, func(a, b string) int {
+		return cmp.Compare(fields[a].Index, fields[b].Index) // asc
 	})
 	for index, fieldName := range fieldNames {
 		field := fields[fieldName]
@@ -134,7 +128,7 @@ func generateTableFields(fields map[string]*gdb.TableField) string {
 }
 
 // generateDefaultValue generates and returns the default value definition for specified field.
-func generateDefaultValue(value interface{}) string {
+func generateDefaultValue(value any) string {
 	if value == nil {
 		return "nil"
 	}

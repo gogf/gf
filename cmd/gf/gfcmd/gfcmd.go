@@ -90,6 +90,7 @@ func GetCommand(ctx context.Context) (*Command, error) {
 		cmd.Install,
 		cmd.Version,
 		cmd.Doc,
+		cmd.Agents,
 		cmddep.Dep,
 	)
 	if err != nil {

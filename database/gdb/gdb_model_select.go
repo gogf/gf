@@ -52,9 +52,16 @@ func (m *Model) AllAndCount(useFieldForCount bool) (result Result, totalCount in
 	// Clone the model for counting
 	countModel := m.Clone()
 
-	// If useFieldForCount is false, set the fields to a constant value of 1 for counting
-	if !useFieldForCount {
-		countModel.fields = []any{Raw("1")}
+	// Decide how to build the COUNT() expression:
+	// - If caller explicitly wants to use the single field expression for counting,
+	//   honor it (e.g. Fields("DISTINCT col") with useFieldForCount = true).
+	// - Otherwise, clear fields to let Count() use its default COUNT(1),
+	//   avoiding invalid COUNT(field1, field2, ...) with multiple fields,
+	//   or incorrect COUNT(DISTINCT 1) when Distinct() is set.
+	if useFieldForCount && len(m.fields) == 1 {
+		countModel.fields = m.fields
+	} else {
+		countModel.fields = nil
 	}
 	if len(m.pageCacheOption) > 0 {
 		countModel = countModel.Cache(m.pageCacheOption[0])
@@ -341,9 +348,16 @@ func (m *Model) Scan(pointer any, where ...any) error {
 func (m *Model) ScanAndCount(pointer any, totalCount *int, useFieldForCount bool) (err error) {
 	// support Fields with *, example: .Fields("a.*, b.name"). Count sql is select count(1) from xxx
 	countModel := m.Clone()
-	// If useFieldForCount is false, set the fields to a constant value of 1 for counting
-	if !useFieldForCount {
-		countModel.fields = []any{Raw("1")}
+	// Decide how to build the COUNT() expression:
+	// - If caller explicitly wants to use the single field expression for counting,
+	//   honor it (e.g. Fields("DISTINCT col") with useFieldForCount = true).
+	// - Otherwise, clear fields to let Count() use its default COUNT(1),
+	//   avoiding invalid COUNT(field1, field2, ...) with multiple fields,
+	//   or incorrect COUNT(DISTINCT 1) when Distinct() is set.
+	if useFieldForCount && len(m.fields) == 1 {
+		countModel.fields = m.fields
+	} else {
+		countModel.fields = nil
 	}
 	if len(m.pageCacheOption) > 0 {
 		countModel = countModel.Cache(m.pageCacheOption[0])
@@ -396,6 +410,16 @@ func (m *Model) ScanList(structSlicePointer any, bindToAttrName string, relation
 		relationFields = relationAttrNameAndFields[1]
 	case 1:
 		relationFields = relationAttrNameAndFields[0]
+	}
+	return m.doScanListWithResult(result, structSlicePointer, bindToAttrName, relationAttrName, relationFields)
+}
+
+func (m *Model) doScanListWithResult(
+	result Result, structSlicePointer any, bindToAttrName, relationAttrName, relationFields string,
+) error {
+	out, err := checkGetSliceElementInfoForScanList(structSlicePointer, bindToAttrName)
+	if err != nil {
+		return err
 	}
 	return doScanList(doScanListInput{
 		Model:              m,
@@ -615,12 +639,22 @@ func (m *Model) UnionAll(unions ...*Model) *Model {
 // The parameter `limit` can be either one or two number, if passed two number is passed,
 // it then sets "LIMIT limit[0],limit[1]" statement for the model, or else it sets "LIMIT limit[0]"
 // statement.
+// Note: Negative values are treated as zero.
 func (m *Model) Limit(limit ...int) *Model {
 	model := m.getModel()
 	switch len(limit) {
 	case 1:
+		if limit[0] < 0 {
+			limit[0] = 0
+		}
 		model.limit = limit[0]
 	case 2:
+		if limit[0] < 0 {
+			limit[0] = 0
+		}
+		if limit[1] < 0 {
+			limit[1] = 0
+		}
 		model.start = limit[0]
 		model.limit = limit[1]
 	}
@@ -629,8 +663,12 @@ func (m *Model) Limit(limit ...int) *Model {
 
 // Offset sets the "OFFSET" statement for the model.
 // It only makes sense for some databases like SQLServer, PostgreSQL, etc.
+// Note: Negative values are treated as zero.
 func (m *Model) Offset(offset int) *Model {
 	model := m.getModel()
+	if offset < 0 {
+		offset = 0
+	}
 	model.offset = offset
 	return model
 }
@@ -645,10 +683,14 @@ func (m *Model) Distinct() *Model {
 // Page sets the paging number for the model.
 // The parameter `page` is started from 1 for paging.
 // Note that, it differs that the Limit function starts from 0 for "LIMIT" statement.
+// Note: Negative limit values are treated as zero.
 func (m *Model) Page(page, limit int) *Model {
 	model := m.getModel()
 	if page <= 0 {
 		page = 1
+	}
+	if limit < 0 {
+		limit = 0
 	}
 	model.start = (page - 1) * limit
 	model.limit = limit
@@ -696,7 +738,10 @@ func (m *Model) doGetAllBySql(
 			},
 			handler: m.hookHandler.Select,
 		},
-		Model:      m,
+		Model: m,
+		// Table keeps the logical table expression without the partition clause, which is
+		// part of the statement in Sql: hooks also use Table for metadata lookups, which
+		// resolve the table name and cannot take a clause.
 		Table:      m.tables,
 		Schema:     m.schema,
 		Sql:        sql,
@@ -714,6 +759,7 @@ func (m *Model) doGetAllBySql(
 func (m *Model) getFormattedSqlAndArgs(
 	ctx context.Context, selectType SelectType, limit1 bool,
 ) (sqlWithHolder string, holderArgs []any) {
+	tableExpression := m.getPartitionedTableExpression()
 	switch selectType {
 	case SelectTypeCount:
 		queryFields := "COUNT(1)"
@@ -732,7 +778,7 @@ func (m *Model) getFormattedSqlAndArgs(
 			return sqlWithHolder, conditionArgs
 		}
 		conditionWhere, conditionExtra, conditionArgs := m.formatCondition(ctx, false, true)
-		sqlWithHolder = fmt.Sprintf("SELECT %s FROM %s%s", queryFields, m.tables, conditionWhere+conditionExtra)
+		sqlWithHolder = fmt.Sprintf("SELECT %s FROM %s%s", queryFields, tableExpression, conditionWhere+conditionExtra)
 		if len(m.groupBy) > 0 {
 			sqlWithHolder = fmt.Sprintf("SELECT COUNT(1) FROM (%s) count_alias", sqlWithHolder)
 		}
@@ -753,10 +799,34 @@ func (m *Model) getFormattedSqlAndArgs(
 		// DISTINCT t.user_id uid
 		sqlWithHolder = fmt.Sprintf(
 			"SELECT %s%s FROM %s%s",
-			m.distinct, m.getFieldsFiltered(), m.tables, conditionWhere+conditionExtra,
+			m.distinct, m.getFieldsFiltered(), tableExpression, conditionWhere+conditionExtra,
 		)
 		return sqlWithHolder, conditionArgs
 	}
+}
+
+// getPartitionedTableExpression returns the table expression of the model with the
+// partition clause of its driver inserted after the first table name, keeping a
+// following alias or JOIN valid: "`user` PARTITION (p0) AS u LEFT JOIN ...".
+// It returns the table expression unchanged if no partition is set, or if the driver
+// has no syntax for selecting partitions.
+func (m *Model) getPartitionedTableExpression() string {
+	if len(m.partition) == 0 || m.tables == "" {
+		return m.tables
+	}
+	clause := m.db.FormatPartitionClause(m.partition)
+	if clause == "" {
+		return m.tables
+	}
+	// The clause goes right after the first table name, before its alias or a JOIN.
+	var index = len(m.tables)
+	if i := gstr.Pos(m.tables, " "); i != -1 && i < index {
+		index = i
+	}
+	if i := gstr.Pos(m.tables, ","); i != -1 && i < index {
+		index = i
+	}
+	return m.tables[:index] + " " + clause + m.tables[index:]
 }
 
 func (m *Model) getHolderAndArgsAsSubModel(ctx context.Context) (holder string, args []any) {
@@ -821,6 +891,9 @@ func (m *Model) getFieldsFiltered() string {
 			field := gconv.String(v)
 			fieldsArray = append(fieldsArray, field[gstr.PosR(field, "-")+1:])
 		}
+	} else if len(m.tableRefs) > 0 {
+		// Filter fields of all joined tables with fieldEx.
+		fieldsArray = m.getJoinedTableFields(fieldsExSet)
 	} else {
 		if gstr.Contains(m.tables, " ") {
 			panic("function FieldsEx supports only single table operations")
@@ -851,6 +924,82 @@ func (m *Model) getFieldsFiltered() string {
 	return newFields
 }
 
+// getJoinedTableFields returns the prefixed fields of all tables in join statement in sequence.
+// Fields without prefix in `fieldsExSet` are excluded from the main table, just like FieldsEx.
+// It uses "prefix.*" for sub-query whose fields cannot be retrieved.
+func (m *Model) getJoinedTableFields(fieldsExSet *gset.StrSet) []string {
+	fieldsArray := make([]string, 0, 8)
+	for i, ref := range m.tableRefs {
+		if ref.prefix == "" {
+			panic("function FieldsEx supports only single table operations")
+		}
+		if ref.table == "" {
+			fieldsArray = append(fieldsArray, ref.prefix+".*")
+			continue
+		}
+		tableFields, err := m.TableFields(ref.table)
+		if err != nil {
+			panic(err)
+		}
+		if len(tableFields) == 0 {
+			panic(fmt.Sprintf(`empty table fields for table %q`, ref.table))
+		}
+		names := make([]string, len(tableFields))
+		for k, v := range tableFields {
+			names[v.Index] = k
+		}
+		excluded := m.getJoinedTableFieldsEx(ref, i == 0, fieldsExSet)
+		for _, name := range names {
+			if excluded.Contains(name) {
+				continue
+			}
+			fieldsArray = append(fieldsArray, ref.prefix+"."+m.QuoteWord(name))
+		}
+	}
+	return fieldsArray
+}
+
+// getJoinedTableFieldsEx returns the excluded field names of table `ref` from `fieldsExSet`,
+// folded like the table fields. The prefix and the field of each excluded item are matched
+// separately, so that "user.id", "`gf_user`.`id`" and "db.items.secret" are all recognized.
+// Fields without prefix are excluded only if `isMain` is true.
+func (m *Model) getJoinedTableFieldsEx(ref tableRef, isMain bool, fieldsExSet *gset.StrSet) *gset.StrSet {
+	var (
+		excluded  = gset.NewStrSet()
+		refPrefix = m.unquoteIdentifier(ref.prefix)
+	)
+	for v := range fieldsExSet.Iterator {
+		var (
+			pos   = gstr.PosR(v, ".")
+			field = m.unquoteIdentifier(v[pos+1:])
+		)
+		if pos < 0 {
+			if !isMain {
+				continue
+			}
+		} else {
+			prefix := v[:pos]
+			// Table name without alias may be given without table prefix.
+			if m.unquoteIdentifier(prefix) != refPrefix &&
+				(ref.alias || m.unquoteIdentifier(m.db.GetCore().QuotePrefixTableName(prefix)) != refPrefix) {
+				continue
+			}
+		}
+		excluded.Add(field, m.db.FoldIdentifier(field))
+	}
+	return excluded
+}
+
+// unquoteIdentifier removes the security chars from each part of the dot-separated identifier `s`.
+func (m *Model) unquoteIdentifier(s string) string {
+	charL, charR := m.db.GetChars()
+	array := gstr.SplitAndTrim(s, ".")
+	for i, v := range array {
+		array[i] = gstr.Trim(v, charL+charR)
+	}
+	return gstr.Join(array, ".")
+}
+
 // formatCondition formats where arguments of the model and returns a new condition sql and its arguments.
 // Note that this function does not change any attribute value of the `m`.
 //
@@ -867,10 +1016,10 @@ func (m *Model) formatCondition(
 	conditionWhere, conditionArgs = m.whereBuilder.Build()
 	softDeletingCondition := m.softTimeMaintainer().GetDeleteCondition(ctx)
 	if m.rawSql != "" && conditionWhere != "" {
-		if gstr.ContainsI(m.rawSql, " WHERE ") {
-			conditionWhere = " AND " + conditionWhere
+		if gstr.ContainsI(m.rawSql, sqlWhere) {
+			conditionWhere = sqlAnd + conditionWhere
 		} else {
-			conditionWhere = " WHERE " + conditionWhere
+			conditionWhere = sqlWhere + conditionWhere
 		}
 	} else if !m.unscoped && softDeletingCondition != "" {
 		if conditionWhere == "" {
@@ -880,7 +1029,7 @@ func (m *Model) formatCondition(
 		}
 	} else {
 		if conditionWhere != "" {
-			conditionWhere = " WHERE " + conditionWhere
+			conditionWhere = sqlWhere + conditionWhere
 		}
 	}
 	// HAVING.

@@ -12,7 +12,7 @@ import (
 	"database/sql"
 	"fmt"
 	"reflect"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/gogf/gf/v2/container/gmap"
@@ -113,19 +113,17 @@ func (c *Core) Close(ctx context.Context) (err error) {
 	if err = c.cache.Close(ctx); err != nil {
 		return err
 	}
-	c.links.LockFunc(func(m map[any]any) {
+	c.links.LockFunc(func(m map[ConfigNode]*sql.DB) {
 		for k, v := range m {
-			if db, ok := v.(*sql.DB); ok {
-				err = db.Close()
-				if err != nil {
-					err = gerror.WrapCode(gcode.CodeDbOperationError, err, `db.Close failed`)
-				}
-				intlog.Printf(ctx, `close link: %s, err: %v`, k, err)
-				if err != nil {
-					return
-				}
-				delete(m, k)
+			err = v.Close()
+			if err != nil {
+				err = gerror.WrapCode(gcode.CodeDbOperationError, err, `db.Close failed`)
 			}
+			intlog.Printf(ctx, `close link: %s, err: %v`, gconv.String(k), err)
+			if err != nil {
+				return
+			}
+			delete(m, k)
 		}
 	})
 	return
@@ -404,7 +402,7 @@ func (c *Core) fieldsToSequence(ctx context.Context, table string, fields []stri
 	var (
 		fieldSet               = gset.NewStrSetFrom(fields)
 		fieldsResultInSequence = make([]string, 0)
-		tableFields, err       = c.db.TableFields(ctx, table)
+		tableFields, err       = c.db.TableFields(ctx, c.tableNameForFields(table))
 	)
 	if err != nil {
 		return nil, err
@@ -460,7 +458,7 @@ func (c *Core) DoInsert(ctx context.Context, link Link, table string, list List,
 			tmpKeys = append(tmpKeys, k)
 		}
 		if mapLen > 1 {
-			sort.Strings(tmpKeys)
+			slices.Sort(tmpKeys)
 		}
 		keys = tmpKeys // for fieldsToSequence
 
@@ -480,19 +478,18 @@ func (c *Core) DoInsert(ctx context.Context, link Link, table string, list List,
 			sqlResult    SqlResult
 			rowsAffected int64
 		)
-		keyListMap.Iterator(func(key, value any) bool {
+		for _, value := range keyListMap.Iterator {
 			tmpResult, err = c.DoInsert(ctx, link, table, value.(List), option)
 			if err != nil {
-				return false
+				break
 			}
 			rowsAffected, err = tmpResult.RowsAffected()
 			if err != nil {
-				return false
+				break
 			}
 			sqlResult.Result = tmpResult
 			sqlResult.Affected += rowsAffected
-			return true
-		})
+		}
 		return &sqlResult, err
 	}
 

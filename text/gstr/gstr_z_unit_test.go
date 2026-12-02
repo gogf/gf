@@ -124,6 +124,12 @@ func Test_StrLimit(t *testing.T) {
 		t.Assert(gstr.StrLimit("我爱GoFrame", 8, ""), "我爱Go")
 		t.Assert(gstr.StrLimit("*", 4, ""), "*")
 	})
+	// No suffix for a string that is not longer than `length`.
+	gtest.C(t, func(t *gtest.T) {
+		t.Assert(gstr.StrLimit("abc", 3), "abc")
+		t.Assert(gstr.StrLimit("abc", 3, "~"), "abc")
+		t.Assert(gstr.StrLimit("abcd", 3), "abc...")
+	})
 }
 
 func Test_StrLimitRune(t *testing.T) {
@@ -133,6 +139,12 @@ func Test_StrLimitRune(t *testing.T) {
 		t.Assert(gstr.StrLimitRune("我爱GoFrame", 2, "**"), "我爱**")
 		t.Assert(gstr.StrLimitRune("我爱GoFrame", 4, ""), "我爱Go")
 		t.Assert(gstr.StrLimitRune("*", 4, ""), "*")
+	})
+	// No suffix for a string that is not longer than `length`.
+	gtest.C(t, func(t *gtest.T) {
+		t.Assert(gstr.StrLimitRune("我爱", 2), "我爱")
+		t.Assert(gstr.StrLimitRune("我爱", 2, "~"), "我爱")
+		t.Assert(gstr.StrLimitRune("我爱Go", 2), "我爱...")
 	})
 }
 
@@ -245,6 +257,12 @@ func Test_Str(t *testing.T) {
 		t.Assert(gstr.Str("name@example.com", ""), "")
 		t.Assert(gstr.Str("name@example.com", "z"), "")
 	})
+	// The `needle` of multiple bytes is included as a whole.
+	gtest.C(t, func(t *gtest.T) {
+		t.Assert(gstr.Str("name@example.com", "@ex"), "@example.com")
+		t.Assert(gstr.Str("name@example.com", ".com"), ".com")
+		t.Assert(gstr.Str("我爱GoFrame", "爱"), "爱GoFrame")
+	})
 }
 
 func Test_StrEx(t *testing.T) {
@@ -253,6 +271,11 @@ func Test_StrEx(t *testing.T) {
 		t.Assert(gstr.StrEx("name@example.com", ""), "")
 		t.Assert(gstr.StrEx("name@example.com", "z"), "")
 	})
+	gtest.C(t, func(t *gtest.T) {
+		t.Assert(gstr.StrEx("name@example.com", "@ex"), "ample.com")
+		t.Assert(gstr.StrEx("name@example.com", ".com"), "")
+		t.Assert(gstr.StrEx("我爱GoFrame", "爱"), "GoFrame")
+	})
 }
 
 func Test_StrTill(t *testing.T) {
@@ -260,6 +283,14 @@ func Test_StrTill(t *testing.T) {
 		t.Assert(gstr.StrTill("name@example.com", "@"), "name@")
 		t.Assert(gstr.StrTill("name@example.com", ""), "")
 		t.Assert(gstr.StrTill("name@example.com", "z"), "")
+		t.Assert(gstr.StrTill("123456789", "456"), "123456")
+		t.Assert(gstr.StrTill("123456", "456"), "123456")
+		t.Assert(gstr.StrTill("hello world", "lo"), "hello")
+		t.Assert(gstr.StrTill("你好世界", "世界"), "你好世界")
+		t.Assert(gstr.StrTill("你好世界", "好世"), "你好世")
+		t.Assert(gstr.StrTill("abc", "a"), "a")
+		t.Assert(gstr.StrTill("abc", "ab"), "ab")
+		t.Assert(gstr.StrTill("@name@example.com", "@"), "@")
 	})
 }
 
@@ -480,5 +511,21 @@ func Test_SubStrFromREx(t *testing.T) {
 		t.Assert(gstr.SubStrFromREx("我爱GoFrameGood", `GG`), "")
 		t.Assert(gstr.SubStrFromREx("我爱GoFrameGood", `我`), "爱GoFrameGood")
 		t.Assert(gstr.SubStrFromREx("我爱GoFrameGood", `Frame`), `Good`)
+	})
+}
+
+func Test_Soundex(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		t.Assert(gstr.Soundex("Robert"), "R163")
+		t.Assert(gstr.Soundex("Rupert"), "R163")
+		t.Assert(gstr.Soundex("Euler"), "E460")
+		t.Assert(gstr.Soundex("Ellery"), "E460")
+		t.Assert(gstr.Soundex("Gauss"), "G200")
+		t.Assert(gstr.Soundex("Hilbert"), "H416")
+		t.Assert(gstr.Soundex("Heilbronn"), "H416")
+		t.Assert(gstr.Soundex("Knuth"), "K530")
+		t.Assert(gstr.Soundex("Lloyd"), "L300")
+		t.Assert(gstr.Soundex("Lukasiewicz"), "L222")
+		t.Assert(gstr.Soundex("Hello"), "H400")
 	})
 }

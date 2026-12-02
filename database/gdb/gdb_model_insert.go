@@ -120,7 +120,8 @@ func (m *Model) Data(data ...any) *Model {
 }
 
 // OnConflict sets the primary key or index when columns conflicts occurs.
-// It's not necessary for MySQL driver.
+// It's used by Save, and by Replace and InsertIgnore on the databases performing them as an
+// upsert, like the MERGE statement on Oracle. It's not necessary for MySQL driver.
 func (m *Model) OnConflict(onConflict ...any) *Model {
 	if len(onConflict) == 0 {
 		return m
@@ -251,6 +252,9 @@ func (m *Model) Save(data ...any) (result sql.Result, err error) {
 
 // doInsertWithOption inserts data with option parameter.
 func (m *Model) doInsertWithOption(ctx context.Context, insertOption InsertOption) (result sql.Result, err error) {
+	if err = m.checkPartitionForWrite(partitionOperationOfInsert(insertOption)); err != nil {
+		return nil, err
+	}
 	defer func() {
 		if err == nil {
 			m.checkAndRemoveSelectCache(ctx)
@@ -347,21 +351,23 @@ func (m *Model) formatDoInsertOption(insertOption InsertOption, columnNames []st
 		InsertOption: insertOption,
 		BatchCount:   m.getBatch(),
 	}
+	if insertOption != InsertOptionDefault {
+		if option.OnConflict, err = m.formatOnConflictKeys(m.onConflict); err != nil {
+			return option, err
+		}
+	}
 	if insertOption != InsertOptionSave {
 		return
 	}
-
-	onConflictKeys, err := m.formatOnConflictKeys(m.onConflict)
-	if err != nil {
-		return option, err
-	}
-	option.OnConflict = onConflictKeys
 
 	onDuplicateExKeys, err := m.formatOnDuplicateExKeys(m.onDuplicateEx)
 	if err != nil {
 		return option, err
 	}
-	onDuplicateExKeySet := gset.NewStrSetFrom(onDuplicateExKeys)
+	onDuplicateExKeySet := gset.NewStrSet()
+	for _, key := range onDuplicateExKeys {
+		onDuplicateExKeySet.Add(m.db.FoldIdentifier(key))
+	}
 	if m.onDuplicate != nil {
 		switch m.onDuplicate.(type) {
 		case Raw, *Raw:
@@ -373,7 +379,7 @@ func (m *Model) formatDoInsertOption(insertOption InsertOption, columnNames []st
 			case reflect.String:
 				option.OnDuplicateMap = make(map[string]any)
 				for _, v := range gstr.SplitAndTrim(reflectInfo.OriginValue.String(), ",") {
-					if onDuplicateExKeySet.Contains(v) {
+					if onDuplicateExKeySet.Contains(m.db.FoldIdentifier(v)) {
 						continue
 					}
 					option.OnDuplicateMap[v] = v
@@ -382,7 +388,7 @@ func (m *Model) formatDoInsertOption(insertOption InsertOption, columnNames []st
 			case reflect.Map:
 				option.OnDuplicateMap = make(map[string]any)
 				for k, v := range gconv.Map(m.onDuplicate) {
-					if onDuplicateExKeySet.Contains(k) {
+					if onDuplicateExKeySet.Contains(m.db.FoldIdentifier(k)) {
 						continue
 					}
 					option.OnDuplicateMap[k] = v
@@ -391,7 +397,7 @@ func (m *Model) formatDoInsertOption(insertOption InsertOption, columnNames []st
 			case reflect.Slice, reflect.Array:
 				option.OnDuplicateMap = make(map[string]any)
 				for _, v := range gconv.Strings(m.onDuplicate) {
-					if onDuplicateExKeySet.Contains(v) {
+					if onDuplicateExKeySet.Contains(m.db.FoldIdentifier(v)) {
 						continue
 					}
 					option.OnDuplicateMap[v] = v
@@ -408,7 +414,7 @@ func (m *Model) formatDoInsertOption(insertOption InsertOption, columnNames []st
 	} else if onDuplicateExKeySet.Size() > 0 {
 		option.OnDuplicateMap = make(map[string]any)
 		for _, v := range columnNames {
-			if onDuplicateExKeySet.Contains(v) {
+			if onDuplicateExKeySet.Contains(m.db.FoldIdentifier(v)) {
 				continue
 			}
 			option.OnDuplicateMap[v] = v

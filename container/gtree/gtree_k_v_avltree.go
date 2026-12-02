@@ -12,6 +12,7 @@ import (
 	"github.com/emirpasic/gods/v2/trees/avltree"
 
 	"github.com/gogf/gf/v2/container/gvar"
+	"github.com/gogf/gf/v2/internal/empty"
 	"github.com/gogf/gf/v2/internal/json"
 	"github.com/gogf/gf/v2/internal/rwmutex"
 	"github.com/gogf/gf/v2/text/gstr"
@@ -52,7 +53,7 @@ func NewAVLKVTree[K comparable, V any](comparator func(v1, v2 K) int, safe ...bo
 // The parameter `checker` is used to specify whether the given value is nil.
 func NewAVLKVTreeWithChecker[K comparable, V any](comparator func(v1, v2 K) int, checker NilChecker[V], safe ...bool) *AVLKVTree[K, V] {
 	t := NewAVLKVTree[K, V](comparator, safe...)
-	t.RegisterNilChecker(checker)
+	t.SetNilChecker(checker)
 	return t
 }
 
@@ -78,11 +79,11 @@ func NewAVLKVTreeWithCheckerFrom[K comparable, V any](comparator func(v1, v2 K) 
 	return tree
 }
 
-// RegisterNilChecker registers a custom nil checker function for the map values.
+// SetNilChecker registers a custom nil checker function for the map values.
 // This function is used to determine if a value should be considered as nil.
 // The nil checker function takes a value of type V and returns a boolean indicating
 // whether the value should be treated as nil.
-func (tree *AVLKVTree[K, V]) RegisterNilChecker(nilChecker NilChecker[V]) {
+func (tree *AVLKVTree[K, V]) SetNilChecker(nilChecker NilChecker[V]) {
 	tree.mu.Lock()
 	defer tree.mu.Unlock()
 	tree.nilChecker = nilChecker
@@ -90,12 +91,12 @@ func (tree *AVLKVTree[K, V]) RegisterNilChecker(nilChecker NilChecker[V]) {
 
 // isNil checks whether the given value is nil.
 // It first checks if a custom nil checker function is registered and uses it if available,
-// otherwise it performs a standard nil check using any(v) == nil.
-func (tree *AVLKVTree[K, V]) isNil(value V) bool {
+// otherwise it falls back to the default empty.IsNil function.
+func (tree *AVLKVTree[K, V]) isNil(v V) bool {
 	if tree.nilChecker != nil {
-		return tree.nilChecker(value)
+		return tree.nilChecker(v)
 	}
-	return any(value) == nil
+	return empty.IsNil(v)
 }
 
 // Clone clones and returns a new tree from current tree.
@@ -352,20 +353,18 @@ func (tree *AVLKVTree[K, V]) MarshalJSON() (jsonBytes []byte, err error) {
 // Map returns all key-value pairs as map.
 func (tree *AVLKVTree[K, V]) Map() map[K]V {
 	m := make(map[K]V, tree.Size())
-	tree.IteratorAsc(func(key K, value V) bool {
+	for key, value := range tree.IteratorAsc {
 		m[key] = value
-		return true
-	})
+	}
 	return m
 }
 
 // MapStrAny returns all key-value items as map[string]any.
 func (tree *AVLKVTree[K, V]) MapStrAny() map[string]any {
 	m := make(map[string]any, tree.Size())
-	tree.IteratorAsc(func(key K, value V) bool {
+	for key, value := range tree.IteratorAsc {
 		m[gconv.String(key)] = value
-		return true
-	})
+	}
 	return m
 }
 
@@ -415,7 +414,11 @@ func (tree *AVLKVTree[K, V]) IteratorAscFrom(key K, match bool, f func(key K, va
 		return
 	}
 	for ; index < len(keys); index++ {
-		f(keys[index], tree.Get(keys[index]))
+		// The read lock is already held, so read the value without locking again.
+		value, _ := tree.doGet(keys[index])
+		if !f(keys[index], value) {
+			break
+		}
 	}
 }
 
@@ -452,7 +455,11 @@ func (tree *AVLKVTree[K, V]) IteratorDescFrom(key K, match bool, f func(key K, v
 		return
 	}
 	for ; index >= 0; index-- {
-		f(keys[index], tree.Get(keys[index]))
+		// The read lock is already held, so read the value without locking again.
+		value, _ := tree.doGet(keys[index])
+		if !f(keys[index], value) {
+			break
+		}
 	}
 }
 
@@ -542,7 +549,7 @@ func (tree *AVLKVTree[K, V]) Flip(comparator ...func(v1, v2 K) int) {
 		newKey   K
 		newValue V
 	)
-	tree.IteratorAsc(func(key K, value V) bool {
+	for key, value := range tree.IteratorAsc {
 		if err := gconv.Scan(key, &newValue); err != nil {
 			panic(err)
 		}
@@ -550,8 +557,7 @@ func (tree *AVLKVTree[K, V]) Flip(comparator ...func(v1, v2 K) int) {
 			panic(err)
 		}
 		t.doSet(newKey, newValue)
-		return true
-	})
+	}
 	tree.Clear()
 	tree.Sets(t.Map())
 }

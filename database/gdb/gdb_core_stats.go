@@ -30,16 +30,11 @@ func (item *localStatsItem) Stats() sql.DBStats {
 // Stats retrieves and returns the pool stat for all nodes that have been established.
 func (c *Core) Stats(ctx context.Context) []StatsItem {
 	var items = make([]StatsItem, 0)
-	c.links.Iterator(func(k, v any) bool {
-		var (
-			node  = k.(ConfigNode)
-			sqlDB = v.(*sql.DB)
-		)
+	for k, v := range c.links.Iterator {
 		items = append(items, &localStatsItem{
-			node:  &node,
-			stats: sqlDB.Stats(),
+			node:  &k,
+			stats: v.Stats(),
 		})
-		return true
-	})
+	}
 	return items
 }
