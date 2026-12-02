@@ -61,9 +61,33 @@ func (s *Server) serveCacheKey(method, path, domain string) string {
 // The key type is unexported, so only RequestWithServePath can set it.
 type servePathContextKey struct{}
 
+// normalizeServePath normalizes an application-chosen routing path to match the
+// form produced by newRequest for normal HTTP requests: it ensures a leading "/"
+// and strips trailing "/" characters (keeping "/" for root or slash-only paths).
+// An empty string stays empty so callers can clear a previously set override.
+func normalizeServePath(path string) string {
+	if path == "" {
+		return ""
+	}
+	if path[0] != '/' {
+		path = "/" + path
+	}
+	if path != "/" {
+		path = strings.TrimRight(path, "/")
+		if path == "" {
+			path = "/"
+		}
+	}
+	return path
+}
+
 // RequestWithServePath returns a copy of r that Server.ServeHTTP routes with path.
 // The copy keeps the original URL path, so handlers and hooks still see the client path
 // in URL.Path. Middleware and hooks registered on path still run.
+//
+// A non-empty path is normalized with a leading "/" and without trailing "/" (except "/")
+// to match normal request routing. Passing an empty path clears any previous override so
+// Server.ServeHTTP routes with URL.Path again.
 //
 // path must be chosen by application code. Passing a client header or any other
 // client-controlled value selects the handler for the caller.
@@ -75,7 +99,7 @@ func RequestWithServePath(r *http.Request, path string) *http.Request {
 	if r == nil {
 		return nil
 	}
-	return r.WithContext(context.WithValue(r.Context(), servePathContextKey{}, path))
+	return r.WithContext(context.WithValue(r.Context(), servePathContextKey{}, normalizeServePath(path)))
 }
 
 // servePathFromContext returns the application-chosen routing path stored in ctx.

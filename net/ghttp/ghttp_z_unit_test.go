@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"runtime"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -125,14 +126,29 @@ func Test_XUrlPath_ClientHeaderIgnored(t *testing.T) {
 }
 
 // Test_XUrlPath_ServePathContext checks that an in-process routing path selects
-// the target handler and its middleware, and that a client X-Url-Path header
-// does not replace that choice.
+// the target handler, its middleware, and its hooks while keeping URL.Path unchanged,
+// ignores any client X-Url-Path header, and returns 404 without falling back to
+// URL.Path when the serve path has no matching route.
 func Test_XUrlPath_ServePathContext(t *testing.T) {
+	var unmatchedCalled atomic.Bool
 	s := g.Server(guid.S())
+	s.BindHookHandler("/dispatch", ghttp.HookBeforeServe, func(r *ghttp.Request) {
+		r.Response.Write("dispatch-hook:")
+	})
 	s.BindHandler("/dispatch", func(r *ghttp.Request) {
 		r.Response.Write("dispatch:" + r.URL.Path)
 	})
+	s.BindHandler("/unmatched", func(r *ghttp.Request) {
+		unmatchedCalled.Store(true)
+		r.Response.Write("unmatched:" + r.URL.Path)
+	})
 	s.Group("/admin", func(group *ghttp.RouterGroup) {
+		group.Hook("/*", ghttp.HookBeforeServe, func(r *ghttp.Request) {
+			r.Response.Write("before:" + r.URL.Path + ":")
+		})
+		group.Hook("/*", ghttp.HookAfterServe, func(r *ghttp.Request) {
+			r.Response.Write(":after:" + r.URL.Path)
+		})
 		group.Middleware(func(r *ghttp.Request) {
 			r.Response.Write("mw:")
 			r.Middleware.Next()
@@ -142,8 +158,11 @@ func Test_XUrlPath_ServePathContext(t *testing.T) {
 		})
 	})
 	s.SetHandler(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/dispatch" {
+		switch r.URL.Path {
+		case "/dispatch":
 			r = ghttp.RequestWithServePath(r, "/admin/secret")
+		case "/unmatched":
+			r = ghttp.RequestWithServePath(r, "/does-not-exist")
 		}
 		s.ServeHTTP(w, r)
 	})
@@ -163,8 +182,71 @@ func Test_XUrlPath_ServePathContext(t *testing.T) {
 		c.SetPrefix(fmt.Sprintf("http://127.0.0.1:%d", s.GetListenedPort()))
 		c.SetHeader(ghttp.HeaderXUrlPath, "/dispatch")
 
-		t.Assert(c.GetContent(ctx, "/dispatch"), "mw:secret:/dispatch:")
-		t.Assert(c.GetContent(ctx, "/admin/secret"), "mw:secret:/admin/secret:")
+		t.Assert(c.GetContent(ctx, "/dispatch"), "before:/dispatch:mw:secret:/dispatch::after:/dispatch")
+		t.Assert(c.GetContent(ctx, "/admin/secret"), "before:/admin/secret:mw:secret:/admin/secret::after:/admin/secret")
+
+		resp, err := c.Get(ctx, "/unmatched")
+		t.AssertNil(err)
+		t.Assert(resp.StatusCode, http.StatusNotFound)
+		t.Assert(resp.ReadAllString(), "Not Found")
+		t.AssertNil(resp.Close())
+		t.Assert(unmatchedCalled.Load(), false)
+	})
+}
+
+// Test_XUrlPath_ServePathNormalized checks that RequestWithServePath normalizes
+// trailing slashes and missing leading slashes (even in the presence of a "/*"
+// fuzzy route), normalizes slash-only paths to "/", and clears overrides when
+// given an empty string.
+func Test_XUrlPath_ServePathNormalized(t *testing.T) {
+	s := g.Server(guid.S())
+	s.BindHandler("/", func(r *ghttp.Request) {
+		r.Response.Write("root:" + r.URL.Path)
+	})
+	s.BindHandler("/*", func(r *ghttp.Request) {
+		r.Response.Write("wildcard:" + r.URL.Path)
+	})
+	s.BindHandler("/admin/secret", func(r *ghttp.Request) {
+		r.Response.Write("secret:" + r.URL.Path)
+	})
+	s.BindHandler("/cleared", func(r *ghttp.Request) {
+		r.Response.Write("cleared:" + r.URL.Path)
+	})
+	s.SetHandler(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/trailing":
+			r = ghttp.RequestWithServePath(r, "/admin/secret/")
+		case "/relative":
+			r = ghttp.RequestWithServePath(r, "admin/secret")
+		case "/relative-trailing":
+			r = ghttp.RequestWithServePath(r, "admin/secret/")
+		case "/slashes":
+			r = ghttp.RequestWithServePath(r, "///")
+		case "/cleared":
+			r = ghttp.RequestWithServePath(ghttp.RequestWithServePath(r, "/admin/secret"), "")
+		}
+		s.ServeHTTP(w, r)
+	})
+	s.SetDumpRouterMap(false)
+	if err := s.Start(); err != nil {
+		t.Fatalf("start server: %v", err)
+	}
+	defer func() {
+		if err := s.Shutdown(); err != nil {
+			t.Errorf("shutdown server: %v", err)
+		}
+	}()
+
+	time.Sleep(100 * time.Millisecond)
+	gtest.C(t, func(t *gtest.T) {
+		c := g.Client()
+		c.SetPrefix(fmt.Sprintf("http://127.0.0.1:%d", s.GetListenedPort()))
+
+		t.Assert(c.GetContent(ctx, "/trailing"), "secret:/trailing")
+		t.Assert(c.GetContent(ctx, "/relative"), "secret:/relative")
+		t.Assert(c.GetContent(ctx, "/relative-trailing"), "secret:/relative-trailing")
+		t.Assert(c.GetContent(ctx, "/slashes"), "root:/slashes")
+		t.Assert(c.GetContent(ctx, "/cleared"), "cleared:/cleared")
 	})
 }
 

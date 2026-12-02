@@ -1081,7 +1081,33 @@ func Test_IsXmlBody(t *testing.T) {
 	})
 }
 
-// Test_RequestWithServePath checks the context value RequestWithServePath stores.
+// Test_normalizeServePath checks that serve paths are normalized to match
+// normal request routing while keeping empty strings empty to clear overrides.
+func Test_normalizeServePath(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		cases := []struct {
+			input string
+			want  string
+		}{
+			{input: "", want: ""},
+			{input: "/", want: "/"},
+			{input: "//", want: "/"},
+			{input: "///", want: "/"},
+			{input: "/admin/secret", want: "/admin/secret"},
+			{input: "/admin/secret/", want: "/admin/secret"},
+			{input: "/admin/secret///", want: "/admin/secret"},
+			{input: "admin/secret", want: "/admin/secret"},
+			{input: "admin/secret/", want: "/admin/secret"},
+			{input: "admin/secret///", want: "/admin/secret"},
+			{input: "a", want: "/a"},
+		}
+		for _, tc := range cases {
+			t.Assert(normalizeServePath(tc.input), tc.want)
+		}
+	})
+}
+
+// Test_RequestWithServePath checks the normalized context value RequestWithServePath stores.
 func Test_RequestWithServePath(t *testing.T) {
 	gtest.C(t, func(t *gtest.T) {
 		t.AssertNil(RequestWithServePath(nil, "/admin"))
@@ -1092,7 +1118,16 @@ func Test_RequestWithServePath(t *testing.T) {
 		t.Assert(servePathFromContext(routed.Context()), "/admin/secret")
 		t.Assert(routed.URL.Path, "/public")
 
-		cleared := RequestWithServePath(base, "")
+		trailing := RequestWithServePath(base, "/admin/secret/")
+		t.Assert(servePathFromContext(trailing.Context()), "/admin/secret")
+
+		relative := RequestWithServePath(base, "admin/secret")
+		t.Assert(servePathFromContext(relative.Context()), "/admin/secret")
+
+		slashes := RequestWithServePath(base, "///")
+		t.Assert(servePathFromContext(slashes.Context()), "/")
+
+		cleared := RequestWithServePath(routed, "")
 		t.Assert(servePathFromContext(cleared.Context()), "")
 	})
 }
