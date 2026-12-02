@@ -71,6 +71,11 @@ func Test_RemoveSymbols(t *testing.T) {
 	gtest.C(t, func(t *gtest.T) {
 		t.Assert(utils.RemoveSymbols(`-a-b._a c1!@#$%^&*()_+:";'.,'01`), `abac101`)
 		t.Assert(utils.RemoveSymbols(`-a-b我._a c1!@#$%^&*是()_+:帅";'.,哥'01`), `ab我ac1是帅哥01`)
+		t.Assert(utils.RemoveSymbols(``), ``)
+		t.Assert(utils.RemoveSymbols(`abcXYZ123`), `abcXYZ123`)
+		t.Assert(utils.RemoveSymbols(`a😀b`), `a😀b`)
+		// Invalid UTF-8 bytes are decoded as utf8.RuneError and kept.
+		t.Assert(utils.RemoveSymbols("a\xffb\xfe"), "a�b�")
 	})
 }
 
