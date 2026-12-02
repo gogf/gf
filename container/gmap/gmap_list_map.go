@@ -76,7 +76,10 @@ func (m *ListMap) IteratorDesc(f func(key any, value any) bool) {
 
 // Clone returns a new link map with copy of current map data.
 func (m *ListMap) Clone(safe ...bool) *ListMap {
-	return NewListMapFrom(m.Map(), safe...)
+	m.lazyInit()
+	return &ListMap{
+		ListKVMap: m.ListKVMap.Clone(safe...),
+	}
 }
 
 // Clear deletes all data of the map, it will remake a new underlying data map.
