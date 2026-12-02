@@ -1080,3 +1080,33 @@ func Test_IsXmlBody(t *testing.T) {
 		}
 	})
 }
+
+// Test_RequestWithServePath checks the context value RequestWithServePath stores.
+func Test_RequestWithServePath(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		t.AssertNil(RequestWithServePath(nil, "/admin"))
+
+		base := httptest.NewRequest(http.MethodGet, "http://example.com/public", nil)
+		routed := RequestWithServePath(base, "/admin/secret")
+		t.Assert(servePathFromContext(base.Context()), "")
+		t.Assert(servePathFromContext(routed.Context()), "/admin/secret")
+		t.Assert(routed.URL.Path, "/public")
+
+		cleared := RequestWithServePath(base, "")
+		t.Assert(servePathFromContext(cleared.Context()), "")
+	})
+}
+
+// Test_servePathFromContext checks that missing, empty, and non-string values
+// do not yield a routing path.
+func Test_servePathFromContext(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		t.Assert(servePathFromContext(nil), "")
+		t.Assert(servePathFromContext(context.Background()), "")
+		t.Assert(servePathFromContext(context.WithValue(context.Background(), servePathContextKey{}, "")), "")
+		t.Assert(servePathFromContext(context.WithValue(context.Background(), servePathContextKey{}, 1)), "")
+
+		ctx := context.WithValue(context.Background(), servePathContextKey{}, "/admin")
+		t.Assert(servePathFromContext(ctx), "/admin")
+	})
+}

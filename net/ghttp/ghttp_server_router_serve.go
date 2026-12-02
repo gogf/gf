@@ -57,6 +57,40 @@ func (s *Server) serveCacheKey(method, path, domain string) string {
 	return method + ":" + path + strings.ToLower(domain)
 }
 
+// servePathContextKey is the context key for a routing path chosen by application code.
+// The key type is unexported, so only RequestWithServePath can set it.
+type servePathContextKey struct{}
+
+// RequestWithServePath returns a copy of r that Server.ServeHTTP routes with path.
+// The copy keeps the original URL path, so handlers and hooks still see the client path
+// in URL.Path. Middleware and hooks registered on path still run.
+//
+// path must be chosen by application code. Passing a client header or any other
+// client-controlled value selects the handler for the caller.
+// A SetHandler re-dispatches with:
+//
+//	r = RequestWithServePath(r, "/internal")
+//	s.ServeHTTP(w, r)
+func RequestWithServePath(r *http.Request, path string) *http.Request {
+	if r == nil {
+		return nil
+	}
+	return r.WithContext(context.WithValue(r.Context(), servePathContextKey{}, path))
+}
+
+// servePathFromContext returns the application-chosen routing path stored in ctx.
+// It returns an empty string when ctx has no such path.
+func servePathFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	path, ok := ctx.Value(servePathContextKey{}).(string)
+	if !ok {
+		return ""
+	}
+	return path
+}
+
 // getHandlersWithCache searches the router item with cache feature for a given request.
 func (s *Server) getHandlersWithCache(r *Request) (parsedItems []*HandlerItemParsed, serveItem *HandlerItemParsed, hasHook, hasServe bool) {
 	var (
@@ -85,8 +119,10 @@ func (s *Server) getHandlersWithCache(r *Request) (parsedItems []*HandlerItemPar
 		}
 	}
 	// Search and cache the router handlers.
-	if xUrlPath := r.Header.Get(HeaderXUrlPath); xUrlPath != "" {
-		path = xUrlPath
+	// An application-chosen path overrides URL.Path for the lookup only.
+	// The client header X-Url-Path is not a routing input.
+	if servePath := servePathFromContext(ctx); servePath != "" {
+		path = servePath
 	}
 	var handlerCacheKey = s.serveCacheKey(method, path, host)
 	value, err := s.serveCache.GetOrSetFunc(ctx, handlerCacheKey, func(ctx context.Context) (any, error) {
