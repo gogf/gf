@@ -101,10 +101,11 @@ func MapToSlice(data any) []any {
 	}
 	switch reflectKind {
 	case reflect.Map:
-		array := make([]any, 0)
-		for _, key := range reflectValue.MapKeys() {
-			array = append(array, key.Interface())
-			array = append(array, reflectValue.MapIndex(key).Interface())
+		array := make([]any, 0, reflectValue.Len()*2)
+		mapIter := reflectValue.MapRange()
+		for mapIter.Next() {
+			array = append(array, mapIter.Key().Interface())
+			array = append(array, mapIter.Value().Interface())
 		}
 		return array
 	}
