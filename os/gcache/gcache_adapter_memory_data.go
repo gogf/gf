@@ -215,19 +215,20 @@ func (d *memoryData) SetMap(data map[any]any, expireTime int64) error {
 
 // SetWithLock sets `key` with `value` if `key` does not exist or is expired.
 // The returned `stored` is true if the item was written by this call, and `exists`
-// is true if `key` is in the cache after the call.
+// is true if `key` is in the cache after the call. The expiration timestamp of the
+// item is taken from `expire` when the item is written.
 //
 // If `value` is a function, it is called to get the value. The call holds a lock of
 // `key` instead of the lock of the whole cache, so concurrent calls for the same key
 // call it only once, and the function can still use other keys of the cache.
-func (d *memoryData) SetWithLock(ctx context.Context, key any, value any, expireTimestamp int64) (result any, stored, exists bool, err error) {
+func (d *memoryData) SetWithLock(ctx context.Context, key any, value any, expire func() int64) (result any, stored, exists bool, err error) {
 	f, ok := value.(Func)
 	if !ok {
 		// Compatible with raw function value.
 		f, ok = value.(func(ctx context.Context) (value any, err error))
 	}
 	if !ok {
-		return d.setIfNotExist(key, value, expireTimestamp)
+		return d.setIfNotExist(key, value, expire)
 	}
 	unlock := d.lockKey(key)
 	defer unlock()
@@ -240,18 +241,18 @@ func (d *memoryData) SetWithLock(ctx context.Context, key any, value any, expire
 	if value == nil {
 		return nil, false, false, nil
 	}
-	return d.setIfNotExist(key, value, expireTimestamp)
+	return d.setIfNotExist(key, value, expire)
 }
 
 // setIfNotExist sets `key` with `value` if `key` does not exist or is expired.
 // It returns the value of `key` in the cache after the call.
-func (d *memoryData) setIfNotExist(key any, value any, expireTimestamp int64) (result any, stored, exists bool, err error) {
+func (d *memoryData) setIfNotExist(key any, value any, expire func() int64) (result any, stored, exists bool, err error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if v, ok := d.data[key]; ok && !v.IsExpired() {
 		return v.v, false, true, nil
 	}
-	d.data[key] = memoryDataItem{v: value, e: expireTimestamp}
+	d.data[key] = memoryDataItem{v: value, e: expire()}
 	return value, true, true, nil
 }
 
