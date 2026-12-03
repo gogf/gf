@@ -103,6 +103,19 @@ func Test_Ajax(t *testing.T) {
 	})
 }
 
+func Test_Ajax_JavaScriptEscaping(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		page := gpage.New(5, 1, 2, `/user/list?kw='x&page={.page}`)
+		page.AjaxActionName = "LoadPage"
+		t.Assert(page.NextPage(), `<a class="GPageLink" href="javascript:LoadPage('/user/list?kw=\&#39;x&amp;page=3')" title="">&gt;</a>`)
+	})
+	gtest.C(t, func(t *gtest.T) {
+		page := gpage.New(5, 1, 2, `/user/list?a="b<c&page={.page}`)
+		page.AjaxActionName = "LoadPage"
+		t.Assert(page.NextPage(), `<a class="GPageLink" href="javascript:LoadPage('/user/list?a=\&#34;b\x3cc&amp;page=3')" title="">&gt;</a>`)
+	})
+}
+
 func Test_PredefinedContent(t *testing.T) {
 	gtest.C(t, func(t *gtest.T) {
 		page := gpage.New(5, 1, 2, `/user/list/{.page}`)
