@@ -203,7 +203,7 @@ func (s *StorageFile) GetSession(ctx context.Context, sessionId string, ttl time
 	if err != nil {
 		return nil, err
 	}
-	content := gfile.GetBytes(path)
+	content := s.readSessionBytes(path)
 	// It updates the TTL only if the session file already exists.
 	if len(content) > 8 {
 		timestampMilli := gbinary.DecodeToInt64(content[:8])
