@@ -298,11 +298,15 @@ func (s *StorageFile) checkAndClearSessionFile(ctx context.Context, path string)
 	if err != nil {
 		return err
 	}
-	defer file.Close()
 	// Read the session file updated timestamp in milliseconds.
 	readBytesCount, err = file.Read(timestampMilliBytes)
+	// Close before any removal: Windows cannot delete a file that still has an open handle.
+	closeErr := file.Close()
 	if err != nil {
-		return
+		return err
+	}
+	if closeErr != nil {
+		return gerror.Wrapf(closeErr, `close session file "%s" failed`, path)
 	}
 	if readBytesCount != 8 {
 		return gerror.Newf(`invalid read bytes count "%d", expect "8"`, readBytesCount)

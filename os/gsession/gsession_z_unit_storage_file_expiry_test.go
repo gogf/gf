@@ -1,12 +1,10 @@
-//go:build !windows
-
 // Copyright GoFrame Author(https://goframe.org). All Rights Reserved.
 //
 // This Source Code Form is subject to the terms of the MIT License.
 // If a copy of the MIT was not distributed with this file,
 // You can obtain one at https://github.com/gogf/gf.
 
-// This file tests expired session file cleanup; Windows cannot remove the file it holds open.
+// This file tests expired session file cleanup.
 
 package gsession
 
