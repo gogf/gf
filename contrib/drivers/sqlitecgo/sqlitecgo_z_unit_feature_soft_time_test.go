@@ -793,9 +793,11 @@ CREATE TABLE %s (
 		t.AssertNil(err)
 		t.Assert(one.IsEmpty(), true)
 
+		// The soft delete condition of the LEFT JOIN table goes into its ON clause, so the row
+		// of the main table is kept even if its joined row is soft deleted.
 		one, err = db.Model(table2, "t2").LeftJoin(table1, "t1", "t2.id=t1.id").Fields("t2.name").One()
 		t.AssertNil(err)
-		t.Assert(one.IsEmpty(), true)
+		t.Assert(one["name"], "name_2")
 	})
 }
 
