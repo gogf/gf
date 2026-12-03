@@ -9,6 +9,7 @@ package gaussdb
 import (
 	"database/sql"
 	"fmt"
+	"strings"
 
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/errors/gcode"
@@ -34,23 +35,33 @@ func (d *Driver) Open(config *gdb.ConfigNode) (db *sql.DB, err error) {
 	return
 }
 
+// quoteDSNValue quotes a value for the keyword/value DSN format accepted by the
+// openGauss connector. Single quotes and backslashes inside the value are escaped with
+// a backslash, so the value reaches the server literally instead of being reinterpreted
+// by the DSN parser.
+func quoteDSNValue(value string) string {
+	value = strings.ReplaceAll(value, `\`, `\\`)
+	value = strings.ReplaceAll(value, `'`, `\'`)
+	return `'` + value + `'`
+}
+
 func configNodeToSource(config *gdb.ConfigNode) (string, error) {
 	var source string
 	source = fmt.Sprintf(
-		"user=%s password='%s' host=%s sslmode=disable",
-		config.User, config.Pass, config.Host,
+		"user=%s password=%s host=%s sslmode=disable",
+		quoteDSNValue(config.User), quoteDSNValue(config.Pass), quoteDSNValue(config.Host),
 	)
 	if config.Port != "" {
-		source = fmt.Sprintf("%s port=%s", source, config.Port)
+		source = fmt.Sprintf("%s port=%s", source, quoteDSNValue(config.Port))
 	}
 	if config.Name != "" {
-		source = fmt.Sprintf("%s dbname=%s", source, config.Name)
+		source = fmt.Sprintf("%s dbname=%s", source, quoteDSNValue(config.Name))
 	}
 	if config.Namespace != "" {
-		source = fmt.Sprintf("%s search_path=%s", source, config.Namespace)
+		source = fmt.Sprintf("%s search_path=%s", source, quoteDSNValue(config.Namespace))
 	}
 	if config.Timezone != "" {
-		source = fmt.Sprintf("%s timezone=%s", source, config.Timezone)
+		source = fmt.Sprintf("%s timezone=%s", source, quoteDSNValue(config.Timezone))
 	}
 	if config.Extra != "" {
 		extraMap, err := gstr.Parse(config.Extra)
@@ -61,6 +72,8 @@ func configNodeToSource(config *gdb.ConfigNode) (string, error) {
 				`invalid extra configuration: %s`, config.Extra,
 			)
 		}
+		// Extra is appended verbatim: it is additional DSN options in the connector
+		// syntax, so callers may already provide quoting here, e.g. options='-c a=b'.
 		for k, v := range extraMap {
 			source += fmt.Sprintf(` %s=%s`, k, v)
 		}
