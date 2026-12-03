@@ -12,6 +12,8 @@ import (
 	"net/url"
 	"strings"
 
+	mysqlDriver "github.com/go-sql-driver/mysql"
+
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/errors/gcode"
 	"github.com/gogf/gf/v2/errors/gerror"
@@ -21,9 +23,12 @@ import (
 // Note that it converts time.Time argument to local timezone in default.
 func (d *Driver) Open(config *gdb.ConfigNode) (db *sql.DB, err error) {
 	var (
-		source               = configNodeToSource(config)
 		underlyingDriverName = "mysql"
 	)
+	source, err := configNodeToSource(config)
+	if err != nil {
+		return nil, err
+	}
 	if db, err = sql.Open(underlyingDriverName, source); err != nil {
 		err = gerror.WrapCodef(
 			gcode.CodeDbOperationError, err,
@@ -34,12 +39,13 @@ func (d *Driver) Open(config *gdb.ConfigNode) (db *sql.DB, err error) {
 	return
 }
 
+// configNodeToSource builds the DSN for `config` and checks that it parses back to the
+// same values. The MySQL DSN grammar has no escaping for some fields, for example a colon
+// in the user name or a question mark in the database name, so such values are rejected
+// instead of silently connecting as a different user or to a different database.
 // [username[:password]@][protocol[(address)]]/dbname[?param1=value1&...&paramN=valueN]
-func configNodeToSource(config *gdb.ConfigNode) string {
-	var (
-		source  string
-		portStr string
-	)
+func configNodeToSource(config *gdb.ConfigNode) (source string, err error) {
+	var portStr string
 	if config.Port != "" {
 		portStr = ":" + config.Port
 	}
@@ -56,5 +62,22 @@ func configNodeToSource(config *gdb.ConfigNode) string {
 	if config.Extra != "" {
 		source = fmt.Sprintf("%s&%s", source, config.Extra)
 	}
-	return source
+
+	parsedConfig, parseErr := mysqlDriver.ParseDSN(source)
+	if parseErr != nil {
+		return "", gerror.WrapCodef(
+			gcode.CodeInvalidParameter, parseErr, `invalid mysql connection configuration`,
+		)
+	}
+	if parsedConfig.User != config.User ||
+		parsedConfig.Passwd != config.Pass ||
+		parsedConfig.DBName != config.Name {
+		return "", gerror.NewCodef(
+			gcode.CodeInvalidParameter,
+			`mysql connection configuration cannot be represented in DSN, `+
+				`user "%s" or dbname "%s" contains characters reserved by the DSN syntax`,
+			config.User, config.Name,
+		)
+	}
+	return source, nil
 }
