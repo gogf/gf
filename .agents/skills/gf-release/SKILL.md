@@ -244,10 +244,10 @@ gh release view vX.Y.Z -R gogf/gf --json body --jq '.body' | grep -E "^#|^\*\*"
 
 1. 选择目录：补丁版本放在`docs/release/v<major>.<minor>.x/`（例如`docs/release/v2.10.x/`）；新子版本放在`docs/release/`根目录，命名为`v<major>.<minor> YYYY-MM-DD.md`。
 2. 文件名用`vX.Y.Z YYYY-MM-DD.md`，日期取正式发布日（与 Release 的`publishedAt`一致），不要写草稿日期。
-3. `front matter`按同目录既有文件填写：`slug: '/release/vX.Y.Z'`、`title: 'vX.Y.Z YYYY-MM-DD'`、`sidebar_position`（续同目录序号）、`hide_title: true`、`keywords`、`description`。
-4. 正文沿用同目录结构：导语 H2（概括本版本重点）→ 完整变更与代码差异链接 → `## 新功能` → `## 问题修复`（按组件分`###`）→ `## 性能优化` → `## 代码重构` → `## CI 与依赖` → `## 新贡献者` → `## 升级建议`（升级命令固定写`go get -v github.com/gogf/gf/v2@vX.Y.Z`，不要带`-u`，避免顺手升级无关的传递依赖；后面再列需要重点验证的能力）。
+3. `front matter`按同目录既有文件填写：`slug: '/release/vX.Y.Z'`、`title: 'vX.Y.Z YYYY-MM-DD'`、`sidebar_position`、`hide_title: true`、`keywords`、`description`。同目录按版本倒序排列，最新版本恒为`sidebar_position: 1`（例如`docs/release/v2.10.x/`里`v2.10.6`为 1，更早页面依次为 2 到 7）；因此新页面填`1`，并把同目录中每个更早页面的`sidebar_position`各加 1，否则新页面会排到侧栏最下面。
+4. 正文沿用同目录结构：导语 H2（概括本版本重点）→ 完整变更与代码差异链接 → `## 新功能` → `## 问题修复`（按组件分`###`）→ `## 性能优化` → `## 代码重构` → `## 测试与质量` → `## CI 与依赖` → `## 文档` → `## 新贡献者` → `## 升级建议`（升级命令固定写`go get -v github.com/gogf/gf/v2@vX.Y.Z`，不要带`-u`，避免顺手升级无关的传递依赖；后面再列需要重点验证的能力）。章节只在本次确实有该类改动时保留，没有就整节省略，不要留空标题；顺序以最新的`docs/release/v2.10.x/v2.10.6 2026-11-27.md`为准。
 5. 按站点规范补英文镜像：`i18n/en/docusaurus-plugin-content-docs/current/release/`下保持相同相对路径，翻译正文与`keywords`、`description`，markdown 链接保留中文目录名。
-6. 在`gf-site`执行`make check`确认中英文文档一一对应，再提交 PR。只新增本版本文档，不要顺手修改历史版本文档。
+6. 在`gf-site`执行`make check`确认中英文文档一一对应，再提交 PR。历史版本文档只允许按第 3 点重排`sidebar_position`，其余内容不要顺手修改。
 
 ## 常见问题
 
