@@ -64,7 +64,7 @@ The `gf` commands are grouped into three categories: project and runtime, code g
 | --- | --- |
 | `gf gen dao` | Generate `dao`, `do` and `entity` code from database tables |
 | `gf gen ctrl` | Parse `api` definitions and generate controller and SDK code |
-| `gf gen service` | Parse structs and methods in packages and generate `service` interface files |
+| `gf gen service` | Deprecated. Parse structs and methods in packages and generate `service` interface files. Maintain business module packages directly under `service` |
 | `gf gen pb` | Parse `proto` files and generate protobuf code |
 | `gf gen pbentity` | Generate `entity` message files in protobuf3 format |
 | `gf gen enums` | Parse Go files in the project and generate enum definition files |
