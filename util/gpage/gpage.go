@@ -14,9 +14,10 @@ import (
 	"fmt"
 	"html"
 	"math"
+	"strconv"
+	"strings"
 
 	"github.com/gogf/gf/v2/text/gstr"
-	"github.com/gogf/gf/v2/util/gconv"
 )
 
 // Page is the pagination implementer.
@@ -124,7 +125,7 @@ func (p *Page) PageBar() string {
 	for i := begin; i < begin+p.PageBarNum; i++ {
 		if i <= p.TotalPage {
 			if i != p.CurrentPage {
-				barText := gconv.String(i)
+				barText := strconv.Itoa(i)
 				barContent += p.GetLink(i, barText, barText)
 			} else {
 				barContent += fmt.Sprintf(`<span class="%s">%d</span>`, p.SpanStyle, i)
@@ -213,11 +214,30 @@ func (p *Page) GetContent(mode int) string {
 	return ""
 }
 
+// getRawUrl parses the UrlTemplate with given page number without HTML escaping.
+func (p *Page) getRawUrl(page int) string {
+	return gstr.Replace(p.UrlTemplate, DefaultPagePlaceHolder, strconv.Itoa(page))
+}
+
 // GetUrl parses the UrlTemplate with given page number and returns the URL string.
 // The UrlTemplate attribute can be a URL or URI string containing the "{.page}" placeholder,
 // which will be replaced by the actual page number.
 func (p *Page) GetUrl(page int) string {
-	return html.EscapeString(gstr.Replace(p.UrlTemplate, DefaultPagePlaceHolder, gconv.String(page)))
+	return html.EscapeString(p.getRawUrl(page))
+}
+
+// escapeJSString escapes `s` for a single-quoted JavaScript string literal that
+// is embedded in an HTML attribute, so quotes and angle brackets cannot break
+// out of the `javascript:` handler. Backslashes are escaped before quotes.
+func escapeJSString(s string) string {
+	s = strings.ReplaceAll(s, `\`, `\\`)
+	s = strings.ReplaceAll(s, `'`, `\'`)
+	s = strings.ReplaceAll(s, `"`, `\"`)
+	s = strings.ReplaceAll(s, "\n", `\n`)
+	s = strings.ReplaceAll(s, "\r", `\r`)
+	s = strings.ReplaceAll(s, "<", `\x3c`)
+	s = strings.ReplaceAll(s, ">", `\x3e`)
+	return html.EscapeString(s)
 }
 
 // GetLink returns the HTML link tag `a` content for given page number.
@@ -229,7 +249,7 @@ func (p *Page) GetLink(page int, text, title string) string {
 	if len(p.AjaxActionName) > 0 {
 		return fmt.Sprintf(
 			`<a class="%s" href="javascript:%s('%s')" title="%s">%s</a>`,
-			p.LinkStyle, p.AjaxActionName, p.GetUrl(page), escapedTitle, escapedText,
+			p.LinkStyle, p.AjaxActionName, escapeJSString(p.getRawUrl(page)), escapedTitle, escapedText,
 		)
 	} else {
 		return fmt.Sprintf(
