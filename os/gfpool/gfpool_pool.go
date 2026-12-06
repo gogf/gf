@@ -40,8 +40,8 @@ func New(path string, flag int, perm os.FileMode, ttl ...time.Duration) *Pool {
 }
 
 // newFilePool creates and returns a file pointer pool with given file path, flag and opening permission.
-func newFilePool(p *Pool, path string, flag int, perm os.FileMode, ttl time.Duration) *gpool.Pool {
-	pool := gpool.New(ttl, func() (any, error) {
+func newFilePool(p *Pool, path string, flag int, perm os.FileMode, ttl time.Duration) *gpool.TPool[*File] {
+	pool := gpool.NewTPool(ttl, func() (*File, error) {
 		file, err := os.OpenFile(path, flag, perm)
 		if err != nil {
 			err = gerror.Wrapf(err, `os.OpenFile failed for file "%s", flag "%d", perm "%s"`, path, flag, perm)
@@ -55,8 +55,8 @@ func newFilePool(p *Pool, path string, flag int, perm os.FileMode, ttl time.Dura
 			perm: perm,
 			path: path,
 		}, nil
-	}, func(i any) {
-		_ = i.(*File).File.Close()
+	}, func(file *File) {
+		_ = file.File.Close()
 	})
 	return pool
 }
@@ -66,10 +66,9 @@ func newFilePool(p *Pool, path string, flag int, perm os.FileMode, ttl time.Dura
 // Note that it should be closed when it will never be used. When it's closed, it is not
 // really closed the underlying file pointer but put back to the file pointer pool.
 func (p *Pool) File() (*File, error) {
-	if v, err := p.pool.Get(); err != nil {
+	if f, err := p.pool.Get(); err != nil {
 		return nil, err
 	} else {
-		f := v.(*File)
 		f.stat, err = os.Stat(f.path)
 		if f.flag&os.O_CREATE > 0 {
 			// The file may have been renamed or removed and another file created at the same path,

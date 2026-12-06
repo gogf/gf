@@ -259,12 +259,22 @@ func (c *Conn) PSubscribe(ctx context.Context, pattern string, patterns ...strin
 }
 
 // ReceiveMessage receives a single message of subscription from the Redis server.
+// It ignores subscription and pong replies, which are control messages of the
+// PubSub connection rather than data messages.
 func (c *Conn) ReceiveMessage(ctx context.Context) (*gredis.Message, error) {
-	v, err := c.Receive(ctx)
-	if err != nil {
-		return nil, err
+	if c.ps == nil {
+		return nil, gerror.New(`Redis PubSub is not subscribed`)
 	}
-	return v.Val().(*gredis.Message), nil
+	msg, err := c.ps.ReceiveMessage(ctx)
+	if err != nil {
+		return nil, gerror.Wrapf(err, `Redis PubSub ReceiveMessage failed`)
+	}
+	return &gredis.Message{
+		Channel:      msg.Channel,
+		Pattern:      msg.Pattern,
+		Payload:      msg.Payload,
+		PayloadSlice: msg.PayloadSlice,
+	}, nil
 }
 
 // traceSpanEnd checks and adds redis trace information to OpenTelemetry.

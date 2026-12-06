@@ -196,7 +196,7 @@ func (c *Converter) SliceFloat32(anyInput any, option ...SliceOption) ([]float32
 			length = originValueAndKind.OriginValue.Len()
 			slice  = make([]float32, length)
 		)
-		for i := 0; i < length; i++ {
+		for i := range length {
 			f, err = c.Float32(originValueAndKind.OriginValue.Index(i).Interface())
 			if err != nil && !sliceOption.ContinueOnError {
 				return nil, err
@@ -397,7 +397,7 @@ func (c *Converter) SliceFloat64(anyInput any, option ...SliceOption) ([]float64
 			length = originValueAndKind.OriginValue.Len()
 			slice  = make([]float64, length)
 		)
-		for i := 0; i < length; i++ {
+		for i := range length {
 			f, err = c.Float64(originValueAndKind.OriginValue.Index(i).Interface())
 			if err != nil && !sliceOption.ContinueOnError {
 				return nil, err

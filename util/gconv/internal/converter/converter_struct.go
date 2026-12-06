@@ -154,7 +154,7 @@ func (c *Converter) Struct(params, pointer any, option ...StructOption) (err err
 			defer func() {
 				if err != nil {
 					// If it is converted failed, it reset the `pointer` to nil.
-					pointerReflectValue.Elem().Set(reflect.Zero(pointerReflectValue.Type().Elem()))
+					pointerReflectValue.Elem().SetZero()
 				}
 			}()
 		}
@@ -391,7 +391,7 @@ func (c *Converter) bindVarToStructField(
 	}
 	// Directly converting.
 	if empty.IsNil(srcValue) {
-		fieldValue.Set(reflect.Zero(fieldValue.Type()))
+		fieldValue.SetZero()
 		return nil
 	}
 	// Try to call custom converter.
@@ -587,7 +587,7 @@ func (c *Converter) bindVarToReflectValue(structFieldValue reflect.Value, value 
 					elemTypeName string
 					converted    bool
 				)
-				for i := 0; i < reflectValue.Len(); i++ {
+				for i := range reflectValue.Len() {
 					converted = false
 					var elem reflect.Value
 					if elemType.Kind() == reflect.Pointer {
