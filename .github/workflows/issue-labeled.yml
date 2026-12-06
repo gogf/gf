@@ -9,6 +9,9 @@ on:
 env: # Set environment variables
   TZ: Asia/Shanghai # Time zone (setting the time zone allows the 'Last Updated' on the page to use the time zone)
 
+permissions:
+  contents: read
+
 jobs:
   reply-labeled:
     permissions:
@@ -17,7 +20,7 @@ jobs:
     steps:
       - name: contribution welcome
         if: github.event.label.name == 'help wanted'
-        uses: actions/github-script@v9
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
         with:
           script: |
             const author = context.payload.issue.user.login
