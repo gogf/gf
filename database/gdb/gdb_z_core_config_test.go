@@ -207,3 +207,56 @@ func Test_Core_GetPrefix(t *testing.T) {
 		t.Assert(prefix, "gf_")
 	})
 }
+
+func Test_GetDefaultGroup_NotClearInstances(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		var (
+			originalGroup  = configs.group
+			originalConfig = configs.config
+			fakeDriverName = "fake_get_default_group_driver"
+		)
+		defer func() {
+			configs.Lock()
+			configs.group = originalGroup
+			configs.config = originalConfig
+			configs.Unlock()
+			delete(driverMap, fakeDriverName)
+			instances.Clear()
+		}()
+
+		err := Register(fakeDriverName, &fakeConfigDriver{})
+		t.AssertNil(err)
+
+		err = SetConfig(Config{
+			DefaultGroupName: ConfigGroup{
+				{
+					Host: "127.0.0.1",
+					Port: "3306",
+					Type: fakeDriverName,
+				},
+			},
+		})
+		t.AssertNil(err)
+
+		db1, err := Instance()
+		t.AssertNil(err)
+		t.AssertNE(db1, nil)
+
+		t.Assert(GetDefaultGroup(), DefaultGroupName)
+		t.Assert(instances.Size(), 1)
+
+		db2, err := Instance()
+		t.AssertNil(err)
+		t.Assert(db1 == db2, true)
+	})
+}
+
+type fakeConfigDriver struct{}
+
+func (d *fakeConfigDriver) New(core *Core, _ *ConfigNode) (DB, error) {
+	db := &dialectFakeDB{
+		Core: core,
+	}
+	core.db = db
+	return db, nil
+}

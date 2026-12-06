@@ -310,9 +310,8 @@ func SetDefaultGroup(name string) {
 	configs.group = name
 }
 
-// GetDefaultGroup returns the { name of default configuration.
+// GetDefaultGroup returns the group name of default configuration.
 func GetDefaultGroup() string {
-	defer instances.Clear()
 	configs.RLock()
 	defer configs.RUnlock()
 	return configs.group
