@@ -837,14 +837,20 @@ func (m *Model) getHolderAndArgsAsSubModel(ctx context.Context) (holder string, 
 	return
 }
 
+// getAutoPrefix returns the column prefix automatically added to the where conditions of a join
+// query, which is the prefix of the main table reference.
 func (m *Model) getAutoPrefix() string {
-	autoPrefix := ""
+	if len(m.tableRefs) > 0 {
+		if prefix := m.tableRefs[0].prefix; prefix != "" {
+			return m.QuoteWord(prefix)
+		}
+	}
 	if gstr.Contains(m.tables, " JOIN ") {
-		autoPrefix = m.QuoteWord(
+		return m.QuoteWord(
 			m.db.GetCore().guessPrimaryTableName(m.tablesInit),
 		)
 	}
-	return autoPrefix
+	return ""
 }
 
 func (m *Model) getFieldsAsStr() string {
