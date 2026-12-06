@@ -775,7 +775,9 @@ CREATE TABLE %s (
 			LeftJoin(tableName2+" b", `a.id=b.id`).
 			Fields(`a.id`, `b.nickname`).All()
 		t.AssertNil(err)
-		t.Assert(len(all), 0)
+		// The soft-deleted joined table behaves as if it has no matching row.
+		t.Assert(len(all), 1)
+		t.Assert(all[0]["nickname"].IsNil(), true)
 	})
 
 	// The variants below name tables of SQL Server schemas, db.Model("s1.t1"), which a model writes,
