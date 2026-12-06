@@ -245,15 +245,44 @@ func Test_Model_Count_GroupBy(t *testing.T) {
 			},
 			{
 				db.Model("t").Fields("name").Group("name"),
-				`SELECT COUNT(1) FROM (SELECT COUNT("name") FROM "t" GROUP BY "name") count_alias`,
+				`SELECT COUNT(1) FROM (SELECT COUNT(1) FROM "t" GROUP BY "name") count_alias`,
 			},
 			{
 				db.Model("t").Distinct().Fields("name").Group("name"),
-				`SELECT COUNT(1) FROM (SELECT COUNT(DISTINCT "name") FROM "t" GROUP BY "name") count_alias`,
+				`SELECT COUNT(1) FROM (SELECT COUNT(1) FROM "t" GROUP BY "name") count_alias`,
 			},
 			{
 				db.Model("t").Fields("name"),
 				`SELECT COUNT("name") FROM "t"`,
+			},
+		} {
+			sqlWithHolder, _ := c.model.getFormattedSqlAndArgs(ctx, SelectTypeCount, false)
+			t.Assert(sqlWithHolder, c.expect)
+		}
+	})
+}
+
+// Test_Model_Count_Fields asserts that models selecting several fields count rows
+// instead of emitting COUNT over those fields, which SQL rejects.
+func Test_Model_Count_Fields(t *testing.T) {
+	var ctx = context.Background()
+	gtest.C(t, func(t *gtest.T) {
+		db := newDialectFakeDB("id", "name")
+		for _, c := range []struct {
+			model  *Model
+			expect string
+		}{
+			{
+				db.Model("t").Fields("id", "name"),
+				`SELECT COUNT(1) FROM "t"`,
+			},
+			{
+				db.Model("t").Fields("id", "name").Group("name"),
+				`SELECT COUNT(1) FROM (SELECT COUNT(1) FROM "t" GROUP BY "name") count_alias`,
+			},
+			{
+				db.Model("t").Distinct().Fields("name"),
+				`SELECT COUNT(DISTINCT "name") FROM "t"`,
 			},
 		} {
 			sqlWithHolder, _ := c.model.getFormattedSqlAndArgs(ctx, SelectTypeCount, false)

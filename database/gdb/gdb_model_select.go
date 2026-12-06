@@ -20,6 +20,10 @@ import (
 	"github.com/gogf/gf/v2/util/gconv"
 )
 
+// countTableAlias must stay "count_alias": the SQL Server driver matches this exact
+// alias to name the unnamed inner COUNT(1) column of a grouped count.
+const countTableAlias = "count_alias"
+
 // All does "SELECT FROM ..." statement for the model.
 // It retrieves the records from table and returns the result as slice type.
 // It returns nil if there's no record retrieved with the given conditions from table.
@@ -762,27 +766,7 @@ func (m *Model) getFormattedSqlAndArgs(
 	tableExpression := m.getPartitionedTableExpression()
 	switch selectType {
 	case SelectTypeCount:
-		queryFields := "COUNT(1)"
-		if len(m.fields) > 0 {
-			// DO NOT quote the m.fields here, in case of fields like:
-			// DISTINCT t.user_id uid
-			queryFields = fmt.Sprintf(`COUNT(%s%s)`, m.distinct, m.getFieldsAsStr())
-		}
-		// Raw SQL Model.
-		if m.rawSql != "" {
-			conditionWhere, conditionExtra, conditionArgs := m.formatCondition(ctx, false, true)
-			sqlWithHolder = fmt.Sprintf(
-				"SELECT %s FROM (%s%s) AS T",
-				queryFields, m.rawSql, conditionWhere+conditionExtra,
-			)
-			return sqlWithHolder, conditionArgs
-		}
-		conditionWhere, conditionExtra, conditionArgs := m.formatCondition(ctx, false, true)
-		sqlWithHolder = fmt.Sprintf("SELECT %s FROM %s%s", queryFields, tableExpression, conditionWhere+conditionExtra)
-		if len(m.groupBy) > 0 {
-			sqlWithHolder = fmt.Sprintf("SELECT COUNT(1) FROM (%s) count_alias", sqlWithHolder)
-		}
-		return sqlWithHolder, conditionArgs
+		return m.getCountSqlAndArgs(ctx, tableExpression)
 
 	default:
 		conditionWhere, conditionExtra, conditionArgs := m.formatCondition(ctx, limit1, false)
@@ -803,6 +787,37 @@ func (m *Model) getFormattedSqlAndArgs(
 		)
 		return sqlWithHolder, conditionArgs
 	}
+}
+
+// getCountSqlAndArgs builds the COUNT statement of the model.
+func (m *Model) getCountSqlAndArgs(
+	ctx context.Context, tableExpression string,
+) (sqlWithHolder string, holderArgs []any) {
+	conditionWhere, conditionExtra, conditionArgs := m.formatCondition(ctx, false, true)
+	countExpression := "COUNT(1)"
+	if len(m.fields) == 1 {
+		countExpression = fmt.Sprintf(`COUNT(%s%s)`, m.distinct, m.getFieldsAsStr())
+	}
+	if m.rawSql != "" {
+		return fmt.Sprintf(
+			"SELECT %s FROM (%s%s) AS T",
+			countExpression, m.rawSql, conditionWhere+conditionExtra,
+		), conditionArgs
+	}
+	// One row per group. The inner select list is a single unnamed column so it cannot
+	// shadow a same-named column in GROUP BY or WHERE; the SQL Server driver names it.
+	if len(m.groupBy) > 0 {
+		inner := fmt.Sprintf(
+			"SELECT COUNT(1) FROM %s%s", tableExpression, conditionWhere+conditionExtra,
+		)
+		return fmt.Sprintf(
+			"SELECT COUNT(1) FROM (%s) %s", inner, countTableAlias,
+		), conditionArgs
+	}
+	return fmt.Sprintf(
+		"SELECT %s FROM %s%s",
+		countExpression, tableExpression, conditionWhere+conditionExtra,
+	), conditionArgs
 }
 
 // getPartitionedTableExpression returns the table expression of the model with the
