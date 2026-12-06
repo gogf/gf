@@ -793,9 +793,10 @@ CREATE TABLE %s (
 		t.AssertNil(err)
 		t.Assert(one.IsEmpty(), true)
 
+		// The soft-deleted joined table behaves as if it has no matching row.
 		one, err = db.Model(table2, "t2").LeftJoin(table1, "t1", "t2.id=t1.id").Fields("t2.name").One()
 		t.AssertNil(err)
-		t.Assert(one.IsEmpty(), true)
+		t.Assert(one["name"], "name_2")
 	})
 }
 

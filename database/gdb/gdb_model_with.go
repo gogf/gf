@@ -58,6 +58,7 @@ func (m *Model) With(objects ...any) *Model {
 				getTableNameFromOrmTag(object),
 			)
 			m.tables = m.tablesInit
+			m.baseTables = m.tablesInit
 			return model
 		}
 		model.withArray = append(model.withArray, object)

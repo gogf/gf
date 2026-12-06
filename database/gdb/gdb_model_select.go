@@ -10,6 +10,7 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"strings"
 
 	"github.com/gogf/gf/v2/container/gset"
 	"github.com/gogf/gf/v2/encoding/gjson"
@@ -759,7 +760,7 @@ func (m *Model) doGetAllBySql(
 func (m *Model) getFormattedSqlAndArgs(
 	ctx context.Context, selectType SelectType, limit1 bool,
 ) (sqlWithHolder string, holderArgs []any) {
-	tableExpression := m.getPartitionedTableExpression()
+	tableExpression := m.getTableExpression(ctx)
 	switch selectType {
 	case SelectTypeCount:
 		queryFields := "COUNT(1)"
@@ -805,28 +806,89 @@ func (m *Model) getFormattedSqlAndArgs(
 	}
 }
 
-// getPartitionedTableExpression returns the table expression of the model with the
-// partition clause of its driver inserted after the first table name, keeping a
-// following alias or JOIN valid: "`user` PARTITION (p0) AS u LEFT JOIN ...".
-// It returns the table expression unchanged if no partition is set, or if the driver
-// has no syntax for selecting partitions.
+// getTableExpression returns the FROM expression of the model. Structured joins are
+// rendered from baseTables and joins; a table string that contains joins is rendered
+// as a whole.
+func (m *Model) getTableExpression(ctx context.Context) string {
+	if !m.hasStructuredJoins() {
+		return m.getPartitionedTableExpression()
+	}
+	var b strings.Builder
+	b.WriteString(m.insertPartitionClause(m.baseTables))
+	for _, join := range m.joins {
+		b.WriteString(m.renderJoin(ctx, join))
+	}
+	return b.String()
+}
+
+// hasStructuredJoins reports whether joins are rendered from the structured list.
+// A base expression that contains JOIN is rendered as a whole instead.
+func (m *Model) hasStructuredJoins() bool {
+	return len(m.joins) > 0 && !gstr.Contains(m.baseTables, sqlJoin)
+}
+
+// renderJoin renders one structured join, including its soft delete conditions. A left
+// or inner join is filtered in its own ON clause, which keeps the outer join semantics
+// and is equivalent to a WHERE condition for inner joins. A right join preserves the
+// joined table, so the joined table is filtered in WHERE and the base tables are
+// filtered here instead.
+func (m *Model) renderJoin(ctx context.Context, join joinClause) string {
+	var b strings.Builder
+	b.WriteString(fmt.Sprintf(" %s JOIN %s", join.operator, join.table))
+	if join.alias != "" {
+		b.WriteString(" AS " + join.alias)
+	}
+	onParts := make([]string, 0, 2)
+	if join.on != "" {
+		onParts = append(onParts, join.on)
+	}
+	if join.operator == joinOperatorRight {
+		// The base tables are the non-preserved side of a right join: filtering them
+		// here null-extends a preserved joined row instead of removing it.
+		if condition := m.softTimeMaintainer().GetBaseDeleteCondition(ctx); condition != "" {
+			onParts = append(onParts, condition)
+		}
+	} else if condition := m.softTimeMaintainer().GetJoinDeleteCondition(ctx, join.softTableExpression()); condition != "" {
+		onParts = append(onParts, condition)
+	}
+	if len(onParts) > 0 {
+		b.WriteString(" ON ")
+		for i, part := range onParts {
+			if i > 0 {
+				b.WriteString(" AND ")
+			}
+			b.WriteString("(" + part + ")")
+		}
+	}
+	return b.String()
+}
+
+// getPartitionedTableExpression returns the model table expression with the partition
+// clause of its driver inserted after the first table name.
 func (m *Model) getPartitionedTableExpression() string {
-	if len(m.partition) == 0 || m.tables == "" {
-		return m.tables
+	return m.insertPartitionClause(m.tables)
+}
+
+// insertPartitionClause inserts the partition clause after the first table name of
+// `tableExpression`, keeping a following alias or JOIN valid. It returns the expression
+// unchanged if no partition is set, or if the driver has no syntax for selecting partitions.
+func (m *Model) insertPartitionClause(tableExpression string) string {
+	if len(m.partition) == 0 || tableExpression == "" {
+		return tableExpression
 	}
 	clause := m.db.FormatPartitionClause(m.partition)
 	if clause == "" {
-		return m.tables
+		return tableExpression
 	}
 	// The clause goes right after the first table name, before its alias or a JOIN.
-	var index = len(m.tables)
-	if i := gstr.Pos(m.tables, " "); i != -1 && i < index {
+	var index = len(tableExpression)
+	if i := gstr.Pos(tableExpression, " "); i != -1 && i < index {
 		index = i
 	}
-	if i := gstr.Pos(m.tables, ","); i != -1 && i < index {
+	if i := gstr.Pos(tableExpression, ","); i != -1 && i < index {
 		index = i
 	}
-	return m.tables[:index] + " " + clause + m.tables[index:]
+	return tableExpression[:index] + " " + clause + tableExpression[index:]
 }
 
 func (m *Model) getHolderAndArgsAsSubModel(ctx context.Context) (holder string, args []any) {
@@ -839,7 +901,7 @@ func (m *Model) getHolderAndArgsAsSubModel(ctx context.Context) (holder string, 
 
 func (m *Model) getAutoPrefix() string {
 	autoPrefix := ""
-	if gstr.Contains(m.tables, " JOIN ") {
+	if gstr.Contains(m.tables, sqlJoin) {
 		autoPrefix = m.QuoteWord(
 			m.db.GetCore().guessPrimaryTableName(m.tablesInit),
 		)

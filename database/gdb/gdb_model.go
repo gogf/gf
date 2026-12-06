@@ -26,6 +26,7 @@ type Model struct {
 	linkType        int               // Mark for operation on master or slave.
 	tablesInit      string            // Table names when model initialization.
 	tables          string            // Operation table names, which can be more than one table names and aliases, like: "user", "user u", "user u, user_detail ud".
+	baseTables      string            // Base table expression without joined tables, used by structured join rendering.
 	fields          []any             // Operation fields, multiple fields joined using char ','.
 	fieldsEx        []any             // Excluded operation fields, it here uses slice instead of string type for quick filtering.
 	withArray       []any             // Arguments for With feature.
@@ -56,6 +57,7 @@ type Model struct {
 	onConflict      any               // onConflict is used for conflict keys on Upsert clause.
 	tableAliasMap   map[string]string // Table alias to true table name, usually used in join statements.
 	tableRefs       []tableRef        // Tables and their column prefixes in join statements, used by FieldsEx.
+	joins           []joinClause      // Joined tables in structured form, used by SQL rendering and soft delete scoping.
 	softTimeOption  SoftTimeOption    // SoftTimeOption is the option to customize soft time feature for Model.
 	shardingConfig  ShardingConfig    // ShardingConfig for database/table sharding feature.
 	shardingValue   any               // Sharding value for sharding feature.
@@ -138,6 +140,7 @@ func (c *Core) Model(tableNameQueryOrStruct ...any) *Model {
 		schema:        c.schema,
 		tablesInit:    tableStr,
 		tables:        tableStr,
+		baseTables:    tableStr,
 		start:         -1,
 		offset:        -1,
 		filter:        true,
@@ -279,7 +282,7 @@ func (m *Model) GetCtx() context.Context {
 func (m *Model) As(as string) *Model {
 	if m.tables != "" {
 		model := m.getModel()
-		split := " JOIN "
+		split := sqlJoin
 		if gstr.ContainsI(model.tables, split) {
 			// For join table.
 			array := gstr.Split(model.tables, split)
@@ -287,13 +290,19 @@ func (m *Model) As(as string) *Model {
 			array[len(array)-1], _ = gregex.ReplaceString(`(.+) ON`, fmt.Sprintf(`$1 AS %s ON`, as), last)
 			model.tables = gstr.Join(array, split)
 			// Only update the prefix if the alias is actually added to the join statement.
-			if n := len(model.tableRefs); n > 0 && array[len(array)-1] != last {
+			aliasAdded := array[len(array)-1] != last
+			if n := len(model.tableRefs); n > 0 && aliasAdded {
 				model.tableRefs[n-1].prefix = as
 				model.tableRefs[n-1].alias = true
+			}
+			if n := len(model.joins); n > 0 && aliasAdded {
+				model.joins[n-1].alias = as
+				model.joins[n-1].aliasRaw = as
 			}
 		} else {
 			// For base table.
 			model.tables = gstr.TrimRight(model.tables) + " AS " + as
+			model.baseTables = model.tables
 		}
 		return model
 	}
@@ -364,6 +373,10 @@ func (m *Model) Clone() *Model {
 	if n := len(m.tableRefs); n > 0 {
 		newModel.tableRefs = make([]tableRef, n)
 		copy(newModel.tableRefs, m.tableRefs)
+	}
+	if n := len(m.joins); n > 0 {
+		newModel.joins = make([]joinClause, n)
+		copy(newModel.joins, m.joins)
 	}
 	return newModel
 }

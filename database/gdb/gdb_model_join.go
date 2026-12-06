@@ -151,6 +151,28 @@ type tableRef struct {
 	alias  bool   // Whether prefix is an alias.
 }
 
+// joinClause is a joined table in structured form.
+type joinClause struct {
+	operator joinOperator // Join operator.
+	table    string       // Rendered table or sub-query expression.
+	alias    string       // Rendered alias, empty if the table expression carries it or has none.
+	on       string       // Raw ON condition, empty if the join has none.
+	tableRaw string       // Table name before quoting, empty for a sub-query.
+	aliasRaw string       // Alias as written by the caller, empty if none was given separately.
+}
+
+// softTableExpression returns the table expression used for soft delete metadata lookup.
+// It is empty for a sub-query, which has no table metadata.
+func (j joinClause) softTableExpression() string {
+	if j.tableRaw == "" {
+		return ""
+	}
+	if j.aliasRaw != "" {
+		return j.tableRaw + " " + j.aliasRaw
+	}
+	return j.tableRaw
+}
+
 // doJoin does "LEFT/RIGHT/INNER JOIN ... ON ..." statement on the model.
 // The parameter `tableOrSubQueryAndJoinConditions` can be joined table and its joined condition,
 // and also with its alias name.
@@ -164,10 +186,12 @@ type tableRef struct {
 // https://github.com/gogf/gf/issues/1024
 func (m *Model) doJoin(operator joinOperator, tableOrSubQueryAndJoinConditions ...string) *Model {
 	var (
-		model   = m.getModel()
-		joinStr = ""
-		table   string
-		alias   string
+		model     = m.getModel()
+		joinStr   = ""
+		table     string
+		alias     string
+		joinAlias string
+		on        string
 	)
 	// Check the first parameter table or sub-query.
 	if len(tableOrSubQueryAndJoinConditions) > 0 {
@@ -185,6 +209,9 @@ func (m *Model) doJoin(operator joinOperator, tableOrSubQueryAndJoinConditions .
 	if len(model.tableRefs) == 0 {
 		model.tableRefs = append(model.tableRefs, m.parseTableRef(model.tables))
 	}
+	if model.baseTables == "" {
+		model.baseTables = model.tables
+	}
 	// Column prefix of the joined table, empty for sub-query without alias.
 	ref := tableRef{}
 	if table != "" {
@@ -195,20 +222,23 @@ func (m *Model) doJoin(operator joinOperator, tableOrSubQueryAndJoinConditions .
 	switch {
 	case conditionLength > 2:
 		alias = tableOrSubQueryAndJoinConditions[1]
+		on = tableOrSubQueryAndJoinConditions[2]
 		ref.prefix = m.db.GetCore().QuoteWord(alias)
 		ref.alias = true
+		joinAlias = ref.prefix
 		model.tables += fmt.Sprintf(
 			" %s JOIN %s AS %s ON (%s)",
 			operator, joinStr,
 			ref.prefix,
-			tableOrSubQueryAndJoinConditions[2],
+			on,
 		)
 		m.tableAliasMap[alias] = table
 
 	case conditionLength == 2:
+		on = tableOrSubQueryAndJoinConditions[1]
 		model.tables += fmt.Sprintf(
 			" %s JOIN %s ON (%s)",
-			operator, joinStr, tableOrSubQueryAndJoinConditions[1],
+			operator, joinStr, on,
 		)
 
 	case conditionLength == 1:
@@ -216,6 +246,16 @@ func (m *Model) doJoin(operator joinOperator, tableOrSubQueryAndJoinConditions .
 			" %s JOIN %s", operator, joinStr,
 		)
 	}
+	// m.tables keeps the whole-string form used by hooks, FieldsEx and cache keys;
+	// joins is the structured source for rendering.
+	model.joins = append(model.joins, joinClause{
+		operator: operator,
+		table:    joinStr,
+		alias:    joinAlias,
+		on:       on,
+		tableRaw: table,
+		aliasRaw: alias,
+	})
 	model.tableRefs = append(model.tableRefs, ref)
 	return model
 }

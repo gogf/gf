@@ -816,6 +816,7 @@ const (
 const (
 	sqlWhere = " WHERE "
 	sqlAnd   = " AND "
+	sqlJoin  = " JOIN "
 )
 
 type SqlType string

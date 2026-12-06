@@ -62,6 +62,12 @@ type iSoftTimeMaintainer interface {
 	// GetDeleteCondition returns WHERE condition for soft delete query.
 	GetDeleteCondition(ctx context.Context) string
 
+	// GetBaseDeleteCondition returns the soft delete conditions of the base tables.
+	GetBaseDeleteCondition(ctx context.Context) string
+
+	// GetJoinDeleteCondition returns the soft delete condition of one joined table.
+	GetJoinDeleteCondition(ctx context.Context, tableExpression string) string
+
 	// GetDeleteData returns UPDATE statement data for soft delete.
 	GetDeleteData(ctx context.Context, prefix, fieldName string, localType LocalType) (holder string, value any)
 }
@@ -203,12 +209,19 @@ func searchFieldNameFromMap(fieldsMap map[string]*TableField, key string) string
 // "user u LEFT JOIN user_detail ud ON(ud.uid=u.uid)"
 // "user LEFT JOIN user_detail ON(user_detail.uid=user.uid)"
 // "user u LEFT JOIN user_detail ud ON(ud.uid=u.uid) LEFT JOIN user_stats us ON(us.uid=u.uid)".
+//
+// For structured joins created by the Join functions, it returns the conditions of the
+// base tables and of the right-joined tables; other joined tables are filtered in their
+// own ON clauses.
 func (m *softTimeMaintainer) GetDeleteCondition(ctx context.Context) string {
 	if m.unscoped {
 		return ""
 	}
+	if m.hasStructuredJoins() {
+		return m.getStructuredDeleteCondition(ctx)
+	}
 	conditionArray := garray.NewStrArray()
-	if gstr.Contains(m.tables, " JOIN ") {
+	if gstr.Contains(m.tables, sqlJoin) {
 		// Base table.
 		tableMatch, _ := gregex.MatchString(`(.+?) [A-Z]+ JOIN`, m.tables)
 		conditionArray.Append(m.getConditionOfTableStringForSoftDeleting(ctx, tableMatch[1]))
@@ -234,6 +247,52 @@ func (m *softTimeMaintainer) GetDeleteCondition(ctx context.Context) string {
 		return m.buildDeleteCondition(ctx, "", fieldName, fieldType)
 	}
 	return ""
+}
+
+// getStructuredDeleteCondition returns the WHERE soft delete conditions for structured
+// joins: the base tables and the right-joined tables. A right join preserves its joined
+// table, so that table cannot be filtered in its own ON clause.
+func (m *softTimeMaintainer) getStructuredDeleteCondition(ctx context.Context) string {
+	conditionArray := garray.NewStrArray()
+	conditionArray.Append(m.GetBaseDeleteCondition(ctx))
+	for _, join := range m.joins {
+		if join.operator == joinOperatorRight {
+			conditionArray.Append(m.GetJoinDeleteCondition(ctx, join.softTableExpression()))
+		}
+	}
+	conditionArray.FilterEmpty()
+	if conditionArray.Len() == 0 {
+		return ""
+	}
+	return conditionArray.Join(sqlAnd)
+}
+
+// GetBaseDeleteCondition returns the soft delete conditions of the base tables.
+func (m *softTimeMaintainer) GetBaseDeleteCondition(ctx context.Context) string {
+	if m.unscoped || m.baseTables == "" {
+		return ""
+	}
+	conditionArray := garray.NewStrArray()
+	if gstr.Contains(m.baseTables, ",") {
+		for _, s := range gstr.SplitAndTrim(m.baseTables, ",") {
+			conditionArray.Append(m.getConditionOfTableStringForSoftDeleting(ctx, s))
+		}
+	} else {
+		conditionArray.Append(m.getConditionOfTableStringForSoftDeleting(ctx, m.baseTables))
+	}
+	conditionArray.FilterEmpty()
+	if conditionArray.Len() == 0 {
+		return ""
+	}
+	return conditionArray.Join(sqlAnd)
+}
+
+// GetJoinDeleteCondition returns the soft delete condition of one joined table.
+func (m *softTimeMaintainer) GetJoinDeleteCondition(ctx context.Context, tableExpression string) string {
+	if m.unscoped || tableExpression == "" {
+		return ""
+	}
+	return m.getConditionOfTableStringForSoftDeleting(ctx, tableExpression)
 }
 
 // getConditionOfTableStringForSoftDeleting does something as its name describes.
