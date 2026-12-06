@@ -541,7 +541,7 @@ func formatWhereHolder(ctx context.Context, db DB, in formatWhereHolderInput) (n
 		)
 		// If `Prefix` is given, it checks and retrieves the table name.
 		if in.Prefix != "" {
-			hasTable, _ := db.GetCore().HasTable(in.Prefix)
+			hasTable, _ := db.GetCore().HasTable(in.Prefix, in.Schema)
 			if hasTable {
 				in.Table = in.Prefix
 			} else {
@@ -1021,11 +1021,20 @@ func genSelectCacheKey(table, group, schema, name, sql string, args ...any) stri
 }
 
 // genTableNamesCacheKey generates cache key for table names.
-func genTableNamesCacheKey(group string) string {
-	return fmt.Sprintf(`Tables:%s`, group)
+func genTableNamesCacheKey(group, schema string) string {
+	return fmt.Sprintf(`%s%s@%s`, cachePrefixTableNames, group, schema)
 }
 
 // genSoftTimeFieldNameTypeCacheKey generates cache key for soft time field name and type.
 func genSoftTimeFieldNameTypeCacheKey(schema, table string, candidateFields []string) string {
-	return fmt.Sprintf(`getSoftFieldNameAndType:%s#%s#%s`, schema, table, strings.Join(candidateFields, "_"))
+	return fmt.Sprintf(
+		`%s%s@%s#%s`,
+		cachePrefixSoftTimeField, table, schema, strings.Join(candidateFields, "_"),
+	)
+}
+
+// genSoftTimeFieldNameTypeCacheKeyPrefix generates the cache key prefix of all
+// soft time metadata of specified table, whatever schema it is in.
+func genSoftTimeFieldNameTypeCacheKeyPrefix(table string) string {
+	return fmt.Sprintf(`%s%s@`, cachePrefixSoftTimeField, table)
 }

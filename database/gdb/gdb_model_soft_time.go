@@ -20,6 +20,7 @@ import (
 	"github.com/gogf/gf/v2/os/gtime"
 	"github.com/gogf/gf/v2/text/gregex"
 	"github.com/gogf/gf/v2/text/gstr"
+	"github.com/gogf/gf/v2/util/gutil"
 )
 
 // SoftTimeType custom defines the soft time field type.
@@ -116,7 +117,6 @@ func (m *softTimeMaintainer) GetFieldInfo(
 	if tableName == "" {
 		tableName = m.tablesInit
 	}
-
 	// Get config and field candidates
 	config := m.db.GetConfig()
 	var (
@@ -147,14 +147,21 @@ func (m *softTimeMaintainer) GetFieldInfo(
 func (m *softTimeMaintainer) getSoftFieldNameAndType(
 	ctx context.Context, schema, table string, candidateFields []string,
 ) (fieldName string, fieldType LocalType) {
-	// Build cache key
-	cacheKey := genSoftTimeFieldNameTypeCacheKey(schema, table, candidateFields)
+	// Models of the same table in different schemas must not share the cached field type.
+	// The lookup keeps an empty schema for the driver to resolve its default, while the
+	// cache key needs the configured name of that default.
+	lookupSchema := gutil.GetOrDefaultStr(m.schema, schema)
+	cacheKeySchema := lookupSchema
+	if cacheKeySchema == "" {
+		cacheKeySchema = m.db.GetSchema()
+	}
+	cacheKey := genSoftTimeFieldNameTypeCacheKey(cacheKeySchema, table, candidateFields)
 
 	// Try to get from cache
 	cache := m.db.GetCore().GetInnerMemCache()
 	result, err := cache.GetOrSetFunc(ctx, cacheKey, func(ctx context.Context) (any, error) {
 		// Get table fields
-		fieldsMap, err := m.TableFields(table, schema)
+		fieldsMap, err := m.TableFields(table, lookupSchema)
 		if err != nil || len(fieldsMap) == 0 {
 			return nil, err
 		}
