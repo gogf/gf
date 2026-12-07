@@ -3,7 +3,7 @@ module github.com/gogf/gf/contrib/config/polaris/v2
 go 1.25.0
 
 require (
-	github.com/gogf/gf/v2 v2.10.6
+	github.com/gogf/gf/v2 v2.10.7
 	github.com/polarismesh/polaris-go v1.6.1
 )
 
