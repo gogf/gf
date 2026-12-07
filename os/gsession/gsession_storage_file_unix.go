@@ -65,3 +65,8 @@ func (*StorageFile) setSessionFile(ctx context.Context, path string, content []b
 	// Publish only complete snapshots after closing the temporary file.
 	return gfile.Rename(tempPath, path)
 }
+
+// readSessionBytes reads the session file; renamed snapshots need no lock.
+func (*StorageFile) readSessionBytes(path string) []byte {
+	return gfile.GetBytes(path)
+}

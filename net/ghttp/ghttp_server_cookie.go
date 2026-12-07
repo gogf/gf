@@ -24,7 +24,7 @@ type Cookie struct {
 // CookieOptions provides security config for cookies
 type CookieOptions struct {
 	SameSite http.SameSite // cookie SameSite property
-	Secure   bool          // cookie Secure property
+	Secure   bool          // cookie Secure property, enable it when the site is served over HTTPS
 	HttpOnly bool          // cookie HttpOnly property
 }
 

@@ -139,7 +139,7 @@ func (c *Converter) SliceAny(anyInput any, _ ...SliceOption) ([]any, error) {
 			length = originValueAndKind.OriginValue.Len()
 			slice  = make([]any, length)
 		)
-		for i := 0; i < length; i++ {
+		for i := range length {
 			slice[i] = originValueAndKind.OriginValue.Index(i).Interface()
 		}
 		return slice, err

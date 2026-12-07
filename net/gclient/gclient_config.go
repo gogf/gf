@@ -242,13 +242,17 @@ func (c *Client) SetProxy(proxyURL string) {
 }
 
 // SetTLSKeyCrt sets the certificate and key file for TLS configuration of client.
+// It keeps the certificate verification setting of the underlying transport:
+// a custom transport that enables verification does not silently become insecure.
 func (c *Client) SetTLSKeyCrt(crtFile, keyFile string) error {
 	tlsConfig, err := LoadKeyCrt(crtFile, keyFile)
 	if err != nil {
 		return gerror.Wrap(err, "LoadKeyCrt failed")
 	}
 	if v, ok := c.Transport.(*http.Transport); ok {
-		tlsConfig.InsecureSkipVerify = true
+		if v.TLSClientConfig != nil {
+			tlsConfig.InsecureSkipVerify = v.TLSClientConfig.InsecureSkipVerify
+		}
 		v.TLSClientConfig = tlsConfig
 		return nil
 	}

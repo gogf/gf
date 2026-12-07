@@ -100,15 +100,12 @@ func ReplaceByMap(origin string, replaces map[string]string) string {
 
 // RemoveSymbols removes all symbols from string and lefts only numbers and letters.
 func RemoveSymbols(s string) string {
-	b := make([]rune, 0, len(s))
-	for _, c := range s {
-		if c > 127 {
-			b = append(b, c)
-		} else if (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') {
-			b = append(b, c)
+	return strings.Map(func(r rune) rune {
+		if r > unicode.MaxASCII || (r >= '0' && r <= '9') || (r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z') {
+			return r
 		}
-	}
-	return string(b)
+		return -1
+	}, s)
 }
 
 // EqualFoldWithoutChars checks string `s1` and `s2` equal case-insensitively,
@@ -121,8 +118,8 @@ func EqualFoldWithoutChars(s1, s2 string) bool {
 // and calls Trim to every element of this array. It ignores the elements
 // which are empty after Trim.
 func SplitAndTrim(str, delimiter string, characterMask ...string) []string {
-	array := make([]string, 0)
-	for _, v := range strings.Split(str, delimiter) {
+	array := make([]string, 0, strings.Count(str, delimiter)+1)
+	for v := range strings.SplitSeq(str, delimiter) {
 		v = Trim(v, characterMask...)
 		if v != "" {
 			array = append(array, v)
