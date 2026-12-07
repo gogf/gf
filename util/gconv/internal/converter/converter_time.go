@@ -146,7 +146,7 @@ func (c *Converter) GTime(anyInput any, format ...string) (*gtime.Time, error) {
 //     into []time.Time shape: map[string]any{"now": *gtime.Time}
 func unwrapTimeSource(anyInput any) any {
 	const maxUnwrapDepth = 8
-	for i := 0; i < maxUnwrapDepth; i++ {
+	for range maxUnwrapDepth {
 		if empty.IsNil(anyInput) {
 			return nil
 		}
@@ -252,13 +252,13 @@ func (c *Converter) assignIfTimeDestination(dest reflect.Value, params any) (boo
 		destType = destType.Elem()
 	}
 	switch destType {
-	case reflect.TypeOf(time.Time{}):
+	case reflect.TypeFor[time.Time]():
 		t, err := c.Time(params)
 		if err != nil {
 			return true, err
 		}
 		return true, setConvertedTimeValue(dest, t)
-	case reflect.TypeOf(gtime.Time{}):
+	case reflect.TypeFor[gtime.Time]():
 		t, err := c.GTime(params)
 		if err != nil {
 			return true, err

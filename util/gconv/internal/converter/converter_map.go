@@ -462,7 +462,7 @@ func (c *Converter) doMapConvertForMapOrStructValue(in doMapConvertForMapOrStruc
 			reflectType = reflectValue.Type() // attribute value type.
 			mapKey      = ""                  // mapKey may be the tag name or the struct attribute name.
 		)
-		for i := 0; i < reflectValue.NumField(); i++ {
+		for i := range reflectValue.NumField() {
 			rtField = reflectType.Field(i)
 			rvField = reflectValue.Field(i)
 			// Only convert the public attributes.
@@ -657,7 +657,7 @@ func (c *Converter) doMapConvertForMapOrStructValue(in doMapConvertForMapOrStruc
 			break
 		}
 		array := make([]any, reflectValue.Len())
-		for i := 0; i < length; i++ {
+		for i := range length {
 			array[i], err = c.doMapConvertForMapOrStructValue(doMapConvertForMapOrStructValueInput{
 				IsRoot:          false,
 				Value:           reflectValue.Index(i).Interface(),

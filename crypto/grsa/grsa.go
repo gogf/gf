@@ -473,6 +473,9 @@ func EncryptOAEP(plainText, publicKey []byte) ([]byte, error) {
 // The label parameter can be nil for most use cases.
 // The hash parameter specifies the hash function to use (e.g., sha256.New()).
 func EncryptOAEPWithHash(plainText, publicKey, label []byte, hash hash.Hash) ([]byte, error) {
+	if hash == nil {
+		return nil, gerror.NewCode(gcode.CodeInvalidParameter, "invalid hash: nil")
+	}
 	block, _ := pem.Decode(publicKey)
 	if block == nil {
 		return nil, gerror.NewCode(gcode.CodeInvalidParameter, "invalid public key")
