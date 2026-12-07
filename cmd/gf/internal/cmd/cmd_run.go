@@ -309,7 +309,7 @@ func (app *cRunApp) getWatchPaths() []watchPath {
 		if isIgnoredDirName(absRoot, ignorePatterns) {
 			continue
 		}
-		app.collectWatchPaths(absRoot, ignorePatterns, &watchPaths)
+		app.collectWatchPaths(absRoot, ignorePatterns, &watchPaths, nil)
 	}
 
 	if len(watchPaths) == 0 {
@@ -335,13 +335,21 @@ func (app *cRunApp) getWatchPaths() []watchPath {
 // Returns true if the directory or any of its descendants contains ignored directories.
 // Rule: if a directory has no ignored descendants at any depth, watch it recursively;
 // otherwise, watch it non-recursively and recurse into valid children.
-func (app *cRunApp) collectWatchPaths(dir string, ignorePatterns []string, watchPaths *[]watchPath) bool {
+// The parameter `ancestors` stores the file infos of all ancestor directories of `dir`,
+// which is used to skip directories aliasing one of their ancestors.
+func (app *cRunApp) collectWatchPaths(dir string, ignorePatterns []string, watchPaths *[]watchPath, ancestors []os.FileInfo) bool {
 	entries, err := gfile.ScanDir(dir, "*", false)
 	if err != nil {
 		mlog.Printf("scan directory '%s' error: %s", dir, err.Error())
 		// If we can't scan the directory, add it to watch list as fallback
 		*watchPaths = append(*watchPaths, watchPath{Path: dir, Recursive: true})
 		return false
+	}
+
+	// The child directories of current directory use this ancestor chain for cycle detection.
+	childAncestors := ancestors
+	if dirInfo, statErr := os.Stat(dir); statErr == nil {
+		childAncestors = append(ancestors[:len(ancestors):len(ancestors)], dirInfo)
 	}
 
 	// First pass: identify valid subdirectories and check for directly ignored children
@@ -353,16 +361,24 @@ func (app *cRunApp) collectWatchPaths(dir string, ignorePatterns []string, watch
 		}
 		if isIgnoredDirName(entry, ignorePatterns) {
 			hasIgnoredChild = true
-		} else {
-			validSubDirs = append(validSubDirs, entry)
+			continue
 		}
+		// Directories aliasing one of their ancestors must be skipped to avoid infinite
+		// recursion while scanning, for example: a directory named "..." on Windows
+		// (trailing dots are trimmed by the system), or a symbolic link/junction pointing
+		// to a parent directory.
+		if dirAliasesAncestor(entry, childAncestors) {
+			hasIgnoredChild = true
+			continue
+		}
+		validSubDirs = append(validSubDirs, entry)
 	}
 
 	// If already has ignored child, we know this dir needs non-recursive watch
 	if hasIgnoredChild {
 		*watchPaths = append(*watchPaths, watchPath{Path: dir, Recursive: false})
 		for _, subDir := range validSubDirs {
-			app.collectWatchPaths(subDir, ignorePatterns, watchPaths)
+			app.collectWatchPaths(subDir, ignorePatterns, watchPaths, childAncestors)
 		}
 		return true
 	}
@@ -375,7 +391,7 @@ func (app *cRunApp) collectWatchPaths(dir string, ignorePatterns []string, watch
 
 	for i, subDir := range validSubDirs {
 		var subPaths []watchPath
-		subResults[i] = app.collectWatchPaths(subDir, ignorePatterns, &subPaths)
+		subResults[i] = app.collectWatchPaths(subDir, ignorePatterns, &subPaths, childAncestors)
 		subWatchPaths[i] = subPaths
 		if subResults[i] {
 			hasIgnoredDescendant = true
@@ -421,6 +437,27 @@ func isIgnoredDirName(name string, ignorePatterns []string) bool {
 	baseName := gfile.Basename(name)
 	for _, pattern := range ignorePatterns {
 		if matched, _ := filepath.Match(pattern, baseName); matched {
+			return true
+		}
+	}
+	return false
+}
+
+// dirAliasesAncestor checks whether the given directory is the same directory as one of
+// the given ancestors.
+// A directory entry may be an alias of one of its ancestors, for example:
+//  1. A directory physically named "..." on Windows: the system trims trailing dots of a
+//     path component, so "C:\dir\..." actually resolves to "C:\dir".
+//  2. A symbolic link or junction pointing to a parent directory.
+//
+// Recursively scanning such a directory results in infinite recursion, so it must be skipped.
+func dirAliasesAncestor(dir string, ancestors []os.FileInfo) bool {
+	info, err := os.Stat(dir)
+	if err != nil {
+		return false
+	}
+	for _, ancestor := range ancestors {
+		if os.SameFile(info, ancestor) {
 			return true
 		}
 	}

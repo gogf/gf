@@ -334,3 +334,30 @@ func Test_cRunApp_getWatchPaths_EmptyDirectory(t *testing.T) {
 		t.Assert(watchPaths[0].Recursive, true)
 	})
 }
+
+func Test_cRunApp_getWatchPaths_SkipAncestorAlias(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		var (
+			tempDir = t.TempDir()
+			srcDir  = filepath.Join(tempDir, "src")
+			loopDir = filepath.Join(srcDir, "loop")
+		)
+		t.AssertNil(os.Mkdir(srcDir, 0o755))
+		t.AssertNil(os.WriteFile(filepath.Join(srcDir, "main.go"), []byte("package main"), 0o644))
+		// Create a directory alias of an ancestor, like a symbolic link pointing to a parent
+		// directory. Scanning such a directory recursively results in infinite recursion.
+		if err := os.Symlink(tempDir, loopDir); err != nil {
+			t.Skipf("symbolic link is not supported: %v", err)
+		}
+
+		app := &cRunApp{
+			WatchPaths: []string{tempDir},
+		}
+		watchPaths := app.getWatchPaths()
+
+		t.AssertGT(len(watchPaths), 0)
+		for _, wp := range watchPaths {
+			t.Assert(strings.Contains(wp.Path, "loop"), false)
+		}
+	})
+}
