@@ -227,18 +227,28 @@ func (p *Page) GetUrl(page int) string {
 }
 
 // escapeJSString escapes `s` for a single-quoted JavaScript string literal that
-// is embedded in an HTML attribute, so quotes and angle brackets cannot break
-// out of the `javascript:` handler. Backslashes are escaped before quotes.
+// is embedded in a `javascript:` URL inside an HTML attribute. The browser
+// HTML-decodes the attribute and then percent-decodes the URL before running
+// the script, so the escaping is applied in reverse order: JavaScript string
+// escaping first, then "%" is encoded as "%25", then HTML escaping. The
+// handler therefore receives the URL exactly as produced by the template.
 func escapeJSString(s string) string {
-	s = strings.ReplaceAll(s, `\`, `\\`)
-	s = strings.ReplaceAll(s, `'`, `\'`)
-	s = strings.ReplaceAll(s, `"`, `\"`)
-	s = strings.ReplaceAll(s, "\n", `\n`)
-	s = strings.ReplaceAll(s, "\r", `\r`)
-	s = strings.ReplaceAll(s, "<", `\x3c`)
-	s = strings.ReplaceAll(s, ">", `\x3e`)
+	s = jsStringReplacer.Replace(s)
+	s = strings.ReplaceAll(s, "%", "%25")
 	return html.EscapeString(s)
 }
+
+var jsStringReplacer = strings.NewReplacer(
+	`\`, `\\`,
+	`'`, `\'`,
+	`"`, `\"`,
+	"\n", `\n`,
+	"\r", `\r`,
+	"<", `\x3c`,
+	">", `\x3e`,
+	"\u2028", `\u2028`,
+	"\u2029", `\u2029`,
+)
 
 // GetLink returns the HTML link tag `a` content for given page number.
 func (p *Page) GetLink(page int, text, title string) string {

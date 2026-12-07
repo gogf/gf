@@ -116,6 +116,74 @@ func Test_Ajax_JavaScriptEscaping(t *testing.T) {
 	})
 }
 
+func Test_Ajax_PercentEscaping(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		page := gpage.New(50, 10, 1, `/list?kw=x%27%29%2Cpwn%28%29%2C%28%27&page={.page}`)
+		page.AjaxActionName = "LoadPage"
+		t.Assert(page.NextPage(), `<a class="GPageLink" href="javascript:LoadPage('/list?kw=x%2527%2529%252Cpwn%2528%2529%252C%2528%2527&amp;page=2')" title="">&gt;</a>`)
+	})
+	gtest.C(t, func(t *gtest.T) {
+		page := gpage.New(50, 10, 1, `/w/%5C'),pwn()//x?page={.page}`)
+		page.AjaxActionName = "LoadPage"
+		t.Assert(page.NextPage(), `<a class="GPageLink" href="javascript:LoadPage('/w/%255C\&#39;),pwn()//x?page=2')" title="">&gt;</a>`)
+	})
+	gtest.C(t, func(t *gtest.T) {
+		page := gpage.New(50, 10, 1, `/list?a=1&b=%25zz&c=50%25&page={.page}`)
+		page.AjaxActionName = "LoadPage"
+		t.Assert(page.NextPage(), `<a class="GPageLink" href="javascript:LoadPage('/list?a=1&amp;b=%2525zz&amp;c=50%2525&amp;page=2')" title="">&gt;</a>`)
+	})
+	gtest.C(t, func(t *gtest.T) {
+		page := gpage.New(30, 10, 2, `/list?kw=%27&page={.page}`)
+		page.AjaxActionName = "LoadPage"
+		t.Assert(page.PageBar(), `<a class="GPageLink" href="javascript:LoadPage('/list?kw=%2527&amp;page=1')" title="1">1</a><span class="GPageSpan">2</span><a class="GPageLink" href="javascript:LoadPage('/list?kw=%2527&amp;page=3')" title="3">3</a>`)
+	})
+}
+
+func Test_Ajax_JavaScriptEscaping_Characters(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		page := gpage.New(50, 10, 1, `/w/a\b?page={.page}`)
+		page.AjaxActionName = "LoadPage"
+		t.Assert(page.NextPage(), `<a class="GPageLink" href="javascript:LoadPage('/w/a\\b?page=2')" title="">&gt;</a>`)
+	})
+	gtest.C(t, func(t *gtest.T) {
+		page := gpage.New(50, 10, 1, "/w/a\nb\rc?page={.page}")
+		page.AjaxActionName = "LoadPage"
+		t.Assert(page.NextPage(), `<a class="GPageLink" href="javascript:LoadPage('/w/a\nb\rc?page=2')" title="">&gt;</a>`)
+	})
+	gtest.C(t, func(t *gtest.T) {
+		page := gpage.New(50, 10, 1, `/w/<x>?page={.page}`)
+		page.AjaxActionName = "LoadPage"
+		t.Assert(page.NextPage(), `<a class="GPageLink" href="javascript:LoadPage('/w/\x3cx\x3e?page=2')" title="">&gt;</a>`)
+	})
+	gtest.C(t, func(t *gtest.T) {
+		page := gpage.New(50, 10, 1, "/w/a\u2028b\u2029c?page={.page}")
+		page.AjaxActionName = "LoadPage"
+		t.Assert(page.NextPage(), `<a class="GPageLink" href="javascript:LoadPage('/w/a\u2028b\u2029c?page=2')" title="">&gt;</a>`)
+	})
+	gtest.C(t, func(t *gtest.T) {
+		page := gpage.New(50, 10, 1, `/w/"x"?page={.page}`)
+		page.AjaxActionName = "LoadPage"
+		t.Assert(page.NextPage(), `<a class="GPageLink" href="javascript:LoadPage('/w/\&#34;x\&#34;?page=2')" title="">&gt;</a>`)
+	})
+}
+
+func Test_NonAjax_Escaping(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		page := gpage.New(50, 10, 1, `/list?kw=x%27%29%2Cpwn%28%29%2C%28%27&page={.page}`)
+		t.Assert(page.NextPage(), `<a class="GPageLink" href="/list?kw=x%27%29%2Cpwn%28%29%2C%28%27&amp;page=2" title="">&gt;</a>`)
+		t.Assert(page.GetUrl(2), `/list?kw=x%27%29%2Cpwn%28%29%2C%28%27&amp;page=2`)
+	})
+	gtest.C(t, func(t *gtest.T) {
+		page := gpage.New(50, 10, 1, `/w/%5C'),pwn()//x?page={.page}`)
+		t.Assert(page.NextPage(), `<a class="GPageLink" href="/w/%5C&#39;),pwn()//x?page=2" title="">&gt;</a>`)
+	})
+	gtest.C(t, func(t *gtest.T) {
+		page := gpage.New(20, 10, 1, "/w/a\\b\"<x>\nc\u2028?k=50%25&page={.page}")
+		t.Assert(page.NextPage(), "<a class=\"GPageLink\" href=\"/w/a\\b&#34;&lt;x&gt;\nc\u2028?k=50%25&amp;page=2\" title=\"\">&gt;</a>")
+		t.Assert(page.SelectBar(), "<select name=\"GPageSelect\" onchange=\"window.location.href=this.value\"><option value=\"/w/a\\b&#34;&lt;x&gt;\nc\u2028?k=50%25&amp;page=1\" selected>1</option><option value=\"/w/a\\b&#34;&lt;x&gt;\nc\u2028?k=50%25&amp;page=2\">2</option></select>")
+	})
+}
+
 func Test_PredefinedContent(t *testing.T) {
 	gtest.C(t, func(t *gtest.T) {
 		page := gpage.New(5, 1, 2, `/user/list/{.page}`)
