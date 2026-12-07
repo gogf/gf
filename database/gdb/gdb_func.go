@@ -480,7 +480,7 @@ func formatWhereHolder(ctx context.Context, db DB, in formatWhereHolderInput) (n
 	)
 	switch reflectInfo.OriginKind {
 	case reflect.Array, reflect.Slice:
-		newArgs = formatWhereInterfaces(db, gconv.Interfaces(in.Where), buffer, newArgs)
+		newArgs = formatWhereInterfaces(db, in.Prefix, gconv.Interfaces(in.Where), buffer, newArgs)
 
 	case reflect.Map:
 		for key, value := range MapOrStructToMapDeep(in.Where, true) {
@@ -690,7 +690,7 @@ func formatWhereHolder(ctx context.Context, db DB, in formatWhereHolderInput) (n
 }
 
 // formatWhereInterfaces formats `where` as []any.
-func formatWhereInterfaces(db DB, where []any, buffer *bytes.Buffer, newArgs []any) []any {
+func formatWhereInterfaces(db DB, prefix string, where []any, buffer *bytes.Buffer, newArgs []any) []any {
 	if len(where) == 0 {
 		return newArgs
 	}
@@ -698,13 +698,17 @@ func formatWhereInterfaces(db DB, where []any, buffer *bytes.Buffer, newArgs []a
 		buffer.WriteString(gstr.Join(gconv.Strings(where), ""))
 		return newArgs
 	}
-	var str string
+	var str, quotedKey string
 	for i := 0; i < len(where); i += 2 {
 		str = gconv.String(where[i])
+		quotedKey = db.GetCore().QuoteWord(str)
+		if prefix != "" && gregex.IsMatchString(regularFieldNameWithoutDotRegPattern, gstr.Trim(str)) {
+			quotedKey = prefix + "." + quotedKey
+		}
 		if buffer.Len() > 0 {
-			buffer.WriteString(sqlAnd + db.GetCore().QuoteWord(str) + "=?")
+			buffer.WriteString(sqlAnd + quotedKey + "=?")
 		} else {
-			buffer.WriteString(db.GetCore().QuoteWord(str) + "=?")
+			buffer.WriteString(quotedKey + "=?")
 		}
 		if s, ok := where[i+1].(Raw); ok {
 			buffer.WriteString(gconv.String(s))
@@ -735,7 +739,7 @@ func formatWhereKeyValue(in formatWhereKeyValueInput) (newArgs []any) {
 	if isKeyValueCanBeOmitEmpty(in.OmitEmpty, in.Type, quotedKey, in.Value) {
 		return in.Args
 	}
-	if in.Prefix != "" && !gstr.Contains(quotedKey, ".") {
+	if in.Prefix != "" && gregex.IsMatchString(regularFieldNameWithoutDotRegPattern, gstr.Trim(in.Key)) {
 		quotedKey = in.Prefix + "." + quotedKey
 	}
 	if in.Buffer.Len() > 0 {
