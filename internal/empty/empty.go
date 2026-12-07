@@ -229,9 +229,6 @@ func IsNil(value any, traceSource ...bool) bool {
 			if !rv.IsValid() {
 				return true
 			}
-			if rv.Kind() == reflect.Pointer {
-				return rv.IsNil()
-			}
 		} else {
 			return !rv.IsValid() || rv.IsNil()
 		}
