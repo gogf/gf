@@ -247,8 +247,8 @@ func (s *Server) Start() error {
 		}
 	}
 
-	// If this is a child process, it then notifies its parent exit.
-	if gproc.IsChild() {
+	// If this is a child process forked by the graceful reload feature, it then notifies its parent exit.
+	if shouldNotifyParentProcess() {
 		var gracefulTimeout = time.Duration(s.config.GracefulTimeout) * time.Second
 		gtimer.SetTimeout(ctx, gracefulTimeout, func(ctx context.Context) {
 			intlog.Printf(
@@ -266,6 +266,16 @@ func (s *Server) Start() error {
 	s.doRouterMapDump()
 
 	return nil
+}
+
+// shouldNotifyParentProcess checks and returns whether current child process should notify its
+// parent process to shutdown after the server starts.
+// Note that the notification is only necessary for the graceful reload feature, which forks a
+// child process to take over the server. A plain child process, eg: started by command "gf run",
+// should not do this; otherwise the notification creates the process communication folder in
+// system temporary directory unexpectedly, which confuses users.
+func shouldNotifyParentProcess() bool {
+	return gracefulEnabled && gproc.IsChild()
 }
 
 func (s *Server) getLocalListenedAddress() string {
