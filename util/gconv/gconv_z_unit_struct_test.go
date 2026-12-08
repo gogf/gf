@@ -274,6 +274,27 @@ func TestStructFuzzyKeyCache(t *testing.T) {
 			t.Assert(user, &User{Name: "john"})
 		}
 	})
+	// A key bound through the mapping is not bound again by an attribute that cached it.
+	// UserName caches "user_name" in the first converting, which has no mapping; in the
+	// later ones the mapping binds "user_name" to Alias.
+	gtest.C(t, func(t *gtest.T) {
+		type User struct {
+			Alias    string
+			UserName string
+			Age      int
+		}
+		var user *User
+		t.AssertNil(gconv.Struct(map[string]any{"user_name": "x", "age": 1}, &user))
+		t.Assert(user, &User{UserName: "x", Age: 1})
+		for range 2 {
+			user = nil
+			t.AssertNil(gconv.Struct(
+				map[string]any{"user_name": "m", "age": 1}, &user,
+				map[string]string{"user_name": "Alias"},
+			))
+			t.Assert(user, &User{Alias: "m", Age: 1})
+		}
+	})
 }
 
 func TestStructErr(t *testing.T) {
