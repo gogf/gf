@@ -8,10 +8,14 @@ package ghttp_test
 
 import (
 	"fmt"
+	"io"
+	"os"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/gogf/gf/v2/frame/g"
+	"github.com/gogf/gf/v2/internal/utils"
 	"github.com/gogf/gf/v2/net/ghttp"
 	"github.com/gogf/gf/v2/test/gtest"
 	"github.com/gogf/gf/v2/util/guid"
@@ -60,6 +64,59 @@ func Test_Session_Cookie(t *testing.T) {
 		t.Assert(client.GetContent(ctx, "/clear"), "")
 		t.Assert(client.GetContent(ctx, "/get?k=key2"), "")
 	})
+}
+
+func Test_Session_IdLogDoesNotLeakHeaders(t *testing.T) {
+	oldDebug := utils.IsDebugEnabled()
+	utils.SetDebugEnabled(true)
+	defer utils.SetDebugEnabled(oldDebug)
+
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("create pipe failed: %v", err)
+	}
+	oldStdout := os.Stdout
+	os.Stdout = writer
+	defer func() {
+		os.Stdout = oldStdout
+	}()
+
+	s := g.Server(guid.S())
+	s.BindHandler("/", func(r *ghttp.Request) {
+		r.Session.Get("k")
+		r.Response.Write("ok")
+	})
+	s.SetDumpRouterMap(false)
+	s.Start()
+	defer s.Shutdown()
+
+	time.Sleep(100 * time.Millisecond)
+	client := g.Client()
+	client.SetPrefix(fmt.Sprintf("http://127.0.0.1:%d", s.GetListenedPort()))
+	client.SetHeader("Authorization", "Bearer top-secret-token")
+	response, err := client.Get(ctx, "/")
+	if err != nil {
+		t.Fatalf("request failed: %v", err)
+	}
+	if err = response.Close(); err != nil {
+		t.Fatalf("close response failed: %v", err)
+	}
+
+	time.Sleep(100 * time.Millisecond)
+	if err = writer.Close(); err != nil {
+		t.Fatalf("close pipe writer failed: %v", err)
+	}
+	os.Stdout = oldStdout
+	output, err := io.ReadAll(reader)
+	if err != nil {
+		t.Fatalf("read pipe failed: %v", err)
+	}
+	if err = reader.Close(); err != nil {
+		t.Fatalf("close pipe reader failed: %v", err)
+	}
+	if strings.Contains(string(output), "top-secret-token") {
+		t.Fatalf("sensitive request header leaked to the log output")
+	}
 }
 
 func Test_Session_Header(t *testing.T) {

@@ -70,7 +70,7 @@ func (c *Converter) Structs(params any, pointer any, option ...StructsOption) (e
 	switch paramsKind {
 	case reflect.Slice, reflect.Array:
 		paramsList = make([]any, paramsRv.Len())
-		for i := 0; i < paramsRv.Len(); i++ {
+		for i := range paramsRv.Len() {
 			paramsList[i] = paramsRv.Index(i).Interface()
 		}
 	default:
@@ -84,7 +84,7 @@ func (c *Converter) Structs(params any, pointer any, option ...StructsOption) (e
 			return err
 		}
 		paramsList = make([]any, len(paramsMaps))
-		for i := 0; i < len(paramsMaps); i++ {
+		for i := range len(paramsMaps) {
 			paramsList[i] = paramsMaps[i]
 		}
 	}
@@ -101,7 +101,7 @@ func (c *Converter) Structs(params any, pointer any, option ...StructsOption) (e
 	)
 	if itemTypeKind == reflect.Pointer {
 		// Pointer element.
-		for i := 0; i < len(paramsList); i++ {
+		for i := range len(paramsList) {
 			var tempReflectValue reflect.Value
 			if i < pointerRvLength {
 				// Might be nil.
@@ -117,7 +117,7 @@ func (c *Converter) Structs(params any, pointer any, option ...StructsOption) (e
 		}
 	} else {
 		// Struct element.
-		for i := 0; i < len(paramsList); i++ {
+		for i := range len(paramsList) {
 			var tempReflectValue reflect.Value
 			if i < pointerRvLength {
 				tempReflectValue = pointerRvElem.Index(i)

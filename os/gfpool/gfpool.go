@@ -18,10 +18,10 @@ import (
 
 // Pool pointer pool.
 type Pool struct {
-	id   *gtype.Int    // Pool id, which is used to mark this pool whether recreated.
-	pool *gpool.Pool   // Underlying pool.
-	init *gtype.Bool   // Whether initialized, used for marking this file added to fsnotify, and it can only be added just once.
-	ttl  time.Duration // Time to live for file pointer items.
+	id   *gtype.Int          // Pool id, which is used to mark this pool whether recreated.
+	pool *gpool.TPool[*File] // Underlying pool.
+	init *gtype.Bool         // Whether initialized, used for marking this file added to fsnotify, and it can only be added just once.
+	ttl  time.Duration       // Time to live for file pointer items.
 }
 
 // File is an item in the pool.
