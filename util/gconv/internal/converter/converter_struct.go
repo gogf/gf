@@ -8,7 +8,6 @@ package converter
 
 import (
 	"reflect"
-	"strings"
 
 	"github.com/gogf/gf/v2/errors/gcode"
 	"github.com/gogf/gf/v2/errors/gerror"
@@ -352,8 +351,10 @@ func fuzzyMatchingFieldName(
 		if _, ok := usedParamsKeyMap[paramKey]; ok {
 			continue
 		}
-		removeParamKeyUnderline := utils.RemoveSymbols(paramKey)
-		if strings.EqualFold(fieldName, removeParamKeyUnderline) {
+		// `fieldName` has no symbols already, so this equals comparing it with the
+		// symbol-removed `paramKey`, without allocating a symbol-removed copy for each
+		// key of each converted struct.
+		if utils.EqualFoldWithoutChars(fieldName, paramKey) {
 			return paramKey, paramValue
 		}
 	}

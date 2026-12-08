@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gogf/gf/v2/container/gvar"
 	"github.com/gogf/gf/v2/frame/g"
 	"github.com/gogf/gf/v2/os/gtime"
 	"github.com/gogf/gf/v2/test/gtest"
@@ -393,5 +394,36 @@ func TestStructCustomRawMessageSlice(t *testing.T) {
 		t.AssertNil(err)
 		t.AssertEQ(len(ff.Val), 1)
 		t.Assert(string(ff.Val[0]), `{"hello":"world"}`)
+	})
+}
+
+// TestStructFuzzyMatchingKeys covers attributes that match no parameter key exactly
+// and are bound by comparing names case-insensitively without symbols.
+func TestStructFuzzyMatchingKeys(t *testing.T) {
+	type User struct {
+		Id       int
+		UserName string
+		Nickname string
+	}
+	// Parameters of an uncommon map type, like the records of a database result.
+	gtest.C(t, func(t *gtest.T) {
+		var user *User
+		err := gconv.Struct(map[string]*gvar.Var{
+			"ID":        gvar.New(1),
+			"user_name": gvar.New("john"),
+			"nick":      gvar.New("j"),
+		}, &user)
+		t.AssertNil(err)
+		t.Assert(user, &User{Id: 1, UserName: "john"})
+	})
+	// Parameters of the common map type.
+	gtest.C(t, func(t *gtest.T) {
+		var user *User
+		err := gconv.Struct(map[string]any{
+			"user-NAME": "john",
+			"nick_name": "j",
+		}, &user)
+		t.AssertNil(err)
+		t.Assert(user, &User{UserName: "john", Nickname: "j"})
 	})
 }

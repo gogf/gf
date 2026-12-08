@@ -17,6 +17,10 @@ import (
 	"github.com/gogf/gf/v2/util/gtag"
 )
 
+// stringMapKeyType is the type of map keys that are taken as they are, without
+// boxing them for String converting.
+var stringMapKeyType = reflect.TypeFor[string]()
+
 // MapOption specifies the option for map converting.
 type MapOption struct {
 	// Deep marks doing Map function recursively, which means if the attribute of given converting value
@@ -389,7 +393,10 @@ func (c *Converter) doMapConvertForMapOrStructValue(in doMapConvertForMapOrStruc
 	case reflect.Map:
 		var (
 			mapIter = reflectValue.MapRange()
-			dataMap = make(map[string]any)
+			dataMap = make(map[string]any, reflectValue.Len())
+			// Only the exact string type is taken as it is: a named string type may
+			// implement String, which String converting calls instead.
+			keyIsString = reflectValue.Type().Key() == stringMapKeyType
 		)
 		for mapIter.Next() {
 			var (
@@ -409,8 +416,10 @@ func (c *Converter) doMapConvertForMapOrStructValue(in doMapConvertForMapOrStruc
 			default:
 				mapValue = mapKeyValue.Interface()
 			}
-			s, err := c.String(mapIter.Key().Interface())
-			if err != nil && !in.Option.ContinueOnError {
+			var s string
+			if keyIsString {
+				s = mapIter.Key().String()
+			} else if s, err = c.String(mapIter.Key().Interface()); err != nil && !in.Option.ContinueOnError {
 				return nil, err
 			}
 			dataMap[s], err = c.doMapConvertForMapOrStructValue(
