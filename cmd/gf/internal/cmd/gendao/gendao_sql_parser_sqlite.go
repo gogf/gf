@@ -4,6 +4,8 @@
 // If a copy of the MIT was not distributed with this file,
 // You can obtain one at https://github.com/gogf/gf.
 
+// SQLite SQL DDL parser implementation for gendao SQL file mode.
+
 package gendao
 
 import (
@@ -18,23 +20,22 @@ type SQLiteParser struct{}
 
 // ParseCreateTable parses a single SQLite CREATE TABLE statement.
 func (p *SQLiteParser) ParseCreateTable(stmt string) (string, map[string]*gdb.TableField, error) {
-	body, _, ok := extractBodyAndTrailing(stmt)
+	header, body, _, ok := extractCreateTableParts(stmt, false)
 	if !ok {
 		return "", nil, nil
 	}
 
-	parenIdx := strings.Index(stmt, "(")
-	header := stmt[:parenIdx]
 	tableName := extractTableName(header)
 	if tableName == "" {
 		return "", nil, fmt.Errorf("cannot extract table name from: %s", header)
 	}
 
-	columnDefs := splitColumns(body)
-	fields := make(map[string]*gdb.TableField)
-	pkColumns := findPrimaryKeysFromConstraints(columnDefs)
-
-	fieldIndex := 0
+	var (
+		columnDefs = splitColumns(body)
+		fields     = make(map[string]*gdb.TableField)
+		pkColumns  = findPrimaryKeysFromConstraints(columnDefs)
+		fieldIndex = 0
+	)
 	for _, def := range columnDefs {
 		def = strings.TrimSpace(def)
 		if def == "" {
@@ -57,7 +58,7 @@ func (p *SQLiteParser) ParseCreateTable(stmt string) (string, map[string]*gdb.Ta
 
 	for _, pkCol := range pkColumns {
 		if f, ok := fields[pkCol]; ok {
-			f.Key = "PRI"
+			f.Key = sqlFieldKeyPrimary
 		}
 	}
 
@@ -65,13 +66,13 @@ func (p *SQLiteParser) ParseCreateTable(stmt string) (string, map[string]*gdb.Ta
 }
 
 // ParseAlterTable parses SQLite ALTER TABLE statements.
-// Note: SQLite only supports ADD COLUMN and RENAME COLUMN in ALTER TABLE.
+// Note: SQLite only supports ADD COLUMN, DROP COLUMN, and RENAME COLUMN in ALTER TABLE.
 func (p *SQLiteParser) ParseAlterTable(stmt string, tables map[string]map[string]*gdb.TableField) error {
 	return parseAlterTableCommon(stmt, tables, p.parseColumnDef)
 }
 
-// ParseComment is a no-op for SQLite as it doesn't support COMMENT ON statements.
-func (p *SQLiteParser) ParseComment(stmt string, tables map[string]map[string]*gdb.TableField) {
+// ParseComment is a no-op for SQLite as it does not support COMMENT ON statements.
+func (*SQLiteParser) ParseComment(_ string, _ map[string]map[string]*gdb.TableField) {
 	// SQLite does not support comments on columns.
 }
 
@@ -79,7 +80,7 @@ func (p *SQLiteParser) ParseComment(stmt string, tables map[string]map[string]*g
 // SQLite has flexible typing (type affinity), so columns may have no explicit type,
 // in which case "text" is used as the default type.
 func (p *SQLiteParser) parseColumnDef(def string, index int) (*gdb.TableField, error) {
-	tokens := mysqlTokenize(def)
+	tokens := tokenizeColumnDef(def, false)
 	if len(tokens) < 1 {
 		return nil, fmt.Errorf("invalid column definition: %s", def)
 	}
@@ -117,9 +118,12 @@ func (p *SQLiteParser) parseColumnDef(def string, index int) (*gdb.TableField, e
 
 // parseColumnAttributes parses SQLite column constraint keywords including
 // NOT NULL, NULL, PRIMARY KEY (with optional AUTOINCREMENT), UNIQUE, and DEFAULT.
-func (p *SQLiteParser) parseColumnAttributes(field *gdb.TableField, attrs string) {
-	words := strings.Fields(attrs)
-	upperWords := strings.Fields(strings.ToUpper(attrs))
+func (*SQLiteParser) parseColumnAttributes(field *gdb.TableField, attrs string) {
+	words := tokenizeColumnDef(attrs, false)
+	upperWords := make([]string, len(words))
+	for i, w := range words {
+		upperWords[i] = strings.ToUpper(w)
+	}
 
 	for i := 0; i < len(upperWords); i++ {
 		switch upperWords[i] {
@@ -132,27 +136,25 @@ func (p *SQLiteParser) parseColumnAttributes(field *gdb.TableField, attrs string
 			field.Null = true
 		case "PRIMARY":
 			if i+1 < len(upperWords) && upperWords[i+1] == "KEY" {
-				field.Key = "PRI"
+				field.Key = sqlFieldKeyPrimary
 				field.Null = false
 				i++
 				if i+1 < len(upperWords) && upperWords[i+1] == "AUTOINCREMENT" {
-					field.Extra = "auto_increment"
+					field.Extra = sqlFieldExtraAutoIncrement
 					i++
 				}
 			}
 		case "AUTOINCREMENT":
-			field.Extra = "auto_increment"
+			field.Extra = sqlFieldExtraAutoIncrement
 		case "UNIQUE":
 			if field.Key == "" {
-				field.Key = "UNI"
+				field.Key = sqlFieldKeyUnique
 			}
 		case "DEFAULT":
 			if i+1 < len(words) {
-				defaultVal, _ := extractDefaultValue("DEFAULT " + strings.Join(words[i+1:], " "))
+				defaultVal, _ := extractDefaultValue("DEFAULT " + words[i+1])
 				field.Default = defaultVal
-				if defaultVal != nil {
-					i++
-				}
+				i++
 			}
 		}
 	}

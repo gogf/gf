@@ -4,6 +4,8 @@
 // If a copy of the MIT was not distributed with this file,
 // You can obtain one at https://github.com/gogf/gf.
 
+// PostgreSQL SQL DDL parser implementation for gendao SQL file mode.
+
 package gendao
 
 import (
@@ -18,23 +20,22 @@ type PgSQLParser struct{}
 
 // ParseCreateTable parses a single PostgreSQL CREATE TABLE statement.
 func (p *PgSQLParser) ParseCreateTable(stmt string) (string, map[string]*gdb.TableField, error) {
-	body, _, ok := extractBodyAndTrailing(stmt)
+	header, body, _, ok := extractCreateTableParts(stmt, false)
 	if !ok {
 		return "", nil, nil
 	}
 
-	parenIdx := strings.Index(stmt, "(")
-	header := stmt[:parenIdx]
 	tableName := extractTableName(header)
 	if tableName == "" {
 		return "", nil, fmt.Errorf("cannot extract table name from: %s", header)
 	}
 
-	columnDefs := splitColumns(body)
-	fields := make(map[string]*gdb.TableField)
-	pkColumns := findPrimaryKeysFromConstraints(columnDefs)
-
-	fieldIndex := 0
+	var (
+		columnDefs = splitColumns(body)
+		fields     = make(map[string]*gdb.TableField)
+		pkColumns  = findPrimaryKeysFromConstraints(columnDefs)
+		fieldIndex = 0
+	)
 	for _, def := range columnDefs {
 		def = strings.TrimSpace(def)
 		if def == "" {
@@ -57,7 +58,7 @@ func (p *PgSQLParser) ParseCreateTable(stmt string) (string, map[string]*gdb.Tab
 
 	for _, pkCol := range pkColumns {
 		if f, ok := fields[pkCol]; ok {
-			f.Key = "PRI"
+			f.Key = sqlFieldKeyPrimary
 		}
 	}
 
@@ -69,24 +70,25 @@ func (p *PgSQLParser) ParseAlterTable(stmt string, tables map[string]map[string]
 	return parseAlterTableCommon(stmt, tables, p.parseColumnDef)
 }
 
-// ParseComment parses COMMENT ON COLUMN schema.table.column IS 'comment' statements.
-func (p *PgSQLParser) ParseComment(stmt string, tables map[string]map[string]*gdb.TableField) {
-	upper := strings.ToUpper(strings.TrimSpace(stmt))
+// ParseComment parses COMMENT ON COLUMN [schema.]table.column IS 'comment' statements.
+func (*PgSQLParser) ParseComment(stmt string, tables map[string]map[string]*gdb.TableField) {
+	cleaned := stripLeadingBlockComments(stmt)
+	upper := strings.ToUpper(cleaned)
 	if !strings.HasPrefix(upper, "COMMENT ON COLUMN") {
 		return
 	}
 
-	rest := strings.TrimSpace(stmt[len("COMMENT ON COLUMN"):])
+	rest := strings.TrimSpace(cleaned[len("COMMENT ON COLUMN"):])
 	isIdx := strings.Index(strings.ToUpper(rest), " IS ")
 	if isIdx < 0 {
 		return
 	}
 	ref := strings.TrimSpace(rest[:isIdx])
-	comment := strings.TrimSpace(rest[isIdx+4:])
+	commentRaw := strings.TrimSpace(rest[isIdx+4:])
 
-	if len(comment) >= 2 && comment[0] == '\'' && comment[len(comment)-1] == '\'' {
-		comment = comment[1 : len(comment)-1]
-		comment = strings.ReplaceAll(comment, "''", "'")
+	comment := commentRaw
+	if val, _, ok := extractSingleQuotedString(commentRaw, false); ok {
+		comment = val
 	}
 
 	parts := strings.Split(ref, ".")
@@ -113,7 +115,7 @@ func (p *PgSQLParser) ParseComment(stmt string, tables map[string]map[string]*gd
 // It handles PostgreSQL-specific types like SERIAL/BIGSERIAL (auto-increment shorthand),
 // CHARACTER VARYING, DOUBLE PRECISION, TIMESTAMP WITH TIME ZONE, and array types.
 func (p *PgSQLParser) parseColumnDef(def string, index int) (*gdb.TableField, error) {
-	tokens := mysqlTokenize(def)
+	tokens := tokenizeColumnDef(def, false)
 	if len(tokens) < 2 {
 		return nil, fmt.Errorf("invalid column definition: %s", def)
 	}
@@ -124,20 +126,20 @@ func (p *PgSQLParser) parseColumnDef(def string, index int) (*gdb.TableField, er
 		Null:  true,
 	}
 
-	// Handle SERIAL types
+	// Handle SERIAL types.
 	typeToken := strings.ToUpper(tokens[1])
 	switch typeToken {
 	case "SERIAL":
 		field.Type = "int"
-		field.Extra = "auto_increment"
+		field.Extra = sqlFieldExtraAutoIncrement
 		field.Null = false
 	case "BIGSERIAL":
 		field.Type = "bigint"
-		field.Extra = "auto_increment"
+		field.Extra = sqlFieldExtraAutoIncrement
 		field.Null = false
 	case "SMALLSERIAL":
 		field.Type = "smallint"
-		field.Extra = "auto_increment"
+		field.Extra = sqlFieldExtraAutoIncrement
 		field.Null = false
 	default:
 		field.Type = tokens[1]
@@ -186,7 +188,7 @@ func (p *PgSQLParser) parseColumnDef(def string, index int) (*gdb.TableField, er
 		}
 	}
 
-	// Handle array types
+	// Handle array types.
 	if strings.HasPrefix(rest, "[]") {
 		field.Type += "[]"
 		rest = strings.TrimSpace(rest[2:])
@@ -202,9 +204,12 @@ func (p *PgSQLParser) parseColumnDef(def string, index int) (*gdb.TableField, er
 
 // parseColumnAttributes parses PostgreSQL column constraint keywords including
 // NOT NULL, NULL, PRIMARY KEY, UNIQUE, DEFAULT, GENERATED ... AS IDENTITY, and REFERENCES.
-func (p *PgSQLParser) parseColumnAttributes(field *gdb.TableField, attrs string) {
-	words := strings.Fields(attrs)
-	upperWords := strings.Fields(strings.ToUpper(attrs))
+func (*PgSQLParser) parseColumnAttributes(field *gdb.TableField, attrs string) {
+	words := tokenizeColumnDef(attrs, false)
+	upperWords := make([]string, len(words))
+	for i, w := range words {
+		upperWords[i] = strings.ToUpper(w)
+	}
 
 	for i := 0; i < len(upperWords); i++ {
 		switch upperWords[i] {
@@ -217,25 +222,23 @@ func (p *PgSQLParser) parseColumnAttributes(field *gdb.TableField, attrs string)
 			field.Null = true
 		case "PRIMARY":
 			if i+1 < len(upperWords) && upperWords[i+1] == "KEY" {
-				field.Key = "PRI"
+				field.Key = sqlFieldKeyPrimary
 				i++
 			}
 		case "UNIQUE":
 			if field.Key == "" {
-				field.Key = "UNI"
+				field.Key = sqlFieldKeyUnique
 			}
 		case "DEFAULT":
 			if i+1 < len(words) {
-				defaultVal, _ := extractDefaultValue("DEFAULT " + strings.Join(words[i+1:], " "))
+				defaultVal, _ := extractDefaultValue("DEFAULT " + words[i+1])
 				field.Default = defaultVal
-				if defaultVal != nil {
-					i++
-				}
+				i++
 			}
 		case "GENERATED":
 			if containsSequence(upperWords[i:], "ALWAYS", "AS", "IDENTITY") ||
 				containsSequence(upperWords[i:], "BY", "DEFAULT", "AS", "IDENTITY") {
-				field.Extra = "auto_increment"
+				field.Extra = sqlFieldExtraAutoIncrement
 				for j := i + 1; j < len(upperWords); j++ {
 					if upperWords[j] == "IDENTITY" {
 						i = j

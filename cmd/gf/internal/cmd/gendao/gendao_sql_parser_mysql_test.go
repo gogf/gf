@@ -137,6 +137,7 @@ func Test_MySQL_AlterTable_ChangeColumn(t *testing.T) {
 CREATE TABLE users (
     id INT NOT NULL AUTO_INCREMENT,
     old_name VARCHAR(100),
+    created_at DATETIME,
     PRIMARY KEY (id)
 );
 ALTER TABLE users CHANGE COLUMN old_name new_name VARCHAR(200) NOT NULL;
@@ -150,6 +151,59 @@ ALTER TABLE users CHANGE COLUMN old_name new_name VARCHAR(200) NOT NULL;
 		t.Assert(ok, false)
 		t.Assert(fields["new_name"].Name, "new_name")
 		t.Assert(fields["new_name"].Type, "VARCHAR(200)")
+		// Verify original column index and field ordering are preserved.
+		t.Assert(fields["new_name"].Index, 1)
+		t.Assert(sortFieldKeyForDao(fields), []string{"id", "new_name", "created_at"})
+	})
+}
+
+func Test_MySQL_AlterTable_MultiAction(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		parser := &MySQLParser{}
+		sql := `
+CREATE TABLE users (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    username VARCHAR(50) NOT NULL,
+    legacy_code VARCHAR(32) NULL,
+    old_phone VARCHAR(20) NULL,
+    PRIMARY KEY (id)
+);
+ALTER TABLE users
+    ADD COLUMN email VARCHAR(200) NOT NULL DEFAULT 'a'';b' COMMENT 'User''s email, primary' AFTER username,
+    ADD COLUMN balance DECIMAL(10,2) NOT NULL DEFAULT 0.00 COMMENT 'Account\'s; balance',
+    MODIFY COLUMN username VARCHAR(100) NOT NULL COMMENT 'Login name',
+    CHANGE COLUMN old_phone mobile VARCHAR(30) NULL COMMENT 'Mobile number',
+    DROP COLUMN legacy_code,
+    ALGORITHM=INPLACE,
+    LOCK=NONE;
+`
+		tables := make(map[string]map[string]*gdb.TableField)
+		err := processSQL(parser, sql, tables)
+		t.AssertNil(err)
+
+		fields := tables["users"]
+		t.Assert(len(fields), 5)
+		_, hasLegacy := fields["legacy_code"]
+		t.Assert(hasLegacy, false)
+		_, hasOldPhone := fields["old_phone"]
+		t.Assert(hasOldPhone, false)
+
+		t.Assert(fields["email"].Type, "VARCHAR(200)")
+		t.Assert(fields["email"].Null, false)
+		t.Assert(fields["email"].Default, "a';b")
+		t.Assert(fields["email"].Comment, "User's email, primary")
+
+		t.Assert(fields["balance"].Type, "DECIMAL(10,2)")
+		t.Assert(fields["balance"].Default, "0.00")
+		t.Assert(fields["balance"].Comment, "Account's; balance")
+
+		t.Assert(fields["username"].Type, "VARCHAR(100)")
+		t.Assert(fields["username"].Comment, "Login name")
+		t.Assert(fields["username"].Index, 1)
+
+		t.Assert(fields["mobile"].Name, "mobile")
+		t.Assert(fields["mobile"].Type, "VARCHAR(30)")
+		t.Assert(fields["mobile"].Comment, "Mobile number")
 	})
 }
 

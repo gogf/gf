@@ -7,9 +7,13 @@
 package gendao
 
 import (
+	"context"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/gogf/gf/v2/database/gdb"
+	"github.com/gogf/gf/v2/os/gfile"
 	"github.com/gogf/gf/v2/test/gtest"
 )
 
@@ -46,6 +50,125 @@ func Test_splitSQLStatements_WithQuotedSemicolon(t *testing.T) {
 	})
 }
 
+func Test_splitSQLStatements_WithEscapedQuotesAndSemicolon(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		// SQL-standard doubled single quotes + semicolon inside literal (inside parens and top-level).
+		sql := `
+CREATE TABLE t1 (
+    id INT,
+    name VARCHAR(100) DEFAULT 'a'';b',
+    empty_val VARCHAR(10) DEFAULT '',
+    single_q VARCHAR(10) DEFAULT ''''
+);
+COMMENT ON COLUMN t1.name IS 'User''s; display; name';
+ALTER TABLE t1 ADD COLUMN note VARCHAR(100) DEFAULT 'x'';y';
+`
+		stmts := splitSQLStatements(sql)
+		t.Assert(len(stmts), 3)
+		t.Assert(strings.Contains(stmts[0], `DEFAULT 'a'';b'`), true)
+		t.Assert(stmts[1], `COMMENT ON COLUMN t1.name IS 'User''s; display; name'`)
+		t.Assert(stmts[2], `ALTER TABLE t1 ADD COLUMN note VARCHAR(100) DEFAULT 'x'';y'`)
+
+		// Double-quoted identifier with doubled quotes and semicolon.
+		sqlDouble := `CREATE TABLE "a"";b" (id INT); ALTER TABLE "a"";b" ADD COLUMN c INT;`
+		stmtsDouble := splitSQLStatements(sqlDouble)
+		t.Assert(len(stmtsDouble), 2)
+
+		// Backtick-quoted identifier with doubled backticks and semicolon.
+		sqlBacktick := "CREATE TABLE `a``;b` (id INT); ALTER TABLE `a``;b` ADD COLUMN c INT;"
+		stmtsBacktick := splitSQLStatements(sqlBacktick)
+		t.Assert(len(stmtsBacktick), 2)
+
+		// MySQL backslash-escaped single quote + semicolon (including at depth 0 in table COMMENT).
+		sqlMySQL := `CREATE TABLE t1 (id INT, name VARCHAR(100) DEFAULT 'a\';b') COMMENT='it\'s; a table'; ALTER TABLE t1 ADD COLUMN age INT;`
+		stmtsMySQL := splitSQLStatementsWithOptions(sqlMySQL, true)
+		t.Assert(len(stmtsMySQL), 2)
+		t.Assert(strings.Contains(stmtsMySQL[0], `COMMENT='it\'s; a table'`), true)
+
+		// Standard SQL (non-MySQL) keeps trailing backslash before closing quote literal.
+		sqlBackslashLiteral := `CREATE TABLE t1 (id INT, dir VARCHAR(100) DEFAULT 'C:\'); ALTER TABLE t1 ADD COLUMN c INT;`
+		stmtsLiteral := splitSQLStatements(sqlBackslashLiteral)
+		t.Assert(len(stmtsLiteral), 2)
+
+		// Block comment edge case (/*/) and line comment preserving whitespace separator.
+		sqlComments := "/*/*/ CREATE TABLE t1 (id INT); ALTER TABLE t1--inline comment\nADD COLUMN c INT;"
+		stmtsComments := splitSQLStatements(sqlComments)
+		t.Assert(len(stmtsComments), 2)
+		t.Assert(strings.Contains(stmtsComments[1], "t1\nADD"), true)
+	})
+}
+
+func Test_splitColumns_WithEscapedQuotesAndCommas(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		body := `id INT, name VARCHAR(100) DEFAULT 'a'',b', note VARCHAR(100) DEFAULT 'c'')d', price DECIMAL(10,2)`
+		cols := splitColumns(body)
+		t.Assert(len(cols), 4)
+		t.Assert(cols[1], `name VARCHAR(100) DEFAULT 'a'',b'`)
+		t.Assert(cols[2], `note VARCHAR(100) DEFAULT 'c'')d'`)
+		t.Assert(cols[3], `price DECIMAL(10,2)`)
+	})
+}
+
+func Test_ParseSQLFilesFromDir_And_GenDao(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		tmpDir := t.TempDir()
+		sqlDir := filepath.Join(tmpDir, "sql")
+		outDir := filepath.Join(tmpDir, "internal")
+		t.AssertNil(gfile.Mkdir(sqlDir))
+		t.AssertNil(gfile.Mkdir(outDir))
+
+		err := gfile.PutContents(filepath.Join(sqlDir, "001_init.sql"), `
+CREATE TABLE users (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT 'User ID',
+    name VARCHAR(100) NOT NULL DEFAULT 'a'';b' COMMENT 'User''s name',
+    PRIMARY KEY (id)
+);
+`)
+		t.AssertNil(err)
+
+		err = gfile.PutContents(filepath.Join(sqlDir, "002_alter.sql"), `
+ALTER TABLE users
+    ADD COLUMN email VARCHAR(200) NULL COMMENT 'Email address' AFTER name,
+    ADD COLUMN status TINYINT(1) NOT NULL DEFAULT 1;
+`)
+		t.AssertNil(err)
+
+		tableNames, tableFieldsMap := ParseSQLFilesFromDir(sqlDir, SQLDialectMySQL)
+		t.Assert(tableNames, []string{"users"})
+		t.Assert(len(tableFieldsMap["users"]), 4)
+		t.Assert(tableFieldsMap["users"]["name"].Default, "a';b")
+		t.Assert(tableFieldsMap["users"]["name"].Comment, "User's name")
+		t.Assert(tableFieldsMap["users"]["email"].Comment, "Email address")
+
+		// Run end-to-end offline DAO/DO/Entity/Table generation from the SQL directory.
+		in := CGenDaoInput{
+			Path:         outDir,
+			SqlDir:       sqlDir,
+			SqlType:      string(SQLDialectMySQL),
+			ImportPrefix: "example.com/demo/internal",
+			DaoPath:      "dao",
+			TablePath:    "table",
+			DoPath:       "model/do",
+			EntityPath:   "model/entity",
+			JsonCase:     "CamelLower",
+			FileNameCase: "Snake",
+			Group:        "default",
+			GenTable:     true,
+			genItems:     newCGenDaoInternalGenItems(),
+		}
+		doGenDaoFromSQLFiles(context.Background(), in)
+
+		t.Assert(gfile.Exists(filepath.Join(outDir, "dao", "users.go")), true)
+		t.Assert(gfile.Exists(filepath.Join(outDir, "dao", "internal", "users.go")), true)
+		t.Assert(gfile.Exists(filepath.Join(outDir, "model", "do", "users.go")), true)
+		t.Assert(gfile.Exists(filepath.Join(outDir, "model", "entity", "users.go")), true)
+		t.Assert(gfile.Exists(filepath.Join(outDir, "table", "users.go")), true)
+		entityCode := gfile.GetContents(filepath.Join(outDir, "model", "entity", "users.go"))
+		t.Assert(strings.Contains(entityCode, "Email"), true)
+		t.Assert(strings.Contains(entityCode, "Status"), true)
+	})
+}
+
 func Test_classifyStatement(t *testing.T) {
 	gtest.C(t, func(t *gtest.T) {
 		t.Assert(classifyStatement("CREATE TABLE users (id INT)"), SQLStatementCreateTable)
@@ -66,6 +189,42 @@ func Test_unquoteIdentifier(t *testing.T) {
 		t.Assert(unquoteIdentifier(`"users"`), "users")
 		t.Assert(unquoteIdentifier("[users]"), "users")
 		t.Assert(unquoteIdentifier("users"), "users")
+		t.Assert(unquoteIdentifier("a"), "a")
+	})
+}
+
+func Test_GetSQLParser(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		t.AssertNE(GetSQLParser(SQLDialectMySQL), nil)
+		t.AssertNE(GetSQLParser(SQLDialectPgSQL), nil)
+		t.AssertNE(GetSQLParser(SQLDialectMSSQL), nil)
+		t.AssertNE(GetSQLParser(SQLDialectOracle), nil)
+		t.AssertNE(GetSQLParser(SQLDialectSQLite), nil)
+		t.AssertNil(GetSQLParser(SQLDialect("unknown")))
+	})
+}
+
+func Test_extractDefaultValue(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		v, rest := extractDefaultValue("NOT NULL")
+		t.AssertNil(v)
+		t.Assert(rest, "NOT NULL")
+
+		v, rest = extractDefaultValue("DEFAULT NULL COMMENT 'x'")
+		t.AssertNil(v)
+		t.Assert(rest, "COMMENT 'x'")
+
+		v, rest = extractDefaultValue("DEFAULT ((0)) NOT NULL")
+		t.Assert(v, "((0))")
+		t.Assert(rest, "NOT NULL")
+
+		v, rest = extractDefaultValue("DEFAULT 'a'';b' NOT NULL")
+		t.Assert(v, "a';b")
+		t.Assert(rest, "NOT NULL")
+
+		v, rest = extractDefaultValueWithOptions(`DEFAULT 'it\'s; ok' NOT NULL`, true)
+		t.Assert(v, "it's; ok")
+		t.Assert(rest, "NOT NULL")
 	})
 }
 

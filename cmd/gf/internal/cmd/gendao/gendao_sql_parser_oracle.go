@@ -4,6 +4,8 @@
 // If a copy of the MIT was not distributed with this file,
 // You can obtain one at https://github.com/gogf/gf.
 
+// Oracle/DM SQL DDL parser implementation for gendao SQL file mode.
+
 package gendao
 
 import (
@@ -18,23 +20,22 @@ type OracleParser struct{}
 
 // ParseCreateTable parses a single Oracle CREATE TABLE statement.
 func (p *OracleParser) ParseCreateTable(stmt string) (string, map[string]*gdb.TableField, error) {
-	body, _, ok := extractBodyAndTrailing(stmt)
+	header, body, _, ok := extractCreateTableParts(stmt, false)
 	if !ok {
 		return "", nil, nil
 	}
 
-	parenIdx := strings.Index(stmt, "(")
-	header := stmt[:parenIdx]
 	tableName := extractTableName(header)
 	if tableName == "" {
 		return "", nil, fmt.Errorf("cannot extract table name from: %s", header)
 	}
 
-	columnDefs := splitColumns(body)
-	fields := make(map[string]*gdb.TableField)
-	pkColumns := findPrimaryKeysFromConstraints(columnDefs)
-
-	fieldIndex := 0
+	var (
+		columnDefs = splitColumns(body)
+		fields     = make(map[string]*gdb.TableField)
+		pkColumns  = findPrimaryKeysFromConstraints(columnDefs)
+		fieldIndex = 0
+	)
 	for _, def := range columnDefs {
 		def = strings.TrimSpace(def)
 		if def == "" {
@@ -57,11 +58,11 @@ func (p *OracleParser) ParseCreateTable(stmt string) (string, map[string]*gdb.Ta
 
 	for _, pkCol := range pkColumns {
 		if f, ok := fields[pkCol]; ok {
-			f.Key = "PRI"
+			f.Key = sqlFieldKeyPrimary
 		}
 		upperPk := strings.ToUpper(pkCol)
 		if f, ok := fields[upperPk]; ok {
-			f.Key = "PRI"
+			f.Key = sqlFieldKeyPrimary
 		}
 	}
 
@@ -73,24 +74,25 @@ func (p *OracleParser) ParseAlterTable(stmt string, tables map[string]map[string
 	return parseAlterTableCommon(stmt, tables, p.parseColumnDef)
 }
 
-// ParseComment parses COMMENT ON COLUMN table.column IS 'comment'.
-func (p *OracleParser) ParseComment(stmt string, tables map[string]map[string]*gdb.TableField) {
-	upper := strings.ToUpper(strings.TrimSpace(stmt))
+// ParseComment parses COMMENT ON COLUMN [schema.]table.column IS 'comment'.
+func (*OracleParser) ParseComment(stmt string, tables map[string]map[string]*gdb.TableField) {
+	cleaned := stripLeadingBlockComments(stmt)
+	upper := strings.ToUpper(cleaned)
 	if !strings.HasPrefix(upper, "COMMENT ON COLUMN") {
 		return
 	}
 
-	rest := strings.TrimSpace(stmt[len("COMMENT ON COLUMN"):])
+	rest := strings.TrimSpace(cleaned[len("COMMENT ON COLUMN"):])
 	isIdx := strings.Index(strings.ToUpper(rest), " IS ")
 	if isIdx < 0 {
 		return
 	}
 	ref := strings.TrimSpace(rest[:isIdx])
-	comment := strings.TrimSpace(rest[isIdx+4:])
+	commentRaw := strings.TrimSpace(rest[isIdx+4:])
 
-	if len(comment) >= 2 && comment[0] == '\'' && comment[len(comment)-1] == '\'' {
-		comment = comment[1 : len(comment)-1]
-		comment = strings.ReplaceAll(comment, "''", "'")
+	comment := commentRaw
+	if val, _, ok := extractSingleQuotedString(commentRaw, false); ok {
+		comment = val
 	}
 
 	parts := strings.Split(ref, ".")
@@ -117,7 +119,7 @@ func (p *OracleParser) ParseComment(stmt string, tables map[string]map[string]*g
 // It handles Oracle-specific types including TIMESTAMP WITH TIME ZONE and
 // TIMESTAMP WITH LOCAL TIME ZONE.
 func (p *OracleParser) parseColumnDef(def string, index int) (*gdb.TableField, error) {
-	tokens := mysqlTokenize(def)
+	tokens := tokenizeColumnDef(def, false)
 	if len(tokens) < 2 {
 		return nil, fmt.Errorf("invalid column definition: %s", def)
 	}
@@ -143,7 +145,7 @@ func (p *OracleParser) parseColumnDef(def string, index int) (*gdb.TableField, e
 		}
 	}
 
-	// Handle TIMESTAMP WITH TIME ZONE / WITH LOCAL TIME ZONE
+	// Handle TIMESTAMP WITH TIME ZONE / WITH LOCAL TIME ZONE.
 	upperType := strings.ToUpper(field.Type)
 	upperRest := strings.ToUpper(rest)
 	if upperType == "TIMESTAMP" {
@@ -163,9 +165,12 @@ func (p *OracleParser) parseColumnDef(def string, index int) (*gdb.TableField, e
 
 // parseColumnAttributes parses Oracle column constraint keywords including
 // NOT NULL, NULL, PRIMARY KEY, UNIQUE, DEFAULT, and GENERATED ... AS IDENTITY.
-func (p *OracleParser) parseColumnAttributes(field *gdb.TableField, attrs string) {
-	words := strings.Fields(attrs)
-	upperWords := strings.Fields(strings.ToUpper(attrs))
+func (*OracleParser) parseColumnAttributes(field *gdb.TableField, attrs string) {
+	words := tokenizeColumnDef(attrs, false)
+	upperWords := make([]string, len(words))
+	for i, w := range words {
+		upperWords[i] = strings.ToUpper(w)
+	}
 
 	for i := 0; i < len(upperWords); i++ {
 		switch upperWords[i] {
@@ -178,25 +183,23 @@ func (p *OracleParser) parseColumnAttributes(field *gdb.TableField, attrs string
 			field.Null = true
 		case "PRIMARY":
 			if i+1 < len(upperWords) && upperWords[i+1] == "KEY" {
-				field.Key = "PRI"
+				field.Key = sqlFieldKeyPrimary
 				i++
 			}
 		case "UNIQUE":
 			if field.Key == "" {
-				field.Key = "UNI"
+				field.Key = sqlFieldKeyUnique
 			}
 		case "DEFAULT":
 			if i+1 < len(words) {
-				defaultVal, _ := extractDefaultValue("DEFAULT " + strings.Join(words[i+1:], " "))
+				defaultVal, _ := extractDefaultValue("DEFAULT " + words[i+1])
 				field.Default = defaultVal
-				if defaultVal != nil {
-					i++
-				}
+				i++
 			}
 		case "GENERATED":
 			rest := strings.Join(upperWords[i:], " ")
 			if strings.Contains(rest, "AS IDENTITY") {
-				field.Extra = "auto_increment"
+				field.Extra = sqlFieldExtraAutoIncrement
 				for j := i + 1; j < len(upperWords); j++ {
 					if upperWords[j] == "IDENTITY" {
 						i = j

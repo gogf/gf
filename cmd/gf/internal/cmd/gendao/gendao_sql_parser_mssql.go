@@ -4,6 +4,8 @@
 // If a copy of the MIT was not distributed with this file,
 // You can obtain one at https://github.com/gogf/gf.
 
+// SQL Server (T-SQL) DDL parser implementation for gendao SQL file mode.
+
 package gendao
 
 import (
@@ -18,23 +20,22 @@ type MSSQLParser struct{}
 
 // ParseCreateTable parses a single MSSQL CREATE TABLE statement.
 func (p *MSSQLParser) ParseCreateTable(stmt string) (string, map[string]*gdb.TableField, error) {
-	body, _, ok := extractBodyAndTrailing(stmt)
+	header, body, _, ok := extractCreateTableParts(stmt, false)
 	if !ok {
 		return "", nil, nil
 	}
 
-	parenIdx := strings.Index(stmt, "(")
-	header := stmt[:parenIdx]
 	tableName := extractTableName(header)
 	if tableName == "" {
 		return "", nil, fmt.Errorf("cannot extract table name from: %s", header)
 	}
 
-	columnDefs := splitColumns(body)
-	fields := make(map[string]*gdb.TableField)
-	pkColumns := findPrimaryKeysFromConstraints(columnDefs)
-
-	fieldIndex := 0
+	var (
+		columnDefs = splitColumns(body)
+		fields     = make(map[string]*gdb.TableField)
+		pkColumns  = findPrimaryKeysFromConstraints(columnDefs)
+		fieldIndex = 0
+	)
 	for _, def := range columnDefs {
 		def = strings.TrimSpace(def)
 		if def == "" {
@@ -57,7 +58,7 @@ func (p *MSSQLParser) ParseCreateTable(stmt string) (string, map[string]*gdb.Tab
 
 	for _, pkCol := range pkColumns {
 		if f, ok := fields[pkCol]; ok {
-			f.Key = "PRI"
+			f.Key = sqlFieldKeyPrimary
 		}
 	}
 
@@ -70,17 +71,19 @@ func (p *MSSQLParser) ParseAlterTable(stmt string, tables map[string]map[string]
 }
 
 // ParseComment parses EXEC sp_addextendedproperty to extract column comments.
-func (p *MSSQLParser) ParseComment(stmt string, tables map[string]map[string]*gdb.TableField) {
+func (*MSSQLParser) ParseComment(stmt string, tables map[string]map[string]*gdb.TableField) {
 	upper := strings.ToUpper(strings.TrimSpace(stmt))
 	if !strings.Contains(upper, "SP_ADDEXTENDEDPROPERTY") ||
 		!strings.Contains(upper, "MS_DESCRIPTION") {
 		return
 	}
 
-	// Extract quoted string values
-	var values []string
-	inQuote := false
-	var current strings.Builder
+	// Extract single-quoted string values (preserving SQL-standard doubled quotes '').
+	var (
+		values  []string
+		inQuote bool
+		current strings.Builder
+	)
 	for i := 0; i < len(stmt); i++ {
 		ch := stmt[i]
 		if ch == '\'' {
@@ -135,7 +138,7 @@ func (p *MSSQLParser) ParseComment(stmt string, tables map[string]map[string]*gd
 // It handles MSSQL-specific syntax including bracket-quoted identifiers and
 // type parameters like varchar(max).
 func (p *MSSQLParser) parseColumnDef(def string, index int) (*gdb.TableField, error) {
-	tokens := mysqlTokenize(def)
+	tokens := tokenizeColumnDef(def, false)
 	if len(tokens) < 2 {
 		return nil, fmt.Errorf("invalid column definition: %s", def)
 	}
@@ -167,9 +170,12 @@ func (p *MSSQLParser) parseColumnDef(def string, index int) (*gdb.TableField, er
 
 // parseColumnAttributes parses MSSQL column constraint keywords including
 // NOT NULL, NULL, PRIMARY KEY, UNIQUE, IDENTITY (auto-increment), and DEFAULT.
-func (p *MSSQLParser) parseColumnAttributes(field *gdb.TableField, attrs string) {
-	words := strings.Fields(attrs)
-	upperWords := strings.Fields(strings.ToUpper(attrs))
+func (*MSSQLParser) parseColumnAttributes(field *gdb.TableField, attrs string) {
+	words := tokenizeColumnDef(attrs, false)
+	upperWords := make([]string, len(words))
+	for i, w := range words {
+		upperWords[i] = strings.ToUpper(w)
+	}
 
 	for i := 0; i < len(upperWords); i++ {
 		switch upperWords[i] {
@@ -182,29 +188,27 @@ func (p *MSSQLParser) parseColumnAttributes(field *gdb.TableField, attrs string)
 			field.Null = true
 		case "PRIMARY":
 			if i+1 < len(upperWords) && upperWords[i+1] == "KEY" {
-				field.Key = "PRI"
+				field.Key = sqlFieldKeyPrimary
 				i++
 			}
 		case "UNIQUE":
 			if field.Key == "" {
-				field.Key = "UNI"
+				field.Key = sqlFieldKeyUnique
 			}
 		case "IDENTITY":
-			field.Extra = "auto_increment"
+			field.Extra = sqlFieldExtraAutoIncrement
 			if i+1 < len(words) && strings.HasPrefix(words[i+1], "(") {
+				i++
+			}
+		case "DEFAULT":
+			if i+1 < len(words) {
+				defaultVal, _ := extractDefaultValue("DEFAULT " + words[i+1])
+				field.Default = defaultVal
 				i++
 			}
 		default:
 			if strings.HasPrefix(upperWords[i], "IDENTITY(") || strings.HasPrefix(upperWords[i], "IDENTITY (") {
-				field.Extra = "auto_increment"
-			}
-		case "DEFAULT":
-			if i+1 < len(words) {
-				defaultVal, _ := extractDefaultValue("DEFAULT " + strings.Join(words[i+1:], " "))
-				field.Default = defaultVal
-				if defaultVal != nil {
-					i++
-				}
+				field.Extra = sqlFieldExtraAutoIncrement
 			}
 		}
 	}

@@ -70,3 +70,33 @@ ALTER TABLE users DROP COLUMN name;
 		t.Assert(fields["email"].Null, true)
 	})
 }
+
+func Test_MSSQL_AlterTable_MultiAction(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		parser := &MSSQLParser{}
+		sql := `
+CREATE TABLE [dbo].[users] (
+    [id] INT IDENTITY(1,1) NOT NULL,
+    [old1] NVARCHAR(50) NULL,
+    [old2] NVARCHAR(50) NULL,
+    CONSTRAINT [PK_users] PRIMARY KEY CLUSTERED ([id])
+);
+ALTER TABLE [dbo].[users] ADD [email] NVARCHAR(200) NOT NULL DEFAULT 'a'';b', [phone] NVARCHAR(20) NULL;
+ALTER TABLE [dbo].[users] DROP COLUMN [old1], [old2];
+`
+		tables := make(map[string]map[string]*gdb.TableField)
+		err := processSQL(parser, sql, tables)
+		t.AssertNil(err)
+
+		fields := tables["users"]
+		t.Assert(len(fields), 3) // id, email, phone
+		_, hasOld1 := fields["old1"]
+		t.Assert(hasOld1, false)
+		_, hasOld2 := fields["old2"]
+		t.Assert(hasOld2, false)
+		t.Assert(fields["email"].Null, false)
+		t.Assert(fields["email"].Default, "a';b")
+		t.Assert(fields["phone"].Type, "NVARCHAR(20)")
+		t.Assert(fields["phone"].Null, true)
+	})
+}

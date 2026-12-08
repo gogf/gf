@@ -95,3 +95,29 @@ ALTER TABLE users DROP COLUMN OLD_COL;
 		t.Assert(fields["EMAIL"].Name, "EMAIL")
 	})
 }
+
+func Test_Oracle_AlterTable_MultiAction(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		parser := &OracleParser{}
+		sql := `
+CREATE TABLE users (
+    ID NUMBER(10) NOT NULL,
+    NAME VARCHAR2(100),
+    CONSTRAINT PK_USERS PRIMARY KEY (ID)
+);
+ALTER TABLE users ADD (EMAIL VARCHAR2(200) DEFAULT 'a'';b', PHONE VARCHAR2(20) NOT NULL);
+ALTER TABLE users MODIFY (NAME VARCHAR2(200) NOT NULL, EMAIL VARCHAR2(300));
+`
+		tables := make(map[string]map[string]*gdb.TableField)
+		err := processSQL(parser, sql, tables)
+		t.AssertNil(err)
+
+		fields := tables["users"]
+		t.Assert(len(fields), 4)
+		t.Assert(fields["NAME"].Type, "VARCHAR2(200)")
+		t.Assert(fields["NAME"].Null, false)
+		t.Assert(fields["EMAIL"].Type, "VARCHAR2(300)")
+		t.Assert(fields["PHONE"].Type, "VARCHAR2(20)")
+		t.Assert(fields["PHONE"].Null, false)
+	})
+}

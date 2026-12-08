@@ -230,3 +230,66 @@ ALTER TABLE users ALTER COLUMN email DROP NOT NULL;
 		t.Assert(fields["email"].Null, true)
 	})
 }
+
+func Test_PgSQL_AlterTable_MultiAction(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		parser := &PgSQLParser{}
+		sql := `
+CREATE TABLE public.users (
+    id BIGSERIAL PRIMARY KEY,
+    name VARCHAR(100),
+    legacy TEXT,
+    score NUMERIC(10,2) DEFAULT 0.00
+);
+ALTER TABLE IF EXISTS public.users
+    ADD COLUMN IF NOT EXISTS email VARCHAR(200) NOT NULL DEFAULT 'a'';b',
+    ADD COLUMN bio TEXT,
+    ALTER COLUMN name TYPE VARCHAR(200),
+    ALTER COLUMN name SET NOT NULL,
+    ALTER COLUMN score SET DEFAULT 1.50,
+    DROP COLUMN IF EXISTS legacy;
+COMMENT ON COLUMN public.users.email IS 'User''s; email';
+`
+		tables := make(map[string]map[string]*gdb.TableField)
+		err := processSQL(parser, sql, tables)
+		t.AssertNil(err)
+
+		fields := tables["users"]
+		t.Assert(len(fields), 5)
+		_, hasLegacy := fields["legacy"]
+		t.Assert(hasLegacy, false)
+
+		t.Assert(fields["email"].Type, "VARCHAR(200)")
+		t.Assert(fields["email"].Null, false)
+		t.Assert(fields["email"].Default, "a';b")
+		t.Assert(fields["email"].Comment, "User's; email")
+
+		t.Assert(fields["bio"].Type, "TEXT")
+		t.Assert(fields["name"].Type, "VARCHAR(200)")
+		t.Assert(fields["name"].Null, false)
+		t.Assert(fields["score"].Default, "1.50")
+
+		// Verify SET DATA TYPE, DROP DEFAULT, GENERATED ALWAYS AS IDENTITY, array types, and REFERENCES.
+		err = processSQL(parser, `
+CREATE TABLE items (
+    id INT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    small_id SMALLSERIAL,
+    tags TEXT[],
+    labels VARCHAR(32) ARRAY,
+    updated_at TIMESTAMP WITHOUT TIME ZONE,
+    owner_id BIGINT REFERENCES users(id)
+);
+ALTER TABLE items
+    ALTER COLUMN tags SET DATA TYPE TEXT[] USING tags::text[],
+    ALTER COLUMN owner_id DROP DEFAULT;
+`, tables)
+		t.AssertNil(err)
+		itemFields := tables["items"]
+		t.Assert(itemFields["id"].Extra, "auto_increment")
+		t.Assert(itemFields["small_id"].Type, "smallint")
+		t.Assert(itemFields["small_id"].Extra, "auto_increment")
+		t.Assert(itemFields["tags"].Type, "TEXT[]")
+		t.Assert(itemFields["labels"].Type, "VARCHAR(32)[]")
+		t.Assert(itemFields["updated_at"].Type, "timestamp")
+	})
+}
