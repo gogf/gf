@@ -132,7 +132,15 @@ func (m *ListKVMap[K, V]) IteratorDesc(f func(key K, value V) bool) {
 
 // Clone returns a new link map with copy of current map data.
 func (m *ListKVMap[K, V]) Clone(safe ...bool) *ListKVMap[K, V] {
-	return NewListKVMapFrom(m.Map(), safe...)
+	newMap := NewListKVMap[K, V](safe...)
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if m.list != nil {
+		for e := range m.list.IteratorAsc {
+			newMap.Set(e.Value.key, e.Value.value)
+		}
+	}
+	return newMap
 }
 
 // Clear deletes all data of the map, it will remake a new underlying data map.
@@ -770,11 +778,11 @@ func (m *ListKVMap[K, V]) DeepCopy() any {
 	}
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	data := make(map[K]V, len(m.data))
+	newMap := NewListKVMap[K, V](m.mu.IsSafe())
 	if m.list != nil {
 		for e := range m.list.IteratorAsc {
-			data[e.Value.key] = deepcopy.Copy(e.Value.value).(V)
+			newMap.Set(e.Value.key, deepcopy.Copy(e.Value.value).(V))
 		}
 	}
-	return NewListKVMapFrom(data, m.mu.IsSafe())
+	return newMap
 }

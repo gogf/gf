@@ -43,7 +43,12 @@ const (
 	HeaderAccessControlRequestHeaders   = "Access-Control-Request-Headers"
 	HeaderAccessControlRequestMethod    = "Access-Control-Request-Method"
 
-	// HeaderXUrlPath is used for custom route handler, which does not change URL.Path.
+	// HeaderXUrlPath is the historical header name for choosing a route without
+	// changing URL.Path.
+	//
+	// Deprecated: ServeHTTP ignores and removes this header. A client-supplied
+	// value could select another handler. Use RequestWithServePath to pass a
+	// routing path from application code.
 	HeaderXUrlPath = "X-Url-Path"
 )
 

@@ -132,31 +132,35 @@ func getGoVersion() (goVersion string, ok bool) {
 // getGFVersionOfCurrentProject checks and returns the GoFrame version current project using.
 func (c cVersion) getGFVersionOfCurrentProject() (string, error) {
 	goModPath := gfile.Join(gfile.Pwd(), "go.mod")
-	if gfile.Exists(goModPath) {
-		lines := gstr.SplitAndTrim(gfile.GetContents(goModPath), "\n")
-		for _, line := range lines {
-			line = gstr.Trim(line)
-			line = gstr.TrimLeftStr(line, "require ")
-			line = gstr.Trim(line)
-			// Version 1.
-			match, err := gregex.MatchString(`^github\.com/gogf/gf\s+(.+)$`, line)
+	if !gfile.Exists(goModPath) {
+		return "", gerror.New("cannot find go.mod")
+	}
+	return parseGoFrameVersionFromGoMod(gfile.GetContents(goModPath))
+}
+
+// parseGoFrameVersionFromGoMod parses the GoFrame requirement from the given
+// go.mod content and returns the raw version, for example "v2.10.6".
+func parseGoFrameVersionFromGoMod(content string) (string, error) {
+	lines := gstr.SplitAndTrim(content, "\n")
+	for _, line := range lines {
+		line = gstr.Trim(line)
+		line = gstr.TrimLeftStr(line, "require ")
+		line = gstr.Trim(line)
+		// Version 1.
+		match, err := gregex.MatchString(`^github\.com/gogf/gf\s+(.+)$`, line)
+		if err != nil {
+			return "", err
+		}
+		if len(match) <= 1 {
+			// Version > 1.
+			match, err = gregex.MatchString(`^github\.com/gogf/gf/v\d\s+(.+)$`, line)
 			if err != nil {
 				return "", err
 			}
-			if len(match) <= 1 {
-				// Version > 1.
-				match, err = gregex.MatchString(`^github\.com/gogf/gf/v\d\s+(.+)$`, line)
-				if err != nil {
-					return "", err
-				}
-			}
-			if len(match) > 1 {
-				return gstr.Trim(match[1]), nil
-			}
 		}
-
-		return "", gerror.New("cannot find goframe requirement in go.mod")
-	} else {
-		return "", gerror.New("cannot find go.mod")
+		if len(match) > 1 {
+			return gstr.Trim(match[1]), nil
+		}
 	}
+	return "", gerror.New("cannot find goframe requirement in go.mod")
 }
