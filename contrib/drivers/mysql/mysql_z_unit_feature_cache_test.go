@@ -162,10 +162,61 @@ func Test_Model_Cache_NoExpire(t *testing.T) {
 func Test_Model_Cache_Force(t *testing.T) {
 	table := createInitTable()
 	defer dropTable(table)
+	gtest.C(t, func(t *gtest.T) {
+		missingOption := gdb.CacheOption{
+			Duration: time.Second * 10,
+			Name:     "test_cache_force_empty",
+			Force:    true,
+		}
+		one, err := db.Model(table).Cache(missingOption).Where("id", 100).One()
+		t.AssertNil(err)
+		t.Assert(one.IsEmpty(), true)
 
-	// Note: Removed Force cache test due to cache invalidation on INSERT
-	// The test logic was flawed - INSERT operations clear cache, so cached nil
-	// results would be invalidated before the second query
+		_, err = db.Model(table).Data(g.Map{"id": 100, "passport": "p", "password": "w", "nickname": "n", "create_time": "2018-10-24 10:00:00"}).InsertAndGetId()
+		t.AssertNil(err)
+
+		one, err = db.Model(table).Cache(missingOption).Where("id", 100).One()
+		t.AssertNil(err)
+		t.Assert(one.IsEmpty(), true)
+
+		valueOption := gdb.CacheOption{
+			Duration: time.Second * 10,
+			Name:     "test_cache_force_empty_value",
+			Force:    true,
+		}
+		_, err = db.Model(table).Data(g.Map{"id": 101, "passport": "", "password": "w", "nickname": "n", "create_time": "2018-10-24 10:00:00"}).InsertAndGetId()
+		t.AssertNil(err)
+		value, err := db.Model(table).Cache(valueOption).Where("id", 101).Value("passport")
+		t.AssertNil(err)
+		t.Assert(value.String(), "")
+
+		_, err = db.Model(table).Data(g.Map{"passport": "updated"}).Where("id", 101).Update()
+		t.AssertNil(err)
+		// A named cache entry is not invalidated by writes, so Force still returns the cached value.
+		value, err = db.Model(table).Cache(valueOption).Where("id", 101).Value("passport")
+		t.AssertNil(err)
+		t.Assert(value.String(), "")
+
+		arrayOption := gdb.CacheOption{
+			Duration: time.Second * 10,
+			Name:     "test_cache_force_empty_array",
+			Force:    true,
+		}
+		_, err = db.Model(table).Data(g.Map{"id": 102, "passport": "", "password": "w", "nickname": "n", "create_time": "2018-10-24 10:00:00"}).InsertAndGetId()
+		t.AssertNil(err)
+		values, err := db.Model(table).Cache(arrayOption).Where("id", 102).Array("passport")
+		t.AssertNil(err)
+		t.Assert(len(values), 1)
+		t.Assert(values[0].String(), "")
+
+		_, err = db.Model(table).Data(g.Map{"passport": "updated"}).Where("id", 102).Update()
+		t.AssertNil(err)
+		// A named cache entry is not invalidated by writes, so Force still returns the cached value.
+		values, err = db.Model(table).Cache(arrayOption).Where("id", 102).Array("passport")
+		t.AssertNil(err)
+		t.Assert(len(values), 1)
+		t.Assert(values[0].String(), "")
+	})
 }
 
 // Test_Model_Cache_DisabledInTransaction tests cache is disabled in transactions
@@ -208,12 +259,13 @@ func Test_Model_PageCache(t *testing.T) {
 
 	gtest.C(t, func(t *gtest.T) {
 		// First page query with cache
-		all, err := db.Model(table).PageCache(
+		all, count, err := db.Model(table).PageCache(
 			gdb.CacheOption{Duration: time.Second * 10, Name: "test_page_count"},
 			gdb.CacheOption{Duration: time.Second * 10, Name: "test_page_data"},
-		).Page(1, 3).All()
+		).Page(1, 3).AllAndCount(false)
 		t.AssertNil(err)
 		t.Assert(len(all), 3)
+		t.Assert(count, 10)
 
 		// Insert new record
 		_, err = db.Model(table).Data(g.Map{
@@ -223,12 +275,14 @@ func Test_Model_PageCache(t *testing.T) {
 		t.AssertNil(err)
 
 		// Query again - should return cached results
-		all, err = db.Model(table).PageCache(
+		all, count, err = db.Model(table).PageCache(
 			gdb.CacheOption{Duration: time.Second * 10, Name: "test_page_count"},
 			gdb.CacheOption{Duration: time.Second * 10, Name: "test_page_data"},
-		).Page(1, 3).All()
+		).Page(1, 3).AllAndCount(false)
 		t.AssertNil(err)
-		t.Assert(len(all), 3) // cached results
+		t.Assert(len(all), 3)
+		// Count comes from the cache, so it still reports the pre-insert value.
+		t.Assert(count, 10)
 
 		// Clear page cache by updating with Duration=-1
 		_, err = db.Model(table).Cache(gdb.CacheOption{
@@ -238,17 +292,19 @@ func Test_Model_PageCache(t *testing.T) {
 		t.AssertNil(err)
 
 		// Query with fresh cache - should return updated count
-		all, err = db.Model(table).PageCache(
+		all, count, err = db.Model(table).PageCache(
 			gdb.CacheOption{Duration: time.Second * 10, Name: "test_page_count"},
 			gdb.CacheOption{Duration: time.Second * 10, Name: "test_page_data"},
-		).Page(1, 3).All()
+		).Page(1, 3).AllAndCount(false)
 		t.AssertNil(err)
-		t.Assert(len(all), 3) // still 3 items per page
+		t.Assert(len(all), 3)
+		// Count cache was cleared above, so the new row is visible.
+		t.Assert(count, 11)
 
 		// Verify total count increased
-		count, err := db.Model(table).Count()
+		totalCount, err := db.Model(table).Count()
 		t.AssertNil(err)
-		t.Assert(count, 11)
+		t.Assert(totalCount, 11)
 	})
 }
 

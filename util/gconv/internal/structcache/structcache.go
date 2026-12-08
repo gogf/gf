@@ -12,8 +12,10 @@ import (
 	"reflect"
 	"runtime"
 	"sync"
+	"time"
 
 	"github.com/gogf/gf/v2/internal/intlog"
+	"github.com/gogf/gf/v2/os/gtime"
 	"github.com/gogf/gf/v2/util/gconv/internal/localinterface"
 )
 
@@ -108,35 +110,29 @@ func (cf *Converter) checkTypeImplInterface(t reflect.Type) AnyConvertFunc {
 }
 
 var (
-	implUnmarshalText  = reflect.TypeOf((*localinterface.IUnmarshalText)(nil)).Elem()
-	implUnmarshalJSON  = reflect.TypeOf((*localinterface.IUnmarshalJSON)(nil)).Elem()
-	implUnmarshalValue = reflect.TypeOf((*localinterface.IUnmarshalValue)(nil)).Elem()
+	implUnmarshalText  = reflect.TypeFor[localinterface.IUnmarshalText]()
+	implUnmarshalJSON  = reflect.TypeFor[localinterface.IUnmarshalJSON]()
+	implUnmarshalValue = reflect.TypeFor[localinterface.IUnmarshalValue]()
 )
 
 func checkTypeIsCommonInterface(field reflect.StructField) bool {
-	isCommonInterface := false
-	switch field.Type.String() {
-	case "time.Time", "*time.Time":
+	switch field.Type {
+	case reflect.TypeFor[time.Time](), reflect.TypeFor[*time.Time](),
+		reflect.TypeFor[gtime.Time](), reflect.TypeFor[*gtime.Time]():
 		// default convert.
-
-	case "gtime.Time", "*gtime.Time":
-		// default convert.
-
-	default:
-		// Implemented three types of interfaces that must be pointer types, otherwise it is meaningless
-		if field.Type.Kind() != reflect.Pointer {
-			field.Type = reflect.PointerTo(field.Type)
-		}
-		switch {
-		case field.Type.Implements(implUnmarshalText):
-			isCommonInterface = true
-
-		case field.Type.Implements(implUnmarshalJSON):
-			isCommonInterface = true
-
-		case field.Type.Implements(implUnmarshalValue):
-			isCommonInterface = true
-		}
+		return false
 	}
-	return isCommonInterface
+	// Implemented three types of interfaces that must be pointer types, otherwise it is meaningless
+	if field.Type.Kind() != reflect.Pointer {
+		field.Type = reflect.PointerTo(field.Type)
+	}
+	switch {
+	case field.Type.Implements(implUnmarshalText):
+		return true
+	case field.Type.Implements(implUnmarshalJSON):
+		return true
+	case field.Type.Implements(implUnmarshalValue):
+		return true
+	}
+	return false
 }

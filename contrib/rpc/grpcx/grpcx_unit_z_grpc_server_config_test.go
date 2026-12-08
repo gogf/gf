@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/gogf/gf/v2/debug/gdebug"
+	"github.com/gogf/gf/v2/net/gsvc"
 	"github.com/gogf/gf/v2/os/gfile"
 	"github.com/gogf/gf/v2/os/gtime"
 	"github.com/gogf/gf/v2/test/gtest"
@@ -96,4 +97,36 @@ func Test_Grpcx_Grpc_Server_Config_Logger(t *testing.T) {
 		t.Assert(s.Logger().GetConfig().Prefix, "TestLogger")
 	})
 
+}
+
+func Test_Grpcx_Grpc_Server_Config_Timeout(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		c := Server.NewConfig()
+		t.AssertNil(c.SetWithMap(map[string]any{
+			"timeout": "30s",
+			"methodTimeouts": map[string]any{
+				"/protobuf.Greeter/SayHello": "5s",
+			},
+		}))
+		t.Assert(c.Timeout, 30*time.Second)
+		t.Assert(c.MethodTimeouts["/protobuf.Greeter/SayHello"], 5*time.Second)
+	})
+}
+
+func Test_Grpcx_Grpc_Server_InvalidServiceName(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		cfg := Server.NewConfig()
+		cfg.Address = "127.0.0.1:0"
+		cfg.Endpoints = []string{"127.0.0.1:8080"}
+		s := Server.New(cfg)
+		s.Service(&gsvc.LocalService{Name: "gogf-grpcx/demo2"})
+		var recovered any
+		func() {
+			defer func() {
+				recovered = recover()
+			}()
+			s.doServiceRegister()
+		}()
+		t.AssertNE(recovered, nil)
+	})
 }

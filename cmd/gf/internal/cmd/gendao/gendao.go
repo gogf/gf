@@ -7,9 +7,10 @@
 package gendao
 
 import (
+	"cmp"
 	"context"
 	"fmt"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/olekukonko/tablewriter"
@@ -50,6 +51,7 @@ type (
 		RemovePrefix       string   `name:"removePrefix"        short:"r"  brief:"{CGenDaoBriefRemovePrefix}"`                 // Comma-separated prefixes to remove from table names.
 		RemoveFieldPrefix  string   `name:"removeFieldPrefix"   short:"rf" brief:"{CGenDaoBriefRemoveFieldPrefix}"`            // Comma-separated prefixes to remove from field names.
 		JsonCase           string   `name:"jsonCase"            short:"j"  brief:"{CGenDaoBriefJsonCase}" d:"CamelLower"`      // Naming convention for JSON tags (e.g., CamelLower, Snake).
+		FileNameCase       string   `name:"fileNameCase"        short:"fc" brief:"{CGenDaoBriefFileNameCase}" d:"Snake"`       // Naming convention for generated Go file names (e.g., Snake, SnakeFirstUpper).
 		ImportPrefix       string   `name:"importPrefix"        short:"i"  brief:"{CGenDaoBriefImportPrefix}"`                 // Custom Go import path prefix for generated files.
 		DaoPath            string   `name:"daoPath"             short:"d"  brief:"{CGenDaoBriefDaoPath}" d:"dao"`              // Sub-directory under Path for dao files.
 		TablePath          string   `name:"tablePath"           short:"tp" brief:"{CGenDaoBriefTablePath}" d:"table"`          // Sub-directory under Path for table field definition files.
@@ -197,6 +199,10 @@ func doGenDaoForArray(ctx context.Context, index int, in CGenDaoInput) {
 		if err != nil {
 			mlog.Fatalf(`invalid configuration of "%s": %+v`, CGenDaoConfig, err)
 		}
+		if in.SqlDir != "" {
+			doGenDaoFromSQLFiles(ctx, in)
+			return
+		}
 	}
 	if dirRealPath := gfile.RealPath(in.Path); dirRealPath == "" {
 		mlog.Fatalf(`path "%s" does not exist`, in.Path)
@@ -292,8 +298,8 @@ func doGenDaoForArray(ctx context.Context, index int, in CGenDaoInput) {
 	// https://github.com/gogf/gf/issues/4603
 	sortedShardingPatterns := make([]string, len(in.ShardingPattern))
 	copy(sortedShardingPatterns, in.ShardingPattern)
-	sort.Slice(sortedShardingPatterns, func(i, j int) bool {
-		return len(sortedShardingPatterns[i]) > len(sortedShardingPatterns[j])
+	slices.SortFunc(sortedShardingPatterns, func(a, b string) int {
+		return cmp.Compare(len(b), len(a))
 	})
 	for i, tableName := range tableNames {
 		newTableName := tableName
@@ -617,8 +623,8 @@ func doGenDaoFromSQLFiles(ctx context.Context, in CGenDaoInput) {
 	)
 	sortedShardingPatterns := make([]string, len(in.ShardingPattern))
 	copy(sortedShardingPatterns, in.ShardingPattern)
-	sort.Slice(sortedShardingPatterns, func(i, j int) bool {
-		return len(sortedShardingPatterns[i]) > len(sortedShardingPatterns[j])
+	slices.SortFunc(sortedShardingPatterns, func(a, b string) int {
+		return cmp.Compare(len(b), len(a))
 	})
 	for i, tableName := range tableNames {
 		newTableName := tableName

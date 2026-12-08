@@ -39,9 +39,9 @@ func generateDo(ctx context.Context, in CGenDaoInternalInput) {
 			mlog.Fatalf("fetching tables fields failed for table '%s':\n%v", tableName, err)
 		}
 		var (
-			newTableName        = in.NewTableNames[i]
-			doFilePath          = gfile.Join(dirPathDo, gstr.CaseSnake(newTableName)+".go")
-			structDefinition, _ = generateStructDefinition(ctx, generateStructDefinitionInput{
+			newTableName                    = in.NewTableNames[i]
+			doFilePath                      = gfile.Join(dirPathDo, formatFileName(newTableName, in.FileNameCase)+".go")
+			structDefinition, appendImports = generateStructDefinition(ctx, generateStructDefinitionInput{
 				CGenDaoInternalInput: in,
 				TableName:            tableName,
 				StructName:           formatFieldName(newTableName, FieldNameCaseCamel),
@@ -51,12 +51,12 @@ func generateDo(ctx context.Context, in CGenDaoInternalInput) {
 		)
 		// replace all types to any.
 		structDefinition, _ = gregex.ReplaceStringFuncMatch(
-			"([A-Z]\\w*?)\\s+([\\w\\*\\.]+?)\\s+(//)",
+			"([A-Z]\\w*?)\\s+([\\w\\*\\.]+?)\\s+(`[^`]*`\\s*)?(//)",
 			structDefinition,
 			func(match []string) string {
 				// If the type is already a pointer/slice/map, it does nothing.
 				if !gstr.HasPrefix(match[2], "*") && !gstr.HasPrefix(match[2], "[]") && !gstr.HasPrefix(match[2], "map") {
-					return fmt.Sprintf(`%s any %s`, match[1], match[3])
+					return fmt.Sprintf(`%s any %s%s`, match[1], match[3], match[4])
 				}
 				return match[0]
 			},
@@ -67,6 +67,7 @@ func generateDo(ctx context.Context, in CGenDaoInternalInput) {
 			tableName,
 			formatFieldName(newTableName, FieldNameCaseCamel),
 			structDefinition,
+			appendImports,
 		)
 		in.genItems.AppendGeneratedFilePath(doFilePath)
 		err = gfile.PutContents(doFilePath, strings.TrimSpace(modelContent))
@@ -83,7 +84,7 @@ func generateDo(ctx context.Context, in CGenDaoInternalInput) {
 // It assembles template variables including package imports, struct definition,
 // and metadata, then parses the DO template to produce the final file content.
 func generateDoContent(
-	ctx context.Context, in CGenDaoInternalInput, tableName, tableNameCamelCase, structDefine string,
+	ctx context.Context, in CGenDaoInternalInput, tableName, tableNameCamelCase, structDefine string, appendImports []string,
 ) string {
 	var (
 		tplContent = getTemplateFromPathOrDefault(
@@ -93,7 +94,7 @@ func generateDoContent(
 	tplView.ClearAssigns()
 	tplView.Assigns(gview.Params{
 		tplVarTableName:          tableName,
-		tplVarPackageImports:     getImportPartContent(ctx, structDefine, true, nil),
+		tplVarPackageImports:     getImportPartContent(ctx, structDefine, true, appendImports),
 		tplVarTableNameCamelCase: tableNameCamelCase,
 		tplVarStructDefine:       structDefine,
 		tplVarPackageName:        filepath.Base(in.DoPath),

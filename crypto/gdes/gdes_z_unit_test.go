@@ -243,3 +243,59 @@ func Test3DesCBC(t *testing.T) {
 	})
 
 }
+
+func TestDesPaddingValidation(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		// Empty input must not panic.
+		t.AssertNil(gdes.UnPaddingPKCS5([]byte{}))
+		_, err := gdes.UnPadding([]byte{}, gdes.PKCS5PADDING)
+		t.AssertNE(err, nil)
+
+		// The padding value is larger than the text length.
+		t.AssertNil(gdes.UnPaddingPKCS5([]byte{1, 2, 0xFF}))
+		_, err = gdes.UnPadding([]byte{1, 2, 0xFF}, gdes.PKCS5PADDING)
+		t.AssertNE(err, nil)
+
+		// The padding bytes are not all equal to the padding value.
+		_, err = gdes.UnPadding([]byte{1, 2, 3, 4, 4, 4, 9, 2}, gdes.PKCS5PADDING)
+		t.AssertNE(err, nil)
+
+		// Valid padding keeps working.
+		clearText, err := gdes.UnPadding([]byte{1, 2, 3, 4, 4, 4, 4, 4}, gdes.PKCS5PADDING)
+		t.AssertNil(err)
+		t.Assert(clearText, []byte{1, 2, 3, 4})
+	})
+}
+
+func TestDesDecryptBlockSizeValidation(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		key := []byte("11111111")
+		key24 := []byte("111111111234567812345678")
+		iv := []byte("12345678")
+		cipherText := []byte("123456789")
+
+		_, err := gdes.DecryptECB(cipherText, key, gdes.NOPADDING)
+		t.AssertNE(err, nil)
+		_, err = gdes.DecryptCBC(cipherText, key, iv, gdes.NOPADDING)
+		t.AssertNE(err, nil)
+		_, err = gdes.DecryptECBTriple(cipherText, key24, gdes.NOPADDING)
+		t.AssertNE(err, nil)
+		_, err = gdes.DecryptCBCTriple(cipherText, key24, iv, gdes.NOPADDING)
+		t.AssertNE(err, nil)
+	})
+}
+
+func TestDesPaddingDoesNotMutateSource(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		backing := make([]byte, 2, 8)
+		backing[0], backing[1] = 'a', 'b'
+		full := backing[:cap(backing)]
+		full[2] = 'X'
+		src := full[:2]
+
+		padded := gdes.PaddingPKCS5(src, 8)
+		t.Assert(full[2], byte('X'))
+		t.Assert(len(padded), 8)
+		t.Assert(padded[:2], []byte("ab"))
+	})
+}

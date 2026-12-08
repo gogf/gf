@@ -8,7 +8,6 @@ package converter
 
 import (
 	"reflect"
-	"strings"
 
 	"github.com/gogf/gf/v2/errors/gcode"
 	"github.com/gogf/gf/v2/errors/gerror"
@@ -18,6 +17,8 @@ import (
 	"github.com/gogf/gf/v2/util/gconv/internal/localinterface"
 	"github.com/gogf/gf/v2/util/gconv/internal/structcache"
 )
+
+var rawMessageType = reflect.TypeFor[json.RawMessage]()
 
 // StructOption is the option for Struct converting.
 type StructOption struct {
@@ -130,6 +131,14 @@ func (c *Converter) Struct(params, pointer any, option ...StructOption) (err err
 		return nil
 	}
 
+	// Time destinations must keep the source location. Do not fall through to
+	// generic map/JSON converting, which serializes gtime without timezone.
+	// This runs after custom converters so registered type converters keep
+	// documented precedence over the built-in time fast path.
+	if ok, err = c.assignIfTimeDestination(pointerElemReflectValue, paramsInterface); ok || err != nil {
+		return err
+	}
+
 	// Normal unmarshalling interfaces checks.
 	if ok, err = bindVarToReflectValueWithInterfaceCheck(pointerReflectValue, paramsInterface); ok {
 		return err
@@ -144,7 +153,7 @@ func (c *Converter) Struct(params, pointer any, option ...StructOption) (err err
 			defer func() {
 				if err != nil {
 					// If it is converted failed, it reset the `pointer` to nil.
-					pointerReflectValue.Elem().Set(reflect.Zero(pointerReflectValue.Type().Elem()))
+					pointerReflectValue.Elem().SetZero()
 				}
 			}()
 		}
@@ -265,7 +274,6 @@ func (c *Converter) bindStructWithLoopFieldInfos(
 ) (err error) {
 	var (
 		cachedFieldInfo *structcache.CachedFieldInfo
-		fuzzLastKey     string
 		fieldValue      reflect.Value
 		paramKey        string
 		paramValue      any
@@ -300,8 +308,18 @@ func (c *Converter) bindStructWithLoopFieldInfos(
 			continue
 		}
 
-		fuzzLastKey = cachedFieldInfo.LastFuzzyKey.Load().(string)
-		if paramValue, ok = paramsMap[fuzzLastKey]; !ok {
+		// Try the key that this attribute matched last time first. It follows the rules of
+		// fuzzy matching: a key bound by another attribute in this converting is not bound
+		// again, and the empty string records that nothing matched last time, so it is not
+		// taken as a parameter key.
+		paramKey = cachedFieldInfo.LastFuzzyKey.Load().(string)
+		ok = false
+		if paramKey != "" {
+			if _, used := usedParamsKeyOrTagNameMap[paramKey]; !used {
+				paramValue, ok = paramsMap[paramKey]
+			}
+		}
+		if !ok {
 			paramKey, paramValue = fuzzyMatchingFieldName(
 				cachedFieldInfo.RemoveSymbolsFieldName, paramsMap, usedParamsKeyOrTagNameMap,
 			)
@@ -342,8 +360,10 @@ func fuzzyMatchingFieldName(
 		if _, ok := usedParamsKeyMap[paramKey]; ok {
 			continue
 		}
-		removeParamKeyUnderline := utils.RemoveSymbols(paramKey)
-		if strings.EqualFold(fieldName, removeParamKeyUnderline) {
+		// `fieldName` has no symbols already, so this equals comparing it with the
+		// symbol-removed `paramKey`, without allocating a symbol-removed copy for each
+		// key of each converted struct.
+		if utils.EqualFoldWithoutChars(fieldName, paramKey) {
 			return paramKey, paramValue
 		}
 	}
@@ -381,7 +401,7 @@ func (c *Converter) bindVarToStructField(
 	}
 	// Directly converting.
 	if empty.IsNil(srcValue) {
-		fieldValue.Set(reflect.Zero(fieldValue.Type()))
+		fieldValue.SetZero()
 		return nil
 	}
 	// Try to call custom converter.
@@ -499,9 +519,16 @@ func (c *Converter) bindVarToReflectValue(structFieldValue reflect.Value, value 
 	}
 
 	kind := structFieldValue.Kind()
-	// Converting using `Set` interface implements, for some types.
+	// Converting using common interfaces before falling through to reflection-based conversion.
 	switch kind {
-	case reflect.Slice, reflect.Array, reflect.Pointer, reflect.Interface:
+	case reflect.Array:
+		// Array values are addressable when they come from struct fields;
+		// use interface checks (IUnmarshalValue/IUnmarshalText/IUnmarshalJSON)
+		// instead of ISet which requires IsNil — not valid for arrays.
+		if ok, err = bindVarToReflectValueWithInterfaceCheck(structFieldValue, value); ok || err != nil {
+			return err
+		}
+	case reflect.Slice, reflect.Pointer, reflect.Interface:
 		if !structFieldValue.IsNil() {
 			if v, ok := structFieldValue.Interface().(localinterface.ISet); ok {
 				v.Set(value)
@@ -528,6 +555,10 @@ func (c *Converter) bindVarToReflectValue(structFieldValue reflect.Value, value 
 	// Note that the slice element might be type of struct,
 	// so it uses Struct function doing the converting internally.
 	case reflect.Slice, reflect.Array:
+		// It uses the underlying slice of a wrapper like *gvar.Var, so that each element is converted.
+		if v, ok := value.(localinterface.IVal); ok && utils.IsSlice(v.Val()) {
+			value = v.Val()
+		}
 		var (
 			reflectArray  reflect.Value
 			reflectValue  = reflect.ValueOf(value)
@@ -545,10 +576,10 @@ func (c *Converter) bindVarToReflectValue(structFieldValue reflect.Value, value 
 					elemTypeName string
 					converted    bool
 				)
-				for i := 0; i < reflectValue.Len(); i++ {
+				for i := range reflectValue.Len() {
 					converted = false
 					elemTypeName = elemType.Name()
-					if elemTypeName == "" {
+					if elemTypeName == "" || elemType == rawMessageType {
 						elemTypeName = elemType.String()
 					}
 					var elem reflect.Value
@@ -607,7 +638,7 @@ func (c *Converter) bindVarToReflectValue(structFieldValue reflect.Value, value 
 				}
 			default:
 			}
-			if elemTypeName == "" {
+			if elemTypeName == "" || elemType == rawMessageType {
 				elemTypeName = elemType.String()
 			}
 			if elemType.Kind() == reflect.Pointer {

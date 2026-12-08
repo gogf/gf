@@ -18,29 +18,29 @@ import (
 // and asks client for authentication. It returns true if authentication success, else returns
 // false if failure.
 func (r *Request) BasicAuth(user, pass string, tips ...string) bool {
-	auth := r.Header.Get("Authorization")
+	auth := r.Header.Get(HeaderAuthorization)
 	if auth == "" {
 		r.setBasicAuth(tips...)
 		return false
 	}
-	authArray := strings.SplitN(auth, " ", 2)
-	if len(authArray) != 2 {
+	authScheme, authPayload, found := strings.Cut(auth, " ")
+	if !found {
 		r.Response.WriteStatus(http.StatusForbidden)
 		return false
 	}
-	switch authArray[0] {
+	switch authScheme {
 	case "Basic":
-		authBytes, err := gbase64.DecodeString(authArray[1])
+		authBytes, err := gbase64.DecodeString(authPayload)
 		if err != nil {
 			r.Response.WriteStatus(http.StatusForbidden, err.Error())
 			return false
 		}
-		authArray := strings.SplitN(string(authBytes), ":", 2)
-		if len(authArray) != 2 {
+		username, password, found := strings.Cut(string(authBytes), ":")
+		if !found {
 			r.Response.WriteStatus(http.StatusForbidden)
 			return false
 		}
-		if authArray[0] != user || authArray[1] != pass {
+		if username != user || password != pass {
 			r.setBasicAuth(tips...)
 			return false
 		}
@@ -60,6 +60,6 @@ func (r *Request) setBasicAuth(tips ...string) {
 	} else {
 		realm = "Need Login"
 	}
-	r.Response.Header().Set("WWW-Authenticate", fmt.Sprintf(`Basic realm="%s"`, realm))
+	r.Response.Header().Set(HeaderWwwAuthenticate, fmt.Sprintf(`Basic realm="%s"`, realm))
 	r.Response.WriteHeader(http.StatusUnauthorized)
 }

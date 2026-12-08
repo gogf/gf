@@ -22,7 +22,6 @@ import (
 	"github.com/gogf/gf/v2/text/gregex"
 	"github.com/gogf/gf/v2/text/gstr"
 	"github.com/gogf/gf/v2/util/gconv"
-	"github.com/gogf/gf/v2/util/gutil"
 )
 
 // GetFieldTypeStr retrieves and returns the field type string for certain field by name.
@@ -48,7 +47,7 @@ func (c *Core) GetFieldTypeStr(ctx context.Context, fieldName, table, schema str
 
 // GetFieldType retrieves and returns the field type object for certain field by name.
 func (c *Core) GetFieldType(ctx context.Context, fieldName, table, schema string) *TableField {
-	fieldsMap, err := c.db.TableFields(ctx, table, schema)
+	fieldsMap, err := c.db.TableFields(ctx, c.tableNameForFields(table), schema)
 	if err != nil {
 		intlog.Errorf(
 			ctx,
@@ -239,7 +238,7 @@ func FormatDBTypeName(fieldType string) (typeName, typePattern string) {
 		typePattern = gstr.Trim(match[2])
 	} else {
 		var array = gstr.SplitAndTrim(fieldType, " ")
-		if len(array) > 1 && gstr.Equal(array[0], "unsigned") {
+		if len(array) > 1 && gstr.Equal(array[0], modifierUnsigned) {
 			typeName = array[1]
 		} else if len(array) > 0 {
 			typeName = array[0]
@@ -285,7 +284,7 @@ func CheckLocalTypeForFieldType(fieldType string) (LocalType, error) {
 		fieldTypeInt2,
 		fieldTypeInt4,
 		fieldTypeInteger:
-		if gstr.ContainsI(fieldType, "unsigned") {
+		if gstr.ContainsI(fieldType, modifierUnsigned) {
 			return LocalTypeUint, nil
 		}
 		return LocalTypeInt, nil
@@ -295,7 +294,7 @@ func CheckLocalTypeForFieldType(fieldType string) (LocalType, error) {
 		fieldTypeBigint,
 		fieldTypeBigserial,
 		fieldTypeInt8:
-		if gstr.ContainsI(fieldType, "unsigned") {
+		if gstr.ContainsI(fieldType, modifierUnsigned) {
 			return LocalTypeUint64, nil
 		}
 		return LocalTypeInt64, nil
@@ -332,7 +331,7 @@ func CheckLocalTypeForFieldType(fieldType string) (LocalType, error) {
 		if typePattern == "1" {
 			return LocalTypeBool, nil
 		}
-		if gstr.ContainsI(fieldType, "unsigned") {
+		if gstr.ContainsI(fieldType, modifierUnsigned) {
 			return LocalTypeUint64Bytes, nil
 		}
 		return LocalTypeInt64Bytes, nil
@@ -370,33 +369,33 @@ func CheckLocalTypeForFieldType(fieldType string) (LocalType, error) {
 	default:
 		// Auto-detect field type, using key match.
 		switch {
-		case strings.Contains(typeName, "text") || strings.Contains(typeName, "char") ||
-			strings.Contains(typeName, "character") || strings.Contains(typeName, "clob") ||
-			strings.Contains(typeName, "ntext") || strings.Contains(typeName, "xml") ||
-			strings.Contains(typeName, "string"):
+		case strings.Contains(typeName, fieldTypeText) || strings.Contains(typeName, fieldTypeChar) ||
+			strings.Contains(typeName, fieldTypeCharacter) || strings.Contains(typeName, fieldTypeClob) ||
+			strings.Contains(typeName, fieldTypeNtext) || strings.Contains(typeName, fieldTypeXml) ||
+			strings.Contains(typeName, fieldTypeString):
 			return LocalTypeString, nil
 
-		case strings.Contains(typeName, "float") || strings.Contains(typeName, "double") || strings.Contains(typeName, "numeric"):
+		case strings.Contains(typeName, fieldTypeFloat) || strings.Contains(typeName, fieldTypeDouble) || strings.Contains(typeName, fieldTypeNumeric):
 			return LocalTypeFloat64, nil
 
-		case strings.Contains(typeName, "bool"):
+		case strings.Contains(typeName, fieldTypeBool):
 			return LocalTypeBool, nil
 
-		case strings.Contains(typeName, "binary") || strings.Contains(typeName, "blob") ||
-			strings.Contains(typeName, "bytea") || strings.Contains(typeName, "image") ||
-			strings.Contains(typeName, "raw"):
+		case strings.Contains(typeName, fieldTypeBinary) || strings.Contains(typeName, fieldTypeBlob) ||
+			strings.Contains(typeName, fieldTypeBytea) || strings.Contains(typeName, fieldTypeImage) ||
+			strings.Contains(typeName, fieldTypeRaw):
 			return LocalTypeBytes, nil
 
-		case strings.Contains(typeName, "int"):
-			if gstr.ContainsI(fieldType, "unsigned") {
+		case strings.Contains(typeName, fieldTypeInt):
+			if gstr.ContainsI(fieldType, modifierUnsigned) {
 				return LocalTypeUint, nil
 			}
 			return LocalTypeInt, nil
 
-		case strings.Contains(typeName, "time"):
+		case strings.Contains(typeName, fieldTypeTime):
 			return LocalTypeDatetime, nil
 
-		case strings.Contains(typeName, "date"):
+		case strings.Contains(typeName, fieldTypeDate):
 			return LocalTypeDatetime, nil
 
 		default:
@@ -423,7 +422,7 @@ func (c *Core) ConvertValueForLocal(
 	switch typeName {
 	case LocalTypeBytes:
 		var typeNameStr = string(typeName)
-		if strings.Contains(typeNameStr, "binary") || strings.Contains(typeNameStr, "blob") {
+		if strings.Contains(typeNameStr, fieldTypeBinary) || strings.Contains(typeNameStr, fieldTypeBlob) {
 			return fieldValue, nil
 		}
 		return gconv.Bytes(fieldValue), nil
@@ -502,7 +501,7 @@ func (c *Core) ConvertValueForLocal(
 // mappingAndFilterData automatically mappings the map key to table field and removes
 // all key-value pairs that are not the field of given table.
 func (c *Core) mappingAndFilterData(ctx context.Context, schema, table string, data map[string]any, filter bool) (map[string]any, error) {
-	fieldsMap, err := c.db.TableFields(ctx, c.guessPrimaryTableName(table), schema)
+	fieldsMap, err := c.db.TableFields(ctx, c.db.GetTableNameForFields(table), schema)
 	if err != nil {
 		return nil, err
 	}
@@ -517,7 +516,7 @@ func (c *Core) mappingAndFilterData(ctx context.Context, schema, table string, d
 	var foundKey string
 	for dataKey, dataValue := range data {
 		if _, ok := fieldsKeyMap[dataKey]; !ok {
-			foundKey, _ = gutil.MapPossibleItemByKey(fieldsKeyMap, dataKey)
+			foundKey, _ = mapPossibleItemByFieldKey(c.db, fieldsKeyMap, dataKey)
 			if foundKey != "" {
 				if _, ok = data[foundKey]; !ok {
 					data[foundKey] = dataValue

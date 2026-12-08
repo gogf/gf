@@ -6,15 +6,19 @@ on:
       - "*"
 
 name: Sync to Gitee
+
+permissions:
+  contents: read
+
 jobs:
   run:
     name: Run
     runs-on: ubuntu-latest
     steps:
       - name: Checkout source code
-        uses: actions/checkout@v5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Mirror GitHub to Gitee
-        uses: Yikun/hub-mirror-action@v1.4
+        uses: Yikun/hub-mirror-action@ec47170fa9d126a4bee5a1ab9359845bb1395248 # v1.5
         with:
           src: github/gogf
           dst: gitee/johng

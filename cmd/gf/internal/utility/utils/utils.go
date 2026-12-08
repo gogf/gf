@@ -22,6 +22,16 @@ import (
 )
 
 // GoFmt formats the source file and adds or removes import statements as necessary.
+//
+// It is backed by golang.org/x/tools/imports.Process, which resolves the package name of an
+// import path properly and adds the missing imports as well, so the code generators only have
+// to write the content and never the imports.
+//
+// This implementation was temporarily replaced by an in-process one in #4929, because since
+// x/tools v0.28.0 `imports.Process` spawned a `go env` subprocess on every call even when no
+// fix was needed (golang/go#82361). That regression is fixed upstream (golang/tools#700,
+// commit 9b1bd87), so the happy path spawns no subprocess again and the well-tested upstream
+// implementation is used instead of a local reimplementation.
 func GoFmt(path string) {
 	replaceFunc := func(path, content string) string {
 		res, err := imports.Process(path, []byte(content), nil)

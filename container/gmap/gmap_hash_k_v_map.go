@@ -7,7 +7,9 @@
 package gmap
 
 import (
+	"maps"
 	"reflect"
+	"slices"
 
 	"github.com/gogf/gf/v2/container/gvar"
 	"github.com/gogf/gf/v2/internal/deepcopy"
@@ -112,22 +114,23 @@ func (m *KVMap[K, V]) Map() map[K]V {
 	if !m.mu.IsSafe() {
 		return m.data
 	}
-	data := make(map[K]V, len(m.data))
-	for k, v := range m.data {
-		data[k] = v
-	}
-	return data
+	return cloneMapData(m.data)
 }
 
 // MapCopy returns a shallow copy of the underlying data of the hash map.
 func (m *KVMap[K, V]) MapCopy() map[K]V {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	data := make(map[K]V, len(m.data))
-	for k, v := range m.data {
-		data[k] = v
+	return cloneMapData(m.data)
+}
+
+// cloneMapData returns a non-nil copy of the given map.
+func cloneMapData[K comparable, V any](data map[K]V) map[K]V {
+	cloned := maps.Clone(data)
+	if cloned == nil {
+		cloned = make(map[K]V)
 	}
-	return data
+	return cloned
 }
 
 // MapStrAny returns a copy of the underlying data of the map as map[string]any.
@@ -146,22 +149,18 @@ func (m *KVMap[K, V]) MapStrAny() map[string]any {
 func (m *KVMap[K, V]) FilterEmpty() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for k, v := range m.data {
-		if empty.IsEmpty(v) {
-			delete(m.data, k)
-		}
-	}
+	maps.DeleteFunc(m.data, func(_ K, v V) bool {
+		return empty.IsEmpty(v)
+	})
 }
 
 // FilterNil deletes all key-value pair of which the value is nil.
 func (m *KVMap[K, V]) FilterNil() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for k, v := range m.data {
-		if empty.IsNil(v) {
-			delete(m.data, k)
-		}
-	}
+	maps.DeleteFunc(m.data, func(_ K, v V) bool {
+		return empty.IsNil(v)
+	})
 }
 
 // Set sets key-value to the hash map.
@@ -333,6 +332,54 @@ func (m *KVMap[K, V]) GetVarOrSetFuncLock(key K, f func() V) *gvar.Var {
 	return gvar.New(m.GetOrSetFuncLock(key, f))
 }
 
+// GetOrSetFuncWithError returns the value by key,
+// or sets value with returned value of callback function `f` if it does not exist
+// and then returns this value.
+//
+// Note that, it does not add the value to the map if the returned value of `f` is nil
+// or if `f` returns a non-nil error.
+func (m *KVMap[K, V]) GetOrSetFuncWithError(key K, f func() (V, error)) (V, error) {
+	if v, ok := m.Search(key); ok {
+		return v, nil
+	}
+	value, err := f()
+	if err != nil {
+		var zero V
+		return zero, err
+	}
+	v, _ := m.doSetWithLockCheck(key, value)
+	return v, nil
+}
+
+// GetOrSetFuncLockWithError returns the value by key,
+// or sets value with returned value of callback function `f` if it does not exist
+// and then returns this value.
+//
+// GetOrSetFuncLockWithError differs with GetOrSetFuncWithError function is that it executes function `f`
+// with mutex.Lock of the hash map.
+//
+// Note that, it does not add the value to the map if the returned value of `f` is nil
+// or if `f` returns a non-nil error.
+func (m *KVMap[K, V]) GetOrSetFuncLockWithError(key K, f func() (V, error)) (V, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.data == nil {
+		m.data = make(map[K]V)
+	}
+	if v, ok := m.data[key]; ok {
+		return v, nil
+	}
+	value, err := f()
+	if err != nil {
+		var zero V
+		return zero, err
+	}
+	if !m.isNil(value) {
+		m.data[key] = value
+	}
+	return value, nil
+}
+
 // SetIfNotExist sets `value` to the map if the `key` does not exist, and then returns true.
 // It returns false if `key` exists, and `value` would be ignored.
 func (m *KVMap[K, V]) SetIfNotExist(key K, value V) bool {
@@ -375,6 +422,49 @@ func (m *KVMap[K, V]) SetIfNotExistFuncLock(key K, f func() V) bool {
 	return false
 }
 
+// SetIfNotExistFuncWithError sets value with return value of callback function `f`, and then returns true.
+// It returns false if `key` exists, and `value` would be ignored.
+// It returns (false, error) if `f` returns a non-nil error, and `value` would not be stored.
+func (m *KVMap[K, V]) SetIfNotExistFuncWithError(key K, f func() (V, error)) (bool, error) {
+	if m.Contains(key) {
+		return false, nil
+	}
+	value, err := f()
+	if err != nil {
+		return false, err
+	}
+	if m.isNil(value) {
+		return true, nil
+	}
+	return m.SetIfNotExist(key, value), nil
+}
+
+// SetIfNotExistFuncLockWithError sets value with return value of callback function `f`, and then returns true.
+// It returns false if `key` exists, and `value` would be ignored.
+// It returns (false, error) if `f` returns a non-nil error, and `value` would not be stored.
+// Note that, it does not add the value to the map if the returned value of `f` is nil.
+//
+// SetIfNotExistFuncLockWithError differs with SetIfNotExistFuncWithError function is that
+// it executes function `f` with mutex.Lock of the hash map.
+func (m *KVMap[K, V]) SetIfNotExistFuncLockWithError(key K, f func() (V, error)) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.data == nil {
+		m.data = make(map[K]V)
+	}
+	if _, ok := m.data[key]; ok {
+		return false, nil
+	}
+	value, err := f()
+	if err != nil {
+		return false, err
+	}
+	if !m.isNil(value) {
+		m.data[key] = value
+	}
+	return true, nil
+}
+
 // Remove deletes value from map by given `key`, and return this deleted value.
 func (m *KVMap[K, V]) Remove(key K) (value V) {
 	m.mu.Lock()
@@ -403,30 +493,14 @@ func (m *KVMap[K, V]) Removes(keys []K) {
 func (m *KVMap[K, V]) Keys() []K {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	var (
-		keys  = make([]K, len(m.data))
-		index = 0
-	)
-	for key := range m.data {
-		keys[index] = key
-		index++
-	}
-	return keys
+	return slices.AppendSeq(make([]K, 0, len(m.data)), maps.Keys(m.data))
 }
 
 // Values returns all values of the map as a slice.
 func (m *KVMap[K, V]) Values() []V {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	var (
-		values = make([]V, len(m.data))
-		index  = 0
-	)
-	for _, value := range m.data {
-		values[index] = value
-		index++
-	}
-	return values
+	return slices.AppendSeq(make([]V, 0, len(m.data)), maps.Values(m.data))
 }
 
 // Contains checks whether a key exists.

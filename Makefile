@@ -1,27 +1,5 @@
 SHELL := /bin/bash
 
-# commit changes with AI-generated commit message
-.PHONY: up
-up:
-	@if git diff --quiet HEAD && git diff --cached --quiet && [ -z "$$(git ls-files --others --exclude-standard)" ]; then \
-		echo "No changes to commit"; \
-		exit 0; \
-	fi
-	@git add -A
-	@echo "Analyzing changes and generating commit message via AI..."
-	@set -e; \
-	MSG=$$(git diff --cached --stat && echo "---" && git diff --cached | head -2000 | \
-		claude -p "Analyze the git diff above and generate a concise commit message (single line, max 72 chars, lowercase, no quotes). Output only the commit message itself, nothing else." \
-		--model haiku) || { echo "Error: Claude command failed"; exit 1; }; \
-	COMMIT_MSG=$$(echo "$$MSG" | tail -1); \
-	if [ -z "$$COMMIT_MSG" ]; then \
-		echo "Error: Failed to generate commit message"; \
-		exit 1; \
-	fi; \
-	echo "Commit: $$COMMIT_MSG"; \
-	git commit -m "$$COMMIT_MSG" && \
-	git push origin $$(git branch --show-current)
-
 # execute "go mod tidy" on all folders that have go.mod file
 .PHONY: tidy
 tidy:
@@ -34,28 +12,44 @@ lint:
 	golangci-lint run -c .golangci.yml
 
 # make branch to=v2.4.0
+# When 'to' is omitted, the next patch version derived from the latest git tag is used.
 .PHONY: branch
 branch:
 	@set -e; \
-	newVersion=$(to); \
-	if [ -z "$$newVersion" ]; then \
-		echo "Error: 'to' variable is required. Usage: make branch to=vX.Y.Z"; \
-		exit 1; \
-	fi; \
-	branchName=fix/$$newVersion; \
 	echo "Switching to master branch..."; \
 	git checkout master; \
 	echo "Pulling latest changes from master..."; \
 	git pull origin master; \
+	newVersion=$(to); \
+	if [ -z "$$newVersion" ]; then \
+		latestTag=$$(git tag --list 'v*' --sort=-v:refname | head -n 1); \
+		if [ -z "$$latestTag" ]; then \
+			echo "Error: no version tag found. Usage: make branch to=vX.Y.Z"; \
+			exit 1; \
+		fi; \
+		baseVersion=$${latestTag%%-*}; \
+		major=$$(echo "$$baseVersion" | cut -d. -f1); \
+		minor=$$(echo "$$baseVersion" | cut -d. -f2); \
+		patch=$$(echo "$$baseVersion" | cut -d. -f3); \
+		if [ -z "$$patch" ]; then \
+			echo "Error: cannot parse version from tag $$latestTag. Usage: make branch to=vX.Y.Z"; \
+			exit 1; \
+		fi; \
+		newVersion=$${major}.$${minor}.$$((patch + 1)); \
+		echo "Auto detected next version: $$newVersion (latest tag: $$latestTag)"; \
+	fi; \
+	branchName=fix/$$newVersion; \
 	echo "Creating and switching to branch $$branchName from master..."; \
 	git checkout -b $$branchName; \
-	echo "Branch $$branchName created successfully!"
+	echo "Branch $$branchName created successfully!"; \
+	echo "Next step: make version to=$$newVersion"
 
 # make version to=v2.4.0
 .PHONY: version
 version:
 	@set -e; \
 	newVersion=$(to); \
+	$(MAKE) -C cmd/gf pack; \
 	./.make_version.sh ./ $$newVersion; \
 	echo "make version to=$(to) done"
 
@@ -83,3 +77,8 @@ docker:
 	else \
 		./.github/workflows/scripts/docker-services.sh $(cmd) $(svc) $(extra); \
 	fi
+
+# make agents agent=claude [action=unlink] [force=1]
+.PHONY: agents
+agents:
+	@cd cmd/gf && go run . agents $(if $(agent),--agent=$(agent)) $(if $(action),--action=$(action)) $(if $(force),--force)

@@ -214,7 +214,8 @@ func parsePatternItem(
 			intervalArray = strings.Split(itemElem, "/")
 		)
 		if len(intervalArray) == 2 {
-			if number, err = strconv.Atoi(intervalArray[1]); err != nil {
+			// An interval below 1 never moves the loop below past rangeMax.
+			if number, err = strconv.Atoi(intervalArray[1]); err != nil || number < 1 {
 				return nil, gerror.NewCodef(
 					gcode.CodeInvalidParameter, `invalid pattern item: "%s"`, itemElem,
 				)
@@ -249,6 +250,13 @@ func parsePatternItem(
 			} else {
 				rangeMax = number
 			}
+		}
+		// A value out of the field range, or a reversed range like 10-5,
+		// never meets any time, so the job would be accepted but never run.
+		if rangeMin < min || rangeMax > max || rangeMin > rangeMax {
+			return nil, gerror.NewCodef(
+				gcode.CodeInvalidParameter, `invalid pattern item: "%s"`, itemElem,
+			)
 		}
 		for i := rangeMin; i <= rangeMax; i += interval {
 			itemMap[i] = struct{}{}

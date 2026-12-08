@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"mime"
 	"mime/multipart"
 	"net/http"
 	"reflect"
@@ -38,7 +39,92 @@ const (
 var (
 	// xmlHeaderBytes is the most common XML format header.
 	xmlHeaderBytes = []byte("<?xml")
+
+	// binaryContentTypePrefixes are the content type prefixes that are treated as binary,
+	// which should not be parsed as request parameters.
+	binaryContentTypePrefixes = []string{
+		"image/",
+		"audio/",
+		"video/",
+	}
 )
+
+// parseContentType parses and returns the lowercased media type of the given content type
+// header, which drops the parameters like charset. It returns empty if the content type
+// cannot be parsed.
+func parseContentType(contentType string) string {
+	if contentType == "" {
+		return ""
+	}
+	mediaType, _, err := mime.ParseMediaType(contentType)
+	if err == nil {
+		return strings.ToLower(mediaType)
+	}
+	// The standard library might still return the media type along with the error, for
+	// example `application/json; charset` returns `application/json` with
+	// ErrInvalidMediaParameter. Keep it so the declared type is not lost.
+	if mediaType != "" {
+		return strings.ToLower(mediaType)
+	}
+	// The header cannot be parsed at all, for example `application/json charset=utf-8`
+	// uses a space instead of a semicolon. Take the leading token as the media type,
+	// which keeps the declared type for the strict decoding.
+	if fields := strings.Fields(contentType); len(fields) > 0 {
+		return strings.ToLower(strings.TrimSuffix(fields[0], ";"))
+	}
+	return ""
+}
+
+// isJsonContentType checks and returns whether the given media type declares JSON content,
+// which includes `application/json` and the vendor types with `+json` suffix.
+func isJsonContentType(mediaType string) bool {
+	return mediaType == contentTypeJson || strings.HasSuffix(mediaType, contentTypeJsonSuffix)
+}
+
+// isXmlContentType checks and returns whether the given media type declares XML content,
+// which includes `application/xml`, `text/xml` and the vendor types with `+xml` suffix.
+func isXmlContentType(mediaType string) bool {
+	return mediaType == contentTypeApplicationXml ||
+		mediaType == contentTypeXml ||
+		strings.HasSuffix(mediaType, contentTypeXmlSuffix)
+}
+
+// isBinaryMediaType checks and returns whether the given media type is binary, which should
+// not be parsed as request parameters.
+func isBinaryMediaType(mediaType string) bool {
+	// An empty media type is not binary, as the body is parsed by the default parameters
+	// decoding, which keeps the compatibility for the clients that do not set the content
+	// type, or the content type that cannot be parsed.
+	if mediaType == "" {
+		return false
+	}
+	if mediaType == contentTypeOctetStream {
+		return true
+	}
+	for _, prefix := range binaryContentTypePrefixes {
+		if strings.HasPrefix(mediaType, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// isJsonBody checks and returns whether the given body content looks like a JSON object.
+func isJsonBody(body []byte) bool {
+	return len(body) > 0 && body[0] == '{' && body[len(body)-1] == '}'
+}
+
+// isXmlBody checks and returns whether the given body content looks like XML, which either
+// starts with the xml header or is wrapped by a pair of angle brackets.
+func isXmlBody(body []byte) bool {
+	if len(body) == 0 {
+		return false
+	}
+	if len(body) >= len(xmlHeaderBytes) && bytes.EqualFold(body[:len(xmlHeaderBytes)], xmlHeaderBytes) {
+		return true
+	}
+	return body[0] == '<' && body[len(body)-1] == '>'
+}
 
 // Parse is the most commonly used function, which converts request parameters to struct or struct
 // slice. It also automatically validates the struct or every element of the struct slice according
@@ -52,21 +138,22 @@ var (
 //
 // TODO: Improve the performance by reducing duplicated reflect usage on the same variable across packages.
 func (r *Request) Parse(pointer any) error {
-	return r.doParse(pointer, parseTypeRequest)
+	return r.doParse(pointer, parseTypeRequest, true)
 }
 
 // ParseQuery performs like function Parse, but only parses the query parameters.
 func (r *Request) ParseQuery(pointer any) error {
-	return r.doParse(pointer, parseTypeQuery)
+	return r.doParse(pointer, parseTypeQuery, true)
 }
 
 // ParseForm performs like function Parse, but only parses the form parameters or the body content.
 func (r *Request) ParseForm(pointer any) error {
-	return r.doParse(pointer, parseTypeForm)
+	return r.doParse(pointer, parseTypeForm, true)
 }
 
 // doParse parses the request data to struct/structs according to request type.
-func (r *Request) doParse(pointer any, requestType int) error {
+// The parameter `withValidation` specifies whether doing validation for the given pointer.
+func (r *Request) doParse(pointer any, requestType int, withValidation bool) error {
 	var (
 		reflectVal1  = reflect.ValueOf(pointer)
 		reflectKind1 = reflectVal1.Kind()
@@ -108,12 +195,16 @@ func (r *Request) doParse(pointer any, requestType int) error {
 			}
 		}
 		// Validation.
-		if err = gvalid.New().
-			Bail().
-			Data(pointer).
-			Assoc(data).
-			Run(r.Context()); err != nil {
-			return err
+		// The validation rules here are all from struct tag, which are static,
+		// so the parsed rule value cache is enabled for performance.
+		if withValidation {
+			if err = gvalid.New(true).
+				Bail().
+				Data(pointer).
+				Assoc(data).
+				Run(r.Context()); err != nil {
+				return err
+			}
 		}
 
 	// Multiple struct, it only supports JSON type post content like:
@@ -128,13 +219,17 @@ func (r *Request) doParse(pointer any, requestType int) error {
 		if err = j.Var().Scan(pointer); err != nil {
 			return err
 		}
-		for i := 0; i < reflectVal2.Len(); i++ {
-			if err = gvalid.New().
-				Bail().
-				Data(reflectVal2.Index(i)).
-				Assoc(j.Get(gconv.String(i)).Map()).
-				Run(r.Context()); err != nil {
-				return err
+		if withValidation {
+			for i := 0; i < reflectVal2.Len(); i++ {
+				// The validation rules here are all from struct tag, which are static,
+				// so the parsed rule value cache is enabled for performance.
+				if err = gvalid.New(true).
+					Bail().
+					Data(reflectVal2.Index(i)).
+					Assoc(j.Get(gconv.String(i)).Map()).
+					Run(r.Context()); err != nil {
+					return err
+				}
 			}
 		}
 	}
@@ -213,9 +308,13 @@ func (r *Request) parseQuery() {
 		return
 	}
 	r.parsedQuery = true
+	// The repeated query parameters are retrieved again from the query string being parsed.
+	r.parsedRepeated = false
 	if r.URL.RawQuery != "" {
 		var err error
 		r.queryMap, err = gstr.Parse(r.URL.RawQuery)
+		// The custom values set by SetQuery are dropped along with the previous query map.
+		r.customQueryKeys = nil
 		if err != nil {
 			panic(gerror.WrapCode(gcode.CodeInvalidParameter, err, "Parse Query failed"))
 		}
@@ -229,29 +328,123 @@ func (r *Request) parseBody() {
 		return
 	}
 	r.parsedBody = true
+	// The body might be re-parsed after being changed, for example the middleware calling
+	// ReloadParam, so the previously parsed results are reset to avoid the stale ones being
+	// mixed up between the object and array formats.
+	r.bodyMap = nil
+	r.bodyArray = nil
 	// There's no data posted.
 	if r.ContentLength == 0 {
 		return
 	}
+	// If it's a multipart request, it does not parse the body content.
+	contentType := r.Header.Get(HeaderContentType)
+	if gstr.Contains(contentType, contentTypeMultipartPrefix) {
+		return
+	}
+
+	// The content type is parsed once here and reused by the checks below.
+	mediaType := parseContentType(contentType)
+	// Skip binary content types, which should not be parsed.
+	if isBinaryMediaType(mediaType) {
+		return
+	}
+
 	if body := r.GetBody(); len(body) > 0 {
 		// Trim space/new line characters.
 		body = bytes.TrimSpace(body)
+		if len(body) == 0 {
+			return
+		}
+		jsonContentType := isJsonContentType(mediaType)
+		// Preserve GET query/form body compatibility while validating JSON-shaped GET bodies.
+		strictJsonContentType := jsonContentType && (r.Method != http.MethodGet || body[0] == '{' || body[0] == '[')
+		// JSON array format check for the request struct declaring a field tagged with `body:"*"`.
+		// Note that the array body is accepted no matter what the content type is, just like the
+		// object body is relaxed checked below, so it is also controlled by the automatic decoding.
+		if r.isArrayRequestBodyExpected() &&
+			(strictJsonContentType || r.isAutoDecodingBodyEnabled()) &&
+			body[0] == '[' && body[len(body)-1] == ']' {
+			var array []any
+			if err := json.UnmarshalUseNumber(body, &array); err == nil {
+				r.bodyArray = array
+				return
+			} else if strictJsonContentType {
+				r.SetError(gerror.WrapCode(gcode.CodeInvalidParameter, err, "Parse JSON body failed"))
+				return
+			}
+			// It is not a valid JSON array, falling back to the default parameters decoding below.
+		}
 		// JSON format checks.
-		if body[0] == '{' && body[len(body)-1] == '}' {
-			_ = json.UnmarshalUseNumber(body, &r.bodyMap)
+		if strictJsonContentType {
+			if err := json.UnmarshalUseNumber(body, &r.bodyMap); err != nil {
+				r.SetError(gerror.WrapCode(gcode.CodeInvalidParameter, err, "Parse JSON body failed"))
+				return
+			}
+		} else if r.isAutoDecodingBodyEnabled() && isJsonBody(body) {
+			// The body looks like JSON but the content type does not declare it, so the
+			// decoding failure falls back to the default parameters decoding below.
+			if err := json.UnmarshalUseNumber(body, &r.bodyMap); err == nil {
+				return
+			}
+			r.bodyMap = nil
 		}
 		// XML format checks.
-		if len(body) > 5 && bytes.EqualFold(body[:5], xmlHeaderBytes) {
-			r.bodyMap, _ = gxml.DecodeWithoutRoot(body)
-		}
-		if body[0] == '<' && body[len(body)-1] == '>' {
-			r.bodyMap, _ = gxml.DecodeWithoutRoot(body)
+		if isXmlContentType(mediaType) {
+			m, err := gxml.DecodeWithoutRoot(body)
+			if err != nil {
+				r.SetError(gerror.WrapCode(gcode.CodeInvalidParameter, err, "Parse XML body failed"))
+				return
+			}
+			r.bodyMap = m
+		} else if r.isAutoDecodingBodyEnabled() && isXmlBody(body) {
+			// The body looks like XML but the content type does not declare it, so the
+			// decoding failure falls back to the default parameters decoding below.
+			if m, err := gxml.DecodeWithoutRoot(body); err == nil {
+				r.bodyMap = m
+				return
+			}
 		}
 		// Default parameters decoding.
-		if contentType := r.Header.Get("Content-Type"); (contentType == "" || !gstr.Contains(contentType, "multipart/")) && r.bodyMap == nil {
+		if r.bodyMap == nil {
 			r.bodyMap, _ = gstr.Parse(r.GetBodyString())
 		}
 	}
+}
+
+// isAutoDecodingBodyEnabled checks and returns whether the server configuration enables
+// automatic request body decoding. The configuration is a disable flag, so its zero value
+// keeps the automatic decoding enabled, which is compatible with the previous versions.
+func (r *Request) isAutoDecodingBodyEnabled() bool {
+	return r.Server == nil || !r.Server.config.AutoDecodingBodyDisabled
+}
+
+// reqBodyFieldName returns the request struct field name tagged with `body:"*"`, which receives
+// the whole request body. It returns empty if there's no such field, or there's no serving
+// handler for current request, for example the static file request or the route not matched
+// request.
+func (r *Request) reqBodyFieldName() string {
+	if r.serveHandler == nil || r.serveHandler.Handler == nil {
+		return ""
+	}
+	return r.serveHandler.Handler.Info.ReqBodyFieldName
+}
+
+// isArrayRequestBodyExpected checks and returns whether the handler serving current request
+// declares a request struct field tagged with `body:"*"`, which receives the whole JSON array
+// request body.
+func (r *Request) isArrayRequestBodyExpected() bool {
+	return r.reqBodyFieldName() != ""
+}
+
+// newArrayRequestBodyError creates an error that the request body is not the JSON array the
+// request struct field tagged with `body:"*"` expects.
+func newArrayRequestBodyError(bodyFieldName string) error {
+	return gerror.NewCodef(
+		gcode.CodeInvalidParameter,
+		`the request body should be a JSON array for the request struct field "%s" tagged with body:"*"`,
+		bodyFieldName,
+	)
 }
 
 // parseForm parses the request form for HTTP method PUT, POST, PATCH.
@@ -268,15 +461,34 @@ func (r *Request) parseForm() {
 		return
 	}
 
-	if contentType := r.Header.Get("Content-Type"); contentType != "" {
-		var isMultiPartRequest = gstr.Contains(contentType, "multipart/")
-		var isFormRequest = gstr.Contains(contentType, "form")
+	if contentType := r.Header.Get(HeaderContentType); contentType != "" {
+		var isMultiPartRequest = gstr.Contains(contentType, contentTypeMultipartPrefix)
+		var isFormRequest = gstr.Contains(contentType, contentTypeFormKeyword)
 		var err error
+
+		// A field tagged with `body:"*"` only receives the JSON array request body, so the
+		// multipart form is rejected before being parsed: the multipart body never becomes the
+		// JSON array, while parsing it would write the uploaded files to the temporary directory,
+		// or even panic on a malformed multipart body, before being rejected.
+		if isMultiPartRequest && r.isArrayRequestBodyExpected() {
+			r.SetError(newArrayRequestBodyError(r.reqBodyFieldName()))
+			return
+		}
 
 		if !isMultiPartRequest {
 			// To avoid big memory consuming.
 			// The `multipart/` type form always contains binary data, which is not necessary read twice.
 			r.MakeBodyRepeatableRead(true)
+			// A field tagged with `body:"*"` receives the whole request body, so the JSON array
+			// body is detected before the form decoding below, which would otherwise cut the
+			// array into bogus form parameters.
+			if r.isArrayRequestBodyExpected() {
+				r.parseBody()
+				if r.bodyArray != nil {
+					r.formMap = nil
+					return
+				}
+			}
 		}
 		if isMultiPartRequest {
 			// multipart/form-data, multipart/mixed
@@ -295,7 +507,9 @@ func (r *Request) parseForm() {
 			for name, values := range r.PostForm {
 				// Invalid parameter name.
 				// Only allow chars of: '\w', '[', ']', '-'.
-				if !gregex.IsMatchString(`^[\w\-\[\]]+$`, name) && len(r.PostForm) == 1 {
+				// The content type check is only necessary for the single parameter case,
+				// which might be JSON/XML content passed as the parameter name.
+				if len(r.PostForm) == 1 && !gregex.IsMatchString(`^[\w\-\[\]]+$`, name) {
 					// It might be JSON/XML content.
 					if s := gstr.Trim(name + strings.Join(values, " ")); len(s) > 0 {
 						if s[0] == '{' && s[len(s)-1] == '}' || s[0] == '<' && s[len(s)-1] == '>' {

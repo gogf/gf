@@ -9,6 +9,7 @@ package garray
 import (
 	"bytes"
 	"math"
+	"slices"
 
 	"github.com/gogf/gf/v2/internal/deepcopy"
 	"github.com/gogf/gf/v2/internal/empty"
@@ -305,10 +306,14 @@ func (a *SortedTArray[T]) PopLefts(size int) []T {
 	}
 	if size >= len(a.array) {
 		array := a.array
-		a.array = a.array[:0]
+		// The returned slice takes the underlying array away,
+		// so the following adding does not overwrite the popped items.
+		a.array = make([]T, 0)
 		return array
 	}
-	value := a.array[0:size]
+	// Limit the capacity, so appending to the returned slice
+	// does not overwrite the items that are left in the array.
+	value := a.array[0:size:size]
 	a.array = a.array[size:]
 	return value
 }
@@ -323,10 +328,14 @@ func (a *SortedTArray[T]) PopRights(size int) []T {
 	index := len(a.array) - size
 	if index <= 0 {
 		array := a.array
-		a.array = a.array[:0]
+		// The returned slice takes the underlying array away,
+		// so the following adding does not overwrite the popped items.
+		a.array = make([]T, 0)
 		return array
 	}
-	value := a.array[index:]
+	// Copy the popped items, as the following adding
+	// writes to the same place of the underlying array.
+	value := cloneSlice(a.array[index:])
 	a.array = a.array[:index]
 	return value
 }
@@ -344,12 +353,16 @@ func (a *SortedTArray[T]) Range(start int, end ...int) []T {
 	offsetEnd := len(a.array)
 	if len(end) > 0 && end[0] < offsetEnd {
 		offsetEnd = end[0]
-	}
-	if start > offsetEnd {
-		return nil
+		// A negative end counts back from the end of the array.
+		if offsetEnd < 0 {
+			offsetEnd += len(a.array)
+		}
 	}
 	if start < 0 {
 		start = 0
+	}
+	if start > offsetEnd {
+		return nil
 	}
 	array := ([]T)(nil)
 	if a.mu.IsSafe() {
@@ -515,23 +528,26 @@ func (a *SortedTArray[T]) Unique() *SortedTArray[T] {
 	if len(a.array) == 0 {
 		return a
 	}
-	for i := 0; i < len(a.array)-1; {
-		if a.getComparator()(a.array[i], a.array[i+1]) == 0 {
-			a.array = append(a.array[:i+1], a.array[i+2:]...)
-		} else {
-			i++
-		}
-	}
+	comparator := a.getComparator()
+	a.array = slices.CompactFunc(a.array, func(x, y T) bool {
+		return comparator(x, y) == 0
+	})
 	return a
 }
 
 // Clone returns a new array, which is a copy of current array.
 func (a *SortedTArray[T]) Clone() (newArray *SortedTArray[T]) {
 	a.mu.RLock()
-	array := make([]T, len(a.array))
-	copy(array, a.array)
+	array := cloneSlice(a.array)
 	a.mu.RUnlock()
-	return NewSortedTArrayFrom[T](array, a.comparator, a.mu.IsSafe())
+	// The copy keeps the unique mark and the sorter of current array.
+	// The sorter is set before sorting, or the default one would reorder the copy.
+	newArray = NewSortedTArraySize[T](0, a.comparator, a.mu.IsSafe())
+	newArray.unique = a.unique
+	newArray.sorter = a.sorter
+	newArray.array = array
+	newArray.getSorter()(newArray.array, newArray.getComparator())
+	return newArray
 }
 
 // Clear deletes all items of current array.
@@ -850,5 +866,12 @@ func (a *SortedTArray[T]) DeepCopy() any {
 	for i, v := range a.array {
 		newSlice[i], _ = deepcopy.Copy(v).(T)
 	}
-	return NewSortedTArrayFrom[T](newSlice, a.comparator, a.mu.IsSafe())
+	// The copy keeps the unique mark and the sorter of current array.
+	// The sorter is set before sorting, or the default one would reorder the copy.
+	newArray := NewSortedTArraySize[T](0, a.comparator, a.mu.IsSafe())
+	newArray.unique = a.unique
+	newArray.sorter = a.sorter
+	newArray.array = newSlice
+	newArray.getSorter()(newArray.array, newArray.getComparator())
+	return newArray
 }

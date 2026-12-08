@@ -384,20 +384,18 @@ func (tree RedBlackKVTree[K, V]) MarshalJSON() (jsonBytes []byte, err error) {
 // Map returns all key-value pairs as map.
 func (tree *RedBlackKVTree[K, V]) Map() map[K]V {
 	m := make(map[K]V, tree.Size())
-	tree.IteratorAsc(func(key K, value V) bool {
+	for key, value := range tree.IteratorAsc {
 		m[key] = value
-		return true
-	})
+	}
 	return m
 }
 
 // MapStrAny returns all key-value items as map[string]any.
 func (tree *RedBlackKVTree[K, V]) MapStrAny() map[string]any {
 	m := make(map[string]any, tree.Size())
-	tree.IteratorAsc(func(key K, value V) bool {
+	for key, value := range tree.IteratorAsc {
 		m[gconv.String(key)] = value
-		return true
-	})
+	}
 	return m
 }
 
@@ -447,7 +445,11 @@ func (tree *RedBlackKVTree[K, V]) IteratorAscFrom(key K, match bool, f func(key 
 		return
 	}
 	for ; index < len(keys); index++ {
-		f(keys[index], tree.Get(keys[index]))
+		// The read lock is already held, so read the value without locking again.
+		value, _ := tree.doGet(keys[index])
+		if !f(keys[index], value) {
+			break
+		}
 	}
 }
 
@@ -484,7 +486,11 @@ func (tree *RedBlackKVTree[K, V]) IteratorDescFrom(key K, match bool, f func(key
 		return
 	}
 	for ; index >= 0; index-- {
-		f(keys[index], tree.Get(keys[index]))
+		// The read lock is already held, so read the value without locking again.
+		value, _ := tree.doGet(keys[index])
+		if !f(keys[index], value) {
+			break
+		}
 	}
 }
 
@@ -502,6 +508,23 @@ func (tree *RedBlackKVTree[K, V]) Left() *RedBlackKVTreeNode[K, V] {
 	}
 }
 
+// PopLeft removes the minimum element corresponding to the comparator of the tree and returns the minimum node,
+// or nil if the tree is empty.
+func (tree *RedBlackKVTree[K, V]) PopLeft() *RedBlackKVTreeNode[K, V] {
+	tree.mu.Lock()
+	defer tree.mu.Unlock()
+	node := tree.tree.Left()
+	if node == nil {
+		return nil
+	}
+	popped := &RedBlackKVTreeNode[K, V]{
+		Key:   node.Key,
+		Value: node.Value,
+	}
+	tree.tree.Remove(node.Key)
+	return popped
+}
+
 // Right returns the maximum element corresponding to the comparator of the tree or nil if the tree is empty.
 func (tree *RedBlackKVTree[K, V]) Right() *RedBlackKVTreeNode[K, V] {
 	tree.mu.RLock()
@@ -514,6 +537,23 @@ func (tree *RedBlackKVTree[K, V]) Right() *RedBlackKVTreeNode[K, V] {
 		Key:   node.Key,
 		Value: node.Value,
 	}
+}
+
+// PopRight removes the maximum element corresponding to the comparator of the tree and returns the maximum node,
+// or nil if the tree is empty.
+func (tree *RedBlackKVTree[K, V]) PopRight() *RedBlackKVTreeNode[K, V] {
+	tree.mu.Lock()
+	defer tree.mu.Unlock()
+	node := tree.tree.Right()
+	if node == nil {
+		return nil
+	}
+	popped := &RedBlackKVTreeNode[K, V]{
+		Key:   node.Key,
+		Value: node.Value,
+	}
+	tree.tree.Remove(node.Key)
+	return popped
 }
 
 // Floor Finds floor node of the input key, returns the floor node or nil if no floor node is found.
@@ -574,7 +614,7 @@ func (tree *RedBlackKVTree[K, V]) Flip(comparator ...func(v1, v2 K) int) {
 		newKey   K
 		newValue V
 	)
-	tree.IteratorAsc(func(key K, value V) bool {
+	for key, value := range tree.IteratorAsc {
 		if err := gconv.Scan(key, &newValue); err != nil {
 			panic(err)
 		}
@@ -582,8 +622,7 @@ func (tree *RedBlackKVTree[K, V]) Flip(comparator ...func(v1, v2 K) int) {
 			panic(err)
 		}
 		t.doSet(newKey, newValue)
-		return true
-	})
+	}
 	tree.Clear()
 	tree.Sets(t.Map())
 }

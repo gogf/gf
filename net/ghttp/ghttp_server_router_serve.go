@@ -29,15 +29,90 @@ type handlerCacheItem struct {
 	hasServe    bool
 }
 
-// serveHandlerKey creates and returns a handler key for router.
+// serveHandlerKey creates and returns a handler key for router registration.
+//
+// It is the serveCacheKey with `method` normalized to uppercase, as registration accepts
+// the method in any case, eg BindHandler("get:/api/user", ...) registers a GET route.
 func (s *Server) serveHandlerKey(method, path, domain string) string {
+	return s.serveCacheKey(strings.ToUpper(method), path, domain)
+}
+
+// serveCacheKey creates and returns a cache key for the router searching cache.
+//
+// Different from serveHandlerKey, it does NOT normalize the case of `method`, as the
+// searching result is bound to the exact method token that was searched with. A request
+// carrying a non-canonical method casing(eg "get") must not share the cache item with the
+// canonical one(eg "GET"), or else its serveItem-less result would be cached under the
+// canonical key and make every subsequent well-formed request 404.
+//
+// Note that it also defines the key format of serveHandlerKey, which is the registration
+// side key, so changing the format here changes the registered router keys as well.
+func (s *Server) serveCacheKey(method, path, domain string) string {
 	if len(domain) > 0 {
 		domain = "@" + domain
 	}
 	if method == "" {
 		return path + strings.ToLower(domain)
 	}
-	return strings.ToUpper(method) + ":" + path + strings.ToLower(domain)
+	return method + ":" + path + strings.ToLower(domain)
+}
+
+// servePathContextKey is the context key for a routing path chosen by application code.
+// The key type is unexported, so only RequestWithServePath can set it.
+type servePathContextKey struct{}
+
+// normalizeServePath normalizes an application-chosen routing path to match the
+// form produced by newRequest for normal HTTP requests: it ensures a leading "/"
+// and strips trailing "/" characters (keeping "/" for root or slash-only paths).
+// An empty string stays empty so callers can clear a previously set override.
+func normalizeServePath(path string) string {
+	if path == "" {
+		return ""
+	}
+	if path[0] != '/' {
+		path = "/" + path
+	}
+	if path != "/" {
+		path = strings.TrimRight(path, "/")
+		if path == "" {
+			path = "/"
+		}
+	}
+	return path
+}
+
+// RequestWithServePath returns a copy of r that Server.ServeHTTP routes with path.
+// The copy keeps the original URL path, so handlers and hooks still see the client path
+// in URL.Path. Middleware and hooks registered on path still run.
+//
+// A non-empty path is normalized with a leading "/" and without trailing "/" (except "/")
+// to match normal request routing. Passing an empty path clears any previous override so
+// Server.ServeHTTP routes with URL.Path again.
+//
+// path must be chosen by application code. Passing a client header or any other
+// client-controlled value selects the handler for the caller.
+// A SetHandler re-dispatches with:
+//
+//	r = RequestWithServePath(r, "/internal")
+//	s.ServeHTTP(w, r)
+func RequestWithServePath(r *http.Request, path string) *http.Request {
+	if r == nil {
+		return nil
+	}
+	return r.WithContext(context.WithValue(r.Context(), servePathContextKey{}, normalizeServePath(path)))
+}
+
+// servePathFromContext returns the application-chosen routing path stored in ctx.
+// It returns an empty string when ctx has no such path.
+func servePathFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	path, ok := ctx.Value(servePathContextKey{}).(string)
+	if !ok {
+		return ""
+	}
+	return path
 }
 
 // getHandlersWithCache searches the router item with cache feature for a given request.
@@ -63,15 +138,17 @@ func (s *Server) getHandlersWithCache(r *Request) (parsedItems []*HandlerItemPar
 	// Special http method OPTIONS handling.
 	// It searches the handler with the request method instead of OPTIONS method.
 	if method == http.MethodOptions {
-		if v := r.Header.Get("Access-Control-Request-Method"); v != "" {
+		if v := r.Header.Get(HeaderAccessControlRequestMethod); v != "" {
 			method = v
 		}
 	}
 	// Search and cache the router handlers.
-	if xUrlPath := r.Header.Get(HeaderXUrlPath); xUrlPath != "" {
-		path = xUrlPath
+	// An application-chosen path overrides URL.Path for the lookup only.
+	// The client header X-Url-Path is not a routing input.
+	if servePath := servePathFromContext(ctx); servePath != "" {
+		path = servePath
 	}
-	var handlerCacheKey = s.serveHandlerKey(method, path, host)
+	var handlerCacheKey = s.serveCacheKey(method, path, host)
 	value, err := s.serveCache.GetOrSetFunc(ctx, handlerCacheKey, func(ctx context.Context) (any, error) {
 		parsedItems, serveItem, hasHook, hasServe = s.searchHandlers(method, path, host)
 		if parsedItems != nil {
@@ -135,30 +212,30 @@ func (s *Server) searchHandlers(method, path, domain string) (parsedItems []*Han
 		lists := make([]*glist.List, 0, 16)
 		for i, part := range array {
 			// Add all lists of each node to the list array.
-			if v, ok := p.(map[string]any)["*list"]; ok {
+			if v, ok := p.(map[string]any)[routerKeyList]; ok {
 				lists = append(lists, v.(*glist.List))
 			}
 			if v, ok := p.(map[string]any)[part]; ok {
 				// Loop to the next node by certain key name.
 				p = v
 				if i == len(array)-1 {
-					if v, ok := p.(map[string]any)["*list"]; ok {
+					if v, ok := p.(map[string]any)[routerKeyList]; ok {
 						lists = append(lists, v.(*glist.List))
 						break
 					}
 				}
-			} else if v, ok := p.(map[string]any)["*fuzz"]; ok {
+			} else if v, ok := p.(map[string]any)[routerKeyFuzz]; ok {
 				// Loop to the next node by fuzzy node item.
 				p = v
 			}
 			if i == len(array)-1 {
 				// It here also checks the fuzzy item,
 				// for rule case like: "/user/*action" matches to "/user".
-				if v, ok := p.(map[string]any)["*fuzz"]; ok {
+				if v, ok := p.(map[string]any)[routerKeyFuzz]; ok {
 					p = v
 				}
 				// The leaf must have a list item. It adds the list to the list array.
-				if v, ok := p.(map[string]any)["*list"]; ok {
+				if v, ok := p.(map[string]any)[routerKeyList]; ok {
 					lists = append(lists, v.(*glist.List))
 				}
 			}

@@ -12,6 +12,7 @@ import (
 
 	"github.com/gogf/gf/v2/os/gfile"
 	"github.com/gogf/gf/v2/test/gtest"
+	"github.com/gogf/gf/v2/text/gstr"
 	"github.com/gogf/gf/v2/util/guid"
 	"github.com/gogf/gf/v2/util/gutil"
 
@@ -404,5 +405,284 @@ func Test_Gen_Ctrl_UseMerge_Issue3460(t *testing.T) {
 			expect := gfile.GetContents(expectFile)
 			t.Assert(val, expect)
 		}
+	})
+}
+
+// https://github.com/gogf/gf/issues/4289
+func Test_Gen_Ctrl_UseMerge_Issue4289(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		var (
+			ctrlPath  = gfile.Temp(guid.S())
+			apiFolder = gtest.DataPath("genctrl", "merge", "add_new_ctrl", "api")
+			in        = genctrl.CGenCtrlInput{
+				SrcFolder: apiFolder,
+				DstFolder: ctrlPath,
+				Merge:     true,
+			}
+		)
+
+		err := gfile.Mkdir(ctrlPath)
+		t.AssertNil(err)
+		defer gfile.RemoveAll(ctrlPath)
+		defer gfile.RemoveAll(filepath.Join(apiFolder, "/dict/dict.go"))
+
+		_, err = genctrl.CGenCtrl{}.Ctrl(ctx, in)
+		t.AssertNil(err)
+
+		// Add an aliased third-party import whose base name equals the api version.
+		ctrlFile := filepath.Join(ctrlPath, "/dict/dict_v1_dict_type.go")
+		err = gfile.PutContents(ctrlFile, gstr.Replace(
+			gfile.GetContents(ctrlFile),
+			"import (",
+			"import (\n\tthirdparty \"github.com/example/thirdparty/v1\"\n",
+			1,
+		))
+		t.AssertNil(err)
+
+		// Add a new api, then execute the command again.
+		var (
+			dictModuleFileName = filepath.Join(apiFolder, "/dict/v1/dict_type.go")
+			apiFileContents    = gfile.GetContents(dictModuleFileName)
+		)
+		defer func() {
+			t.AssertNil(gfile.PutContents(dictModuleFileName, apiFileContents))
+		}()
+		err = gfile.PutContentsAppend(dictModuleFileName, `
+
+type DictTypeAddReq struct {
+	g.Meta
+}
+type DictTypeAddRes struct {
+}
+`)
+		t.AssertNil(err)
+
+		_, err = genctrl.CGenCtrl{}.Ctrl(ctx, in)
+		t.AssertNil(err)
+
+		content := gfile.GetContents(ctrlFile)
+		t.Assert(gstr.Count(content, ") DictTypeAdd("), 1)
+		t.Assert(gstr.Count(content, ") DictTypeAddPage("), 1)
+	})
+}
+
+// https://github.com/gogf/gf/issues/4954
+func Test_Gen_Ctrl_UseMerge_Issue4954(t *testing.T) {
+	for _, useClear := range []bool{false, true} {
+		gtest.C(t, func(t *gtest.T) {
+			var (
+				ctrlPath  = gfile.Temp(guid.S())
+				apiFolder = gtest.DataPath("genctrl", "merge", "add_new_ctrl", "api")
+				in        = genctrl.CGenCtrlInput{
+					SrcFolder: apiFolder,
+					DstFolder: ctrlPath,
+					Merge:     true,
+					Clear:     useClear,
+				}
+			)
+
+			err := gfile.Mkdir(ctrlPath)
+			t.AssertNil(err)
+			defer func() {
+				t.AssertNil(gfile.RemoveAll(ctrlPath))
+			}()
+			defer func() {
+				t.AssertNil(gfile.RemoveAll(filepath.Join(apiFolder, "/dict/dict.go")))
+			}()
+
+			_, err = genctrl.CGenCtrl{}.Ctrl(ctx, in)
+			t.AssertNil(err)
+
+			// Add an unaliased third-party import whose base name equals the api version, before the api import.
+			ctrlFile := filepath.Join(ctrlPath, "/dict/dict_v1_dict_type.go")
+			err = gfile.PutContents(ctrlFile, gstr.Replace(
+				gfile.GetContents(ctrlFile),
+				"import (",
+				"import (\n\t\"github.com/example/thirdparty/v1\"\n",
+				1,
+			))
+			t.AssertNil(err)
+
+			// Add a new api, then execute the command again.
+			var (
+				dictModuleFileName = filepath.Join(apiFolder, "/dict/v1/dict_type.go")
+				apiFileContents    = gfile.GetContents(dictModuleFileName)
+			)
+			defer func() {
+				t.AssertNil(gfile.PutContents(dictModuleFileName, apiFileContents))
+			}()
+			err = gfile.PutContentsAppend(dictModuleFileName, `
+
+type DictTypeAddReq struct {
+	g.Meta
+}
+type DictTypeAddRes struct {
+}
+`)
+			t.AssertNil(err)
+
+			_, err = genctrl.CGenCtrl{}.Ctrl(ctx, in)
+			t.AssertNil(err)
+
+			content := gfile.GetContents(ctrlFile)
+			t.Assert(gstr.Count(content, ") DictTypeAdd("), 1)
+			t.Assert(gstr.Count(content, ") DictTypeAddPage("), 1)
+		})
+	}
+}
+
+// https://github.com/gogf/gf/issues/4979
+func Test_Gen_Ctrl_UseMerge_Issue4979(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		var (
+			ctrlPath  = gfile.Temp(guid.S())
+			apiFolder = gtest.DataPath("genctrl", "merge", "add_new_ctrl", "api")
+			in        = genctrl.CGenCtrlInput{
+				SrcFolder: apiFolder,
+				DstFolder: ctrlPath,
+				Merge:     true,
+			}
+		)
+
+		err := gfile.Mkdir(ctrlPath)
+		t.AssertNil(err)
+		defer func() {
+			t.AssertNil(gfile.RemoveAll(ctrlPath))
+		}()
+
+		// First run: generate the controller files.
+		_, err = genctrl.CGenCtrl{}.Ctrl(ctx, in)
+		t.AssertNil(err)
+
+		// The run also generates the api interface file; remove it afterwards.
+		defer func() {
+			t.AssertNil(gfile.RemoveAll(filepath.Join(apiFolder, "/dict/dict.go")))
+		}()
+
+		// Rewrite the generated *_new.go to use a parameterized constructor,
+		// as in the issue: the existing NewV1 takes parameters.
+		// The fixture intentionally declares only the constructor (no
+		// ControllerV1 type), so the second run must detect it through the
+		// function-name check rather than the type check.
+		newFilePath := filepath.Join(ctrlPath, "/dict/dict_new.go")
+		parameterized := `// =================================================================================
+// This is auto-generated by GoFrame CLI tool only once. Fill this file as you wish.
+// =================================================================================
+
+package dict
+
+import (
+	"github.com/gogf/gf/cmd/gf/v2/internal/cmd/testdata/genctrl/merge/add_new_ctrl/api/dict"
+)
+
+func NewV1(greeting string) dict.IDictV1 {
+	return &ControllerV1{greeting: greeting}
+}
+`
+		err = gfile.PutContents(newFilePath, parameterized)
+		t.AssertNil(err)
+
+		// Add a new API item so the second run has something to generate.
+		dictModuleFileName := filepath.Join(apiFolder, "/dict/v1/dict_type.go")
+		apiFileContents := gfile.GetContents(dictModuleFileName)
+		defer func() {
+			t.AssertNil(gfile.PutContents(dictModuleFileName, apiFileContents))
+		}()
+		err = gfile.PutContentsAppend(dictModuleFileName, `
+
+type DictTypeAddReq struct {
+	g.Meta
+}
+type DictTypeAddRes struct {
+}
+`)
+		t.AssertNil(err)
+
+		// Second run: the parameterized constructor must not be duplicated.
+		_, err = genctrl.CGenCtrl{}.Ctrl(ctx, in)
+		t.AssertNil(err)
+
+		content := gfile.GetContents(newFilePath)
+		t.Assert(gstr.Count(content, "func NewV1("), 1)
+		t.Assert(gstr.Contains(content, "func NewV1(greeting string)"), true)
+		// The split check appends only the missing piece: the constructor
+		// already exists, so only the type is appended, exactly once.
+		t.Assert(gstr.Count(content, "type ControllerV1 struct{}"), 1)
+	})
+}
+
+// https://github.com/gogf/gf/issues/4979
+// The controller type exists but the constructor is missing: the second run
+// must append only the constructor function, without duplicating the type.
+func Test_Gen_Ctrl_UseMerge_Issue4979_TypeOnly(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		var (
+			ctrlPath  = gfile.Temp(guid.S())
+			apiFolder = gtest.DataPath("genctrl", "merge", "add_new_ctrl", "api")
+			in        = genctrl.CGenCtrlInput{
+				SrcFolder: apiFolder,
+				DstFolder: ctrlPath,
+				Merge:     true,
+			}
+		)
+
+		err := gfile.Mkdir(ctrlPath)
+		t.AssertNil(err)
+		defer func() {
+			t.AssertNil(gfile.RemoveAll(ctrlPath))
+		}()
+
+		// First run: generate the controller files.
+		_, err = genctrl.CGenCtrl{}.Ctrl(ctx, in)
+		t.AssertNil(err)
+
+		// The run also generates the api interface file; remove it afterwards.
+		defer func() {
+			t.AssertNil(gfile.RemoveAll(filepath.Join(apiFolder, "/dict/dict.go")))
+		}()
+
+		// Rewrite the generated *_new.go to declare only the controller
+		// type, with no constructor function.
+		newFilePath := filepath.Join(ctrlPath, "/dict/dict_new.go")
+		typeOnly := `// =================================================================================
+// This is auto-generated by GoFrame CLI tool only once. Fill this file as you wish.
+// =================================================================================
+
+package dict
+
+import (
+	"github.com/gogf/gf/cmd/gf/v2/internal/cmd/testdata/genctrl/merge/add_new_ctrl/api/dict"
+)
+
+type ControllerV1 struct{}
+`
+		err = gfile.PutContents(newFilePath, typeOnly)
+		t.AssertNil(err)
+
+		// Add a new API item so the second run has something to generate.
+		dictModuleFileName := filepath.Join(apiFolder, "/dict/v1/dict_type.go")
+		apiFileContents := gfile.GetContents(dictModuleFileName)
+		defer func() {
+			t.AssertNil(gfile.PutContents(dictModuleFileName, apiFileContents))
+		}()
+		err = gfile.PutContentsAppend(dictModuleFileName, `
+
+type DictTypeAddReq struct {
+	g.Meta
+}
+type DictTypeAddRes struct {
+}
+`)
+		t.AssertNil(err)
+
+		// Second run: the missing constructor must be appended, and the
+		// type must not be duplicated.
+		_, err = genctrl.CGenCtrl{}.Ctrl(ctx, in)
+		t.AssertNil(err)
+
+		content := gfile.GetContents(newFilePath)
+		t.Assert(gstr.Count(content, "type ControllerV1 struct{}"), 1)
+		t.Assert(gstr.Count(content, "func NewV1("), 1)
+		t.Assert(gstr.Contains(content, "func NewV1() dict.IDictV1"), true)
 	})
 }

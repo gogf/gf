@@ -78,11 +78,14 @@ type (
 
 	// handlerFuncInfo contains the HandlerFunc address and its reflection type.
 	handlerFuncInfo struct {
-		Func            HandlerFunc      // Handler function address.
-		Type            reflect.Type     // Reflect type information for current handler, which is used for extensions of the handler feature.
-		Value           reflect.Value    // Reflect value information for current handler, which is used for extensions of the handler feature.
-		IsStrictRoute   bool             // Whether strict route matching is enabled.
-		ReqStructFields []gstructs.Field // Request struct fields.
+		Func                HandlerFunc       // Handler function address.
+		Type                reflect.Type      // Reflect type information for current handler, which is used for extensions of the handler feature.
+		Value               reflect.Value     // Reflect value information for current handler, which is used for extensions of the handler feature.
+		IsStrictRoute       bool              // Whether strict route matching is enabled.
+		ReqStructFields     []gstructs.Field  // Request struct fields.
+		ReqStructTags       requestStructTags // Tag usages of the request struct, which is precomputed at handler registration.
+		ReqBodyFieldName    string            // Request struct field name tagged with `body:"*"`, which receives the whole request body.
+		ReqBodyFieldTagName string            // Tag name of the `body:"*"` field, which is resolved once at router registering for the request handling to remove the parameter of the same name.
 	}
 
 	// HandlerItem is the registered handler for route handling,
@@ -119,7 +122,7 @@ type (
 	HandlerType string
 
 	// Listening file descriptor mapping.
-	// The key is either "http" or "https" and the value is its FD.
+	// The key is either schemeHttp or schemeHttps and the value is its FD.
 	listenerFdMap = map[string]string
 
 	// internalPanic is the custom panic for internal usage.
@@ -132,7 +135,6 @@ const (
 )
 
 const (
-	HeaderXUrlPath                    = "x-url-path"         // Used for custom route handler, which does not change URL.Path.
 	HookBeforeServe       HookName    = "HOOK_BEFORE_SERVE"  // Hook handler before route handler/file serving.
 	HookAfterServe        HookName    = "HOOK_AFTER_SERVE"   // Hook handler after route handler/file serving.
 	HookBeforeOutput      HookName    = "HOOK_BEFORE_OUTPUT" // Hook handler before response output.
@@ -148,21 +150,38 @@ const (
 )
 
 const (
-	supportedHttpMethods               = "GET,PUT,POST,DELETE,PATCH,HEAD,CONNECT,OPTIONS,TRACE"
-	defaultMethod                      = "ALL"
-	routeCacheDuration                 = time.Hour
-	ctxKeyForRequest       gctx.StrKey = "gHttpRequestObject"
-	contentTypeXml                     = "text/xml"
-	contentTypeHtml                    = "text/html"
-	contentTypeJson                    = "application/json"
-	contentTypeJavascript              = "application/javascript"
-	swaggerUIPackedPath                = "/goframe/swaggerui"
-	responseHeaderTraceID              = "Trace-ID"
-	specialMethodNameInit              = "Init"
-	specialMethodNameShut              = "Shut"
-	specialMethodNameIndex             = "Index"
-	defaultEndpointPort                = 80
-	noPrintInternalRoute               = "internalMiddlewareServerTracing"
+	supportedHttpMethods             = "GET,PUT,POST,DELETE,PATCH,HEAD,CONNECT,OPTIONS,TRACE"
+	defaultMethod                    = "ALL"
+	routeCacheDuration               = time.Hour
+	ctxKeyForRequest     gctx.StrKey = "gHttpRequestObject"
+
+	// Common text content types.
+	contentTypeHtml        = "text/html"
+	contentTypeXml         = "text/xml"
+	contentTypeEventStream = "text/event-stream"
+
+	// Common application content types.
+	contentTypeJson           = "application/json"
+	contentTypeApplicationXml = "application/xml"
+	contentTypeJavascript     = "application/javascript"
+	contentTypeOctetStream    = "application/octet-stream"
+
+	// Common multipart content types.
+	contentTypeMultipartPrefix = "multipart/"
+	contentTypeMixedReplace    = "multipart/x-mixed-replace"
+
+	// Content type matching patterns, which are used for the substring or suffix matching
+	// of the content type, as the content type might carry parameters or vendor prefixes.
+	contentTypeJsonSuffix  = "+json"
+	contentTypeXmlSuffix   = "+xml"
+	contentTypeFormKeyword = "form"
+
+	swaggerUIPackedPath    = "/goframe/swaggerui"
+	specialMethodNameInit  = "Init"
+	specialMethodNameShut  = "Shut"
+	specialMethodNameIndex = "Index"
+	defaultEndpointPort    = 80
+	noPrintInternalRoute   = "internalMiddlewareServerTracing"
 )
 
 const (

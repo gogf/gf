@@ -9,6 +9,7 @@
 package gstr_test
 
 import (
+	"math"
 	"testing"
 
 	"github.com/gogf/gf/v2/test/gtest"
@@ -124,6 +125,12 @@ func Test_StrLimit(t *testing.T) {
 		t.Assert(gstr.StrLimit("我爱GoFrame", 8, ""), "我爱Go")
 		t.Assert(gstr.StrLimit("*", 4, ""), "*")
 	})
+	// No suffix for a string that is not longer than `length`.
+	gtest.C(t, func(t *gtest.T) {
+		t.Assert(gstr.StrLimit("abc", 3), "abc")
+		t.Assert(gstr.StrLimit("abc", 3, "~"), "abc")
+		t.Assert(gstr.StrLimit("abcd", 3), "abc...")
+	})
 }
 
 func Test_StrLimitRune(t *testing.T) {
@@ -133,6 +140,12 @@ func Test_StrLimitRune(t *testing.T) {
 		t.Assert(gstr.StrLimitRune("我爱GoFrame", 2, "**"), "我爱**")
 		t.Assert(gstr.StrLimitRune("我爱GoFrame", 4, ""), "我爱Go")
 		t.Assert(gstr.StrLimitRune("*", 4, ""), "*")
+	})
+	// No suffix for a string that is not longer than `length`.
+	gtest.C(t, func(t *gtest.T) {
+		t.Assert(gstr.StrLimitRune("我爱", 2), "我爱")
+		t.Assert(gstr.StrLimitRune("我爱", 2, "~"), "我爱")
+		t.Assert(gstr.StrLimitRune("我爱Go", 2), "我爱...")
 	})
 }
 
@@ -164,6 +177,30 @@ func Test_NumberFormat(t *testing.T) {
 		t.Assert(gstr.NumberFormat(1234567.8910, 2, "#", "/"), "1/234/567#89")
 		t.Assert(gstr.NumberFormat(-1234567.8910, 2, "#", "/"), "-1/234/567#89")
 	})
+	// A half is rounded away from zero, as PHP number_format does.
+	gtest.C(t, func(t *gtest.T) {
+		t.Assert(gstr.NumberFormat(0.5, 0, ".", ","), "1")
+		t.Assert(gstr.NumberFormat(2.5, 0, ".", ","), "3")
+		t.Assert(gstr.NumberFormat(-2.5, 0, ".", ","), "-3")
+		t.Assert(gstr.NumberFormat(0.125, 2, ".", ","), "0.13")
+		t.Assert(gstr.NumberFormat(1234.5, 0, ".", ","), "1,235")
+		t.Assert(gstr.NumberFormat(1234.4, 0, ".", ","), "1,234")
+		t.Assert(gstr.NumberFormat(0, 2, ".", ","), "0.00")
+		// The sign is dropped when the number is rounded to zero.
+		t.Assert(gstr.NumberFormat(-0.001, 2, ".", ","), "0.00")
+		t.Assert(gstr.NumberFormat(-0.4, 0, ".", ","), "0")
+		t.Assert(gstr.NumberFormat(math.Copysign(0, -1), 2, ".", ","), "0.00")
+		t.Assert(gstr.NumberFormat(math.Copysign(0, -1), 0, ".", ","), "0")
+	})
+	// Rounding is exact for numbers that do not fit float64 once scaled.
+	gtest.C(t, func(t *gtest.T) {
+		t.Assert(gstr.NumberFormat(9007199254740990, 2, ".", ","), "9,007,199,254,740,990.00")
+		t.Assert(gstr.NumberFormat(35184372088832.0234375, 2, ".", ","), "35,184,372,088,832.02")
+		t.Assert(gstr.NumberFormat(1.005, 2, ".", ","), "1.01")
+		t.Assert(gstr.NumberFormat(999.995, 2, ".", ","), "1,000.00")
+		t.Assert(gstr.NumberFormat(-99.5, 0, ".", ","), "-100")
+		t.Assert(gstr.NumberFormat(1e21, 1, ".", ""), "1000000000000000000000.0")
+	})
 }
 
 func Test_ChunkSplit(t *testing.T) {
@@ -171,6 +208,11 @@ func Test_ChunkSplit(t *testing.T) {
 		t.Assert(gstr.ChunkSplit("1234", 1, "#"), "1#2#3#4#")
 		t.Assert(gstr.ChunkSplit("我爱123", 1, "#"), "我#爱#1#2#3#")
 		t.Assert(gstr.ChunkSplit("1234", 1, ""), "1\r\n2\r\n3\r\n4\r\n")
+	})
+	// Non-positive chunkLen.
+	gtest.C(t, func(t *gtest.T) {
+		t.Assert(gstr.ChunkSplit("1234", -1, "#"), "1234#")
+		t.Assert(gstr.ChunkSplit("1234", 0, "#"), "1234#")
 	})
 }
 
@@ -245,6 +287,12 @@ func Test_Str(t *testing.T) {
 		t.Assert(gstr.Str("name@example.com", ""), "")
 		t.Assert(gstr.Str("name@example.com", "z"), "")
 	})
+	// The `needle` of multiple bytes is included as a whole.
+	gtest.C(t, func(t *gtest.T) {
+		t.Assert(gstr.Str("name@example.com", "@ex"), "@example.com")
+		t.Assert(gstr.Str("name@example.com", ".com"), ".com")
+		t.Assert(gstr.Str("我爱GoFrame", "爱"), "爱GoFrame")
+	})
 }
 
 func Test_StrEx(t *testing.T) {
@@ -253,6 +301,11 @@ func Test_StrEx(t *testing.T) {
 		t.Assert(gstr.StrEx("name@example.com", ""), "")
 		t.Assert(gstr.StrEx("name@example.com", "z"), "")
 	})
+	gtest.C(t, func(t *gtest.T) {
+		t.Assert(gstr.StrEx("name@example.com", "@ex"), "ample.com")
+		t.Assert(gstr.StrEx("name@example.com", ".com"), "")
+		t.Assert(gstr.StrEx("我爱GoFrame", "爱"), "GoFrame")
+	})
 }
 
 func Test_StrTill(t *testing.T) {
@@ -260,6 +313,14 @@ func Test_StrTill(t *testing.T) {
 		t.Assert(gstr.StrTill("name@example.com", "@"), "name@")
 		t.Assert(gstr.StrTill("name@example.com", ""), "")
 		t.Assert(gstr.StrTill("name@example.com", "z"), "")
+		t.Assert(gstr.StrTill("123456789", "456"), "123456")
+		t.Assert(gstr.StrTill("123456", "456"), "123456")
+		t.Assert(gstr.StrTill("hello world", "lo"), "hello")
+		t.Assert(gstr.StrTill("你好世界", "世界"), "你好世界")
+		t.Assert(gstr.StrTill("你好世界", "好世"), "你好世")
+		t.Assert(gstr.StrTill("abc", "a"), "a")
+		t.Assert(gstr.StrTill("abc", "ab"), "ab")
+		t.Assert(gstr.StrTill("@name@example.com", "@"), "@")
 	})
 }
 
@@ -480,5 +541,21 @@ func Test_SubStrFromREx(t *testing.T) {
 		t.Assert(gstr.SubStrFromREx("我爱GoFrameGood", `GG`), "")
 		t.Assert(gstr.SubStrFromREx("我爱GoFrameGood", `我`), "爱GoFrameGood")
 		t.Assert(gstr.SubStrFromREx("我爱GoFrameGood", `Frame`), `Good`)
+	})
+}
+
+func Test_Soundex(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		t.Assert(gstr.Soundex("Robert"), "R163")
+		t.Assert(gstr.Soundex("Rupert"), "R163")
+		t.Assert(gstr.Soundex("Euler"), "E460")
+		t.Assert(gstr.Soundex("Ellery"), "E460")
+		t.Assert(gstr.Soundex("Gauss"), "G200")
+		t.Assert(gstr.Soundex("Hilbert"), "H416")
+		t.Assert(gstr.Soundex("Heilbronn"), "H416")
+		t.Assert(gstr.Soundex("Knuth"), "K530")
+		t.Assert(gstr.Soundex("Lloyd"), "L300")
+		t.Assert(gstr.Soundex("Lukasiewicz"), "L222")
+		t.Assert(gstr.Soundex("Hello"), "H400")
 	})
 }

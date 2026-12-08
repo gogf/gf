@@ -8,6 +8,7 @@ package gset
 
 import (
 	"bytes"
+	"maps"
 
 	"github.com/gogf/gf/v2/internal/empty"
 	"github.com/gogf/gf/v2/internal/json"
@@ -309,15 +310,7 @@ func (set *TSet[T]) Equal(other *TSet[T]) bool {
 	defer set.mu.RUnlock()
 	other.mu.RLock()
 	defer other.mu.RUnlock()
-	if len(set.data) != len(other.data) {
-		return false
-	}
-	for key := range set.data {
-		if _, ok := other.data[key]; !ok {
-			return false
-		}
-	}
-	return true
+	return maps.Equal(set.data, other.data)
 }
 
 // IsSubsetOf checks whether the current set is a sub-set of `other`.
@@ -350,15 +343,9 @@ func (set *TSet[T]) Union(others ...*TSet[T]) (newSet *TSet[T]) {
 		if set != other {
 			other.mu.RLock()
 		}
-		for k, v := range set.data {
-			newSet.data[k] = v
-		}
+		maps.Copy(newSet.data, set.data)
 		if set != other {
-			for k, v := range other.data {
-				newSet.data[k] = v
-			}
-		}
-		if set != other {
+			maps.Copy(newSet.data, other.data)
 			other.mu.RUnlock()
 		}
 	}
@@ -372,6 +359,8 @@ func (set *TSet[T]) Diff(others ...*TSet[T]) (newSet *TSet[T]) {
 	newSet = NewTSet[T]()
 	set.mu.RLock()
 	defer set.mu.RUnlock()
+	// It marks whether `newSet` has been filled from the first of `others`.
+	filled := false
 	for _, other := range others {
 		if other == nil {
 			continue
@@ -380,9 +369,18 @@ func (set *TSet[T]) Diff(others ...*TSet[T]) (newSet *TSet[T]) {
 			continue
 		}
 		other.mu.RLock()
-		for k, v := range set.data {
-			if _, ok := other.data[k]; !ok {
-				newSet.data[k] = v
+		if !filled {
+			filled = true
+			for k, v := range set.data {
+				if _, ok := other.data[k]; !ok {
+					newSet.data[k] = v
+				}
+			}
+		} else {
+			// The following sets can only remove items, or else the items
+			// removed by the previous sets would be added back.
+			for k := range other.data {
+				delete(newSet.data, k)
 			}
 		}
 		other.mu.RUnlock()
@@ -396,6 +394,8 @@ func (set *TSet[T]) Intersect(others ...*TSet[T]) (newSet *TSet[T]) {
 	newSet = NewTSet[T]()
 	set.mu.RLock()
 	defer set.mu.RUnlock()
+	// It marks whether `newSet` has been filled from the first of `others`.
+	filled := false
 	for _, other := range others {
 		if other == nil {
 			continue
@@ -403,9 +403,20 @@ func (set *TSet[T]) Intersect(others ...*TSet[T]) (newSet *TSet[T]) {
 		if set != other {
 			other.mu.RLock()
 		}
-		for k, v := range set.data {
-			if _, ok := other.data[k]; ok {
-				newSet.data[k] = v
+		if !filled {
+			filled = true
+			for k, v := range set.data {
+				if _, ok := other.data[k]; ok {
+					newSet.data[k] = v
+				}
+			}
+		} else {
+			// The following sets can only remove items, or else the result
+			// would be the union of the intersections with each set.
+			for k := range newSet.data {
+				if _, ok := other.data[k]; !ok {
+					delete(newSet.data, k)
+				}
 			}
 		}
 		if set != other {
@@ -447,9 +458,7 @@ func (set *TSet[T]) Merge(others ...*TSet[T]) *TSet[T] {
 		if set != other {
 			other.mu.RLock()
 		}
-		for k, v := range other.data {
-			set.data[k] = v
-		}
+		maps.Copy(set.data, other.data)
 		if set != other {
 			other.mu.RUnlock()
 		}
