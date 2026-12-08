@@ -103,7 +103,6 @@ func (r Result) Array(field ...string) Array {
 func (r Result) MapKeyValue(key string) map[string]Value {
 	var (
 		s              string
-		m              = make(map[string]Value, len(r))
 		tempMap        = make(map[string][]any, len(r))
 		hasMultiValues bool
 	)
@@ -116,6 +115,7 @@ func (r Result) MapKeyValue(key string) map[string]Value {
 			}
 		}
 	}
+	m := make(map[string]Value, len(tempMap))
 	for k, v := range tempMap {
 		if hasMultiValues {
 			m[k] = gvar.New(v)
