@@ -494,7 +494,7 @@ func (m *Model) getRecordFields(record Record) []string {
 	if len(record) == 0 {
 		return nil
 	}
-	var fields = make([]string, 0)
+	var fields = make([]string, 0, len(record))
 	for k := range record {
 		fields = append(fields, k)
 	}
