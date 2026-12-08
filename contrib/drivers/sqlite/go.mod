@@ -4,7 +4,7 @@ go 1.25.0
 
 require (
 	github.com/glebarez/go-sqlite v1.22.0
-	github.com/gogf/gf/v2 v2.10.6
+	github.com/gogf/gf/v2 v2.10.7
 	modernc.org/sqlite v1.39.0
 )
 
