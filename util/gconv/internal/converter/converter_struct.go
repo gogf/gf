@@ -274,7 +274,6 @@ func (c *Converter) bindStructWithLoopFieldInfos(
 ) (err error) {
 	var (
 		cachedFieldInfo *structcache.CachedFieldInfo
-		fuzzLastKey     string
 		fieldValue      reflect.Value
 		paramKey        string
 		paramValue      any
@@ -309,8 +308,18 @@ func (c *Converter) bindStructWithLoopFieldInfos(
 			continue
 		}
 
-		fuzzLastKey = cachedFieldInfo.LastFuzzyKey.Load().(string)
-		if paramValue, ok = paramsMap[fuzzLastKey]; !ok {
+		// Try the key that this attribute matched last time first. It follows the rules of
+		// fuzzy matching: a key bound by another attribute in this converting is not bound
+		// again, and the empty string records that nothing matched last time, so it is not
+		// taken as a parameter key.
+		paramKey = cachedFieldInfo.LastFuzzyKey.Load().(string)
+		ok = false
+		if paramKey != "" {
+			if _, used := usedParamsKeyOrTagNameMap[paramKey]; !used {
+				paramValue, ok = paramsMap[paramKey]
+			}
+		}
+		if !ok {
 			paramKey, paramValue = fuzzyMatchingFieldName(
 				cachedFieldInfo.RemoveSymbolsFieldName, paramsMap, usedParamsKeyOrTagNameMap,
 			)
