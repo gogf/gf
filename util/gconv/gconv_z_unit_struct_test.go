@@ -217,6 +217,86 @@ func TestStructDuplicateField(t *testing.T) {
 	})
 }
 
+// TestStructFuzzyKeyCache asserts that converting the same parameters gives the same
+// result every time. Each attribute caches the key that it fuzzy-matched last time,
+// and binding the cached key must follow the rules of fuzzy matching.
+func TestStructFuzzyKeyCache(t *testing.T) {
+	// The cached key keeps binding on later conversions.
+	gtest.C(t, func(t *gtest.T) {
+		type User struct {
+			UserName string
+		}
+		for range 3 {
+			var user *User
+			t.AssertNil(gconv.Struct(map[string]any{"user_name": "john"}, &user))
+			t.Assert(user, &User{UserName: "john"})
+		}
+	})
+	// A key bound by one attribute is not bound again by another attribute whose name
+	// also matches it.
+	gtest.C(t, func(t *gtest.T) {
+		type User struct {
+			UserName  string
+			User_Name string
+		}
+		for range 3 {
+			var user *User
+			t.AssertNil(gconv.Struct(map[string]any{"user_name": "john"}, &user))
+			t.Assert(user, &User{UserName: "john"})
+		}
+	})
+	// A cached key that another attribute has bound in this converting is not bound
+	// again. User_Name caches "user_name" in the first converting, where UserName binds
+	// its own key; in the later ones UserName fuzzy-matches "user_name" first.
+	gtest.C(t, func(t *gtest.T) {
+		type User struct {
+			UserName  string
+			User_Name string
+		}
+		var user *User
+		t.AssertNil(gconv.Struct(map[string]any{"UserName": "a", "user_name": "b"}, &user))
+		t.Assert(user, &User{UserName: "a", User_Name: "b"})
+		for range 2 {
+			user = nil
+			t.AssertNil(gconv.Struct(map[string]any{"user_name": "john"}, &user))
+			t.Assert(user, &User{UserName: "john"})
+		}
+	})
+	// An attribute that matched nothing does not take the value of an empty key.
+	gtest.C(t, func(t *gtest.T) {
+		type User struct {
+			Name     string
+			Nickname string
+		}
+		for range 3 {
+			var user *User
+			t.AssertNil(gconv.Struct(map[string]any{"name": "john", "": "x"}, &user))
+			t.Assert(user, &User{Name: "john"})
+		}
+	})
+	// A key bound through the mapping is not bound again by an attribute that cached it.
+	// UserName caches "user_name" in the first converting, which has no mapping; in the
+	// later ones the mapping binds "user_name" to Alias.
+	gtest.C(t, func(t *gtest.T) {
+		type User struct {
+			Alias    string
+			UserName string
+			Age      int
+		}
+		var user *User
+		t.AssertNil(gconv.Struct(map[string]any{"user_name": "x", "age": 1}, &user))
+		t.Assert(user, &User{UserName: "x", Age: 1})
+		for range 2 {
+			user = nil
+			t.AssertNil(gconv.Struct(
+				map[string]any{"user_name": "m", "age": 1}, &user,
+				map[string]string{"user_name": "Alias"},
+			))
+			t.Assert(user, &User{Alias: "m", Age: 1})
+		}
+	})
+}
+
 func TestStructErr(t *testing.T) {
 	gtest.C(t, func(t *gtest.T) {
 		type Score struct {
