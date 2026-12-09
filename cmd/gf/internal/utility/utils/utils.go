@@ -4,8 +4,7 @@
 // If a copy of the MIT was not distributed with this file,
 // You can obtain one at https://github.com/gogf/gf.
 
-// This file provides source formatting and module path utilities for the gf CLI.
-
+// Package utils provides source formatting and module path utilities for the gf CLI.
 package utils
 
 import (
