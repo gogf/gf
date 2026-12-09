@@ -689,6 +689,14 @@ func formatWhereHolder(ctx context.Context, db DB, in formatWhereHolderInput) (n
 	return handleSliceAndStructArgsForSql(newWhere, newArgs)
 }
 
+// whereKeyCanTakePrefix reports whether the automatic table prefix applies to a where key: it
+// applies to plain field names and to keys of the form "field operator", while keys qualified with
+// a dot keep their qualifier and function expressions like "LENGTH(name)" are left to the caller.
+func whereKeyCanTakePrefix(key string) bool {
+	key = gstr.Trim(key)
+	return key != "" && !gstr.Contains(key, ".") && !gstr.ContainsAny(key, "()")
+}
+
 // formatWhereInterfaces formats `where` as []any.
 func formatWhereInterfaces(db DB, prefix string, where []any, buffer *bytes.Buffer, newArgs []any) []any {
 	if len(where) == 0 {
@@ -702,7 +710,7 @@ func formatWhereInterfaces(db DB, prefix string, where []any, buffer *bytes.Buff
 	for i := 0; i < len(where); i += 2 {
 		str = gconv.String(where[i])
 		quotedKey = db.GetCore().QuoteWord(str)
-		if prefix != "" && gregex.IsMatchString(regularFieldNameWithoutDotRegPattern, gstr.Trim(str)) {
+		if prefix != "" && whereKeyCanTakePrefix(str) {
 			quotedKey = prefix + "." + quotedKey
 		}
 		if buffer.Len() > 0 {
@@ -739,7 +747,7 @@ func formatWhereKeyValue(in formatWhereKeyValueInput) (newArgs []any) {
 	if isKeyValueCanBeOmitEmpty(in.OmitEmpty, in.Type, quotedKey, in.Value) {
 		return in.Args
 	}
-	if in.Prefix != "" && gregex.IsMatchString(regularFieldNameWithoutDotRegPattern, gstr.Trim(in.Key)) {
+	if in.Prefix != "" && whereKeyCanTakePrefix(in.Key) {
 		quotedKey = in.Prefix + "." + quotedKey
 	}
 	if in.Buffer.Len() > 0 {
