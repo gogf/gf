@@ -771,11 +771,15 @@ CREATE TABLE %s (
 
 		_, err = db.Schema(otherDb).Model(table2).Where("id", 1).Delete()
 		t.AssertNil(err)
+		// The soft delete condition of the LEFT JOIN table goes into its ON clause, so the row
+		// of the main table is kept even if its joined row is soft deleted.
 		all, err = db.Model(tableName1).As(`a`).
 			LeftJoin(tableName2+" b", `a.id=b.id`).
 			Fields(`a.id`, `b.nickname`).All()
 		t.AssertNil(err)
-		t.Assert(len(all), 0)
+		t.Assert(len(all), 1)
+		t.Assert(all[0]["id"], 1)
+		t.Assert(all[0]["nickname"].IsNil(), true)
 	})
 
 	// The variants below name tables of SQL Server schemas, db.Model("s1.t1"), which a model writes,
