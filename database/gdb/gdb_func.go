@@ -541,7 +541,7 @@ func formatWhereHolder(ctx context.Context, db DB, in formatWhereHolderInput) (n
 		)
 		// If `Prefix` is given, it checks and retrieves the table name.
 		if in.Prefix != "" {
-			hasTable, _ := db.GetCore().HasTable(in.Prefix, in.Schema)
+			hasTable, _ := db.GetCore().HasTable(in.Prefix)
 			if hasTable {
 				in.Table = in.Prefix
 			} else {
@@ -1021,8 +1021,8 @@ func genSelectCacheKey(table, group, schema, name, sql string, args ...any) stri
 }
 
 // genTableNamesCacheKey generates cache key for table names.
-func genTableNamesCacheKey(group, schema string) string {
-	return fmt.Sprintf(`%s%s@%s`, cachePrefixTableNames, group, schema)
+func genTableNamesCacheKey(group string) string {
+	return fmt.Sprintf(`%s%s`, cachePrefixTableNames, group)
 }
 
 // genSoftTimeFieldNameTypeCacheKey generates cache key for soft time field name and type.

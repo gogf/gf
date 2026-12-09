@@ -155,7 +155,11 @@ func (m *softTimeMaintainer) getSoftFieldNameAndType(
 	if cacheKeySchema == "" {
 		cacheKeySchema = m.db.GetSchema()
 	}
-	cacheKey := genSoftTimeFieldNameTypeCacheKey(cacheKeySchema, table, candidateFields)
+	// The key uses the table name as ClearTableFields receives it, without quotes, alias or
+	// schema parts, so that clearing the fields of a table also clears this metadata.
+	charL, charR := m.db.GetChars()
+	cacheKeyTable := gstr.Trim(m.db.GetTableNameForFields(table), charL+charR)
+	cacheKey := genSoftTimeFieldNameTypeCacheKey(cacheKeySchema, cacheKeyTable, candidateFields)
 
 	// Try to get from cache
 	cache := m.db.GetCore().GetInnerMemCache()

@@ -736,16 +736,19 @@ func (c *Core) writeSqlToLogger(ctx context.Context, sql *Sql) {
 }
 
 // HasTable determine whether the table name exists in the database.
-// The optional schema parameter specifies the schema to check; it defaults to
-// the schema of the connection.
-func (c *Core) HasTable(name string, schema ...string) (bool, error) {
-	tableNames, err := c.getTableNamesWithCache(schema...)
+func (c *Core) HasTable(name string) (bool, error) {
+	tables, err := c.GetTablesWithCache()
 	if err != nil {
 		return false, err
 	}
 	charL, charR := c.db.GetChars()
 	name = gstr.Trim(name, charL+charR)
-	return tableNames.has(name), nil
+	for _, table := range tables {
+		if table == name {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // GetInnerMemCache retrieves and returns the inner memory cache object.
@@ -778,35 +781,28 @@ func (c *Core) SetTableFields(ctx context.Context, table string, fields map[stri
 }
 
 // GetTablesWithCache retrieves and returns the table names of current database with cache.
-// The optional schema parameter specifies the schema to query; it defaults to
-// the schema of the connection.
-func (c *Core) GetTablesWithCache(schema ...string) ([]string, error) {
-	tableNames, err := c.getTableNamesWithCache(schema...)
-	if err != nil {
-		return nil, err
-	}
-	return slices.Clone(tableNames.names), nil
-}
-
-func (c *Core) getTableNamesWithCache(schema ...string) (*tableNamesCacheItem, error) {
-	// The key uses the resolved schema; drivers still receive the original argument,
-	// as they may resolve their own default schema name.
+func (c *Core) GetTablesWithCache() ([]string, error) {
 	var (
-		ctx        = c.db.GetCtx()
-		usedSchema = gutil.GetOrDefaultStr(c.db.GetSchema(), schema...)
-		cacheKey   = genTableNamesCacheKey(c.db.GetGroup(), usedSchema)
+		ctx           = c.db.GetCtx()
+		cacheKey      = genTableNamesCacheKey(c.db.GetGroup())
+		cacheDuration = gcache.DurationNoExpire
+		innerMemCache = c.GetInnerMemCache()
 	)
-	value, err := c.GetInnerMemCache().GetOrSetFuncLock(ctx, cacheKey, func(ctx context.Context) (any, error) {
-		tableList, err := c.db.Tables(ctx, schema...)
-		if err != nil {
-			return nil, err
-		}
-		return newTableNamesCacheItem(tableList), nil
-	}, gcache.DurationNoExpire)
+	result, err := innerMemCache.GetOrSetFuncLock(
+		ctx, cacheKey,
+		func(ctx context.Context) (any, error) {
+			tableList, err := c.db.Tables(ctx)
+			if err != nil {
+				return nil, err
+			}
+			return tableList, nil
+		}, cacheDuration,
+	)
 	if err != nil {
 		return nil, err
 	}
-	return value.Val().(*tableNamesCacheItem), nil
+	// The cached slice is copied, so that a caller changing the result cannot change the cache.
+	return slices.Clone(result.Strings()), nil
 }
 
 // IsSoftCreatedFieldName checks and returns whether given field name is an automatic-filled created time.

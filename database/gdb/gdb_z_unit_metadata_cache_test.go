@@ -23,10 +23,16 @@ type metadataFakeDB struct {
 	*Core
 	fieldTypes map[string]string
 	tables     map[string][]string
+	chars      [2]string
 }
 
 func (d *metadataFakeDB) Open(_ *ConfigNode) (*sql.DB, error) {
 	return nil, nil
+}
+
+// GetChars returns the quote characters of the fake, or none without them.
+func (d *metadataFakeDB) GetChars() (string, string) {
+	return d.chars[0], d.chars[1]
 }
 
 func (d *metadataFakeDB) TableFields(
@@ -129,24 +135,19 @@ func Test_Core_ClearTableFieldsAll_RemovesSoftTimeMetadata(t *testing.T) {
 	})
 }
 
-func Test_Core_HasTable_SchemaIsolation(t *testing.T) {
+// Test_Core_ClearTableFields_RemovesQuotedSoftTimeMetadata asserts that the soft time metadata of
+// a table whose name is quoted, as a model table expression is, is cleared by its plain name too.
+func Test_Core_ClearTableFields_RemovesQuotedSoftTimeMetadata(t *testing.T) {
 	gtest.C(t, func(t *gtest.T) {
-		db := newMetadataFakeDB(nil)
-		db.tables = map[string][]string{
-			"default": {"user"},
-			"s2":      {"order"},
-		}
-		has, err := db.GetCore().HasTable("order")
-		t.AssertNil(err)
-		t.Assert(has, false)
+		ctx := context.Background()
+		db := newMetadataFakeDB(map[string]string{"default": "datetime"})
+		db.chars = [2]string{"`", "`"}
+		db.Model("user").softTimeMaintainer().GetFieldInfo(ctx, "", "`user`", SoftTimeFieldDelete)
+		t.Assert(len(metadataCacheKeys(db, genSoftTimeFieldNameTypeCacheKeyPrefix("user"))), 1)
 
-		has, err = db.GetCore().HasTable("order", "s2")
+		err := db.GetCore().ClearTableFields(ctx, "user")
 		t.AssertNil(err)
-		t.Assert(has, true)
-
-		has, err = db.GetCore().HasTable("user", "s2")
-		t.AssertNil(err)
-		t.Assert(has, false)
+		t.Assert(len(metadataCacheKeys(db, genSoftTimeFieldNameTypeCacheKeyPrefix("user"))), 0)
 	})
 }
 
