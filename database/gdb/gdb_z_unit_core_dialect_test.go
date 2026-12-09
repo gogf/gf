@@ -263,7 +263,8 @@ func Test_Model_Count_GroupBy(t *testing.T) {
 }
 
 // Test_Model_Count_Fields asserts that models selecting several fields count rows
-// instead of emitting COUNT over those fields, which SQL rejects.
+// instead of emitting COUNT over those fields, which SQL rejects; a DISTINCT model
+// keeps the COUNT(DISTINCT f1,f2,...) form of the MySQL family.
 func Test_Model_Count_Fields(t *testing.T) {
 	var ctx = context.Background()
 	gtest.C(t, func(t *gtest.T) {
@@ -283,6 +284,14 @@ func Test_Model_Count_Fields(t *testing.T) {
 			{
 				db.Model("t").Distinct().Fields("name"),
 				`SELECT COUNT(DISTINCT "name") FROM "t"`,
+			},
+			{
+				db.Model("t").Distinct().Fields("id", "name"),
+				`SELECT COUNT(DISTINCT "id","name") FROM "t"`,
+			},
+			{
+				db.Model("t").Distinct().Fields("id,name"),
+				`SELECT COUNT(DISTINCT "id","name") FROM "t"`,
 			},
 		} {
 			sqlWithHolder, _ := c.model.getFormattedSqlAndArgs(ctx, SelectTypeCount, false)

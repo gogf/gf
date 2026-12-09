@@ -2066,3 +2066,50 @@ func Test_Issue4698(t *testing.T) {
 		t.Assert(len(result), TableSize)
 	})
 }
+
+// https://github.com/gogf/gf/issues/4340
+func Test_Issue4340(t *testing.T) {
+	table := "count_" + guid.S()
+	if _, err := db.Exec(ctx, fmt.Sprintf(`
+		CREATE TABLE %s (
+			id int NOT NULL,
+			cid int,
+			name varchar(32) NULL,
+			pay_time int,
+			PRIMARY KEY (id)
+		) ENGINE=InnoDB DEFAULT CHARSET=utf8;`, table,
+	)); err != nil {
+		gtest.AssertNil(err)
+	}
+	defer dropTable(table)
+
+	if _, err := db.Exec(ctx, fmt.Sprintf(
+		"INSERT INTO %s(id,cid,name,pay_time) VALUES (1,1,'a',10),(2,1,'a',20),(3,1,'b',30),(4,2,'a',40),(5,2,NULL,50),(6,3,NULL,60)",
+		table,
+	)); err != nil {
+		gtest.AssertNil(err)
+	}
+
+	// A grouped model counts the groups instead of failing on COUNT over several fields.
+	gtest.C(t, func(t *gtest.T) {
+		count, err := db.Model(table).Fields("cid", "name").Group("cid").Count()
+		t.AssertNil(err)
+		t.Assert(count, 3)
+	})
+	// Several fields without grouping count rows.
+	gtest.C(t, func(t *gtest.T) {
+		count, err := db.Model(table).Fields("cid", "name").Count()
+		t.AssertNil(err)
+		t.Assert(count, 6)
+	})
+	// A DISTINCT model counts distinct combinations, also with conditions.
+	gtest.C(t, func(t *gtest.T) {
+		count, err := db.Model(table).Distinct().Fields("cid", "name").Count()
+		t.AssertNil(err)
+		t.Assert(count, 3)
+
+		count, err = db.Model(table).Distinct().Fields("cid", "name").Count("cid>?", 1)
+		t.AssertNil(err)
+		t.Assert(count, 1)
+	})
+}

@@ -795,7 +795,11 @@ func (m *Model) getCountSqlAndArgs(
 ) (sqlWithHolder string, holderArgs []any) {
 	conditionWhere, conditionExtra, conditionArgs := m.formatCondition(ctx, false, true)
 	countExpression := "COUNT(1)"
-	if len(m.fields) == 1 {
+	// Several DISTINCT fields keep the COUNT(DISTINCT f1,f2,...) form: the MySQL family
+	// accepts it and counts distinct combinations, while it fails on the other drivers
+	// exactly as it did before. Without DISTINCT the multi-field form is invalid everywhere,
+	// so rows are counted instead.
+	if len(m.fields) == 1 || (len(m.fields) > 1 && m.distinct != "") {
 		countExpression = fmt.Sprintf(`COUNT(%s%s)`, m.distinct, m.getFieldsAsStr())
 	}
 	if m.rawSql != "" {
