@@ -16,7 +16,7 @@ import (
 )
 
 // Test_Model_Where_AutoPrefix asserts that the conditions of a map Where on a join query are
-// prefixed with the main table reference, including its alias and schema.
+// prefixed with the alias of the main table, or with its name without the schema parts.
 func Test_Model_Where_AutoPrefix(t *testing.T) {
 	var ctx = context.Background()
 	gtest.C(t, func(t *gtest.T) {
@@ -49,7 +49,7 @@ func Test_Model_Where_AutoPrefix(t *testing.T) {
 			LeftJoin("s.b", "s.b.id=s.a.id").
 			Where(map[string]any{"id": 1}).
 			getFormattedSqlAndArgs(ctx, SelectTypeDefault, false)
-		t.Assert(sql, `SELECT * FROM "s"."a" LEFT JOIN "s"."b" ON (s.b.id=s.a.id) WHERE "s"."a"."id"=?`)
+		t.Assert(sql, `SELECT * FROM "s"."a" LEFT JOIN "s"."b" ON (s.b.id=s.a.id) WHERE "a"."id"=?`)
 	})
 	gtest.C(t, func(t *gtest.T) {
 		db := newDialectFakeDB("id", "lang")
@@ -66,5 +66,27 @@ func Test_Model_Where_AutoPrefix(t *testing.T) {
 			Where(map[string]any{"x.id": 1}).
 			getFormattedSqlAndArgs(ctx, SelectTypeDefault, false)
 		t.Assert(sql, `SELECT * FROM "a" x LEFT JOIN "b" ON (b.id=x.id) WHERE x.id=?`)
+	})
+	// A struct condition keeps its fields, which are mapped by the table of the alias: the first
+	// lookup is the field mapping of the condition.
+	gtest.C(t, func(t *gtest.T) {
+		db := newDialectFakeDB("id", "lang")
+		type query struct{ Id int }
+		sql, _ := db.Model("a x").
+			LeftJoin("b", "b.id=x.id").
+			Where(query{Id: 1}).
+			getFormattedSqlAndArgs(ctx, SelectTypeDefault, false)
+		t.Assert(sql, `SELECT * FROM "a" x LEFT JOIN "b" ON (b.id=x.id) WHERE "x"."id"=?`)
+		t.Assert(db.lookups[0], "#a")
+	})
+	gtest.C(t, func(t *gtest.T) {
+		db := newDialectFakeDB("id", "lang")
+		type query struct{ Id int }
+		sql, _ := db.Model("s.a").
+			LeftJoin("s.b", "s.b.id=s.a.id").
+			Where(query{Id: 1}).
+			getFormattedSqlAndArgs(ctx, SelectTypeDefault, false)
+		t.Assert(sql, `SELECT * FROM "s"."a" LEFT JOIN "s"."b" ON (s.b.id=s.a.id) WHERE "a"."id"=?`)
+		t.Assert(db.lookups[0], "#a")
 	})
 }

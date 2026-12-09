@@ -434,7 +434,8 @@ func Test_Mssql_TableFields_Synonym(t *testing.T) {
 }
 
 // Test_Mssql_Model_JoinThreePartName tests that the conditions of a joined model whose table is
-// named with its database and schema are prefixed with the three-part name of the table.
+// named with its database and schema are prefixed with the last part of the name, which SQL Server
+// exposes the table by.
 func Test_Mssql_Model_JoinThreePartName(t *testing.T) {
 	var (
 		table1 = insertTableName("t_join_left")
@@ -461,8 +462,8 @@ func Test_Mssql_Model_JoinThreePartName(t *testing.T) {
 		})
 		t.AssertNil(err)
 		t.Assert(insertUnquote(sqlStr), fmt.Sprintf(
-			"SELECT %s.NAME,%s.NICKNAME FROM %s.dbo.%s LEFT JOIN %s.dbo.%s ON (%s.ID=%s.ID) WHERE %s.dbo.%s.id=2",
-			table1, table2, TestSchema, table1, TestSchema, table2, table1, table2, TestSchema, table1,
+			"SELECT %s.NAME,%s.NICKNAME FROM %s.dbo.%s LEFT JOIN %s.dbo.%s ON (%s.ID=%s.ID) WHERE %s.id=2",
+			table1, table2, TestSchema, table1, TestSchema, table2, table1, table2, table1,
 		))
 
 		all, err := model(ctx).All()

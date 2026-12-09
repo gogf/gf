@@ -838,11 +838,17 @@ func (m *Model) getHolderAndArgsAsSubModel(ctx context.Context) (holder string, 
 }
 
 // getAutoPrefix returns the column prefix automatically added to the where conditions of a join
-// query, which is the prefix of the main table reference.
+// query: the alias of the main table reference, or its name without the schema parts, as a column
+// cannot be referenced with a qualified name in every database.
 func (m *Model) getAutoPrefix() string {
 	if len(m.tableRefs) > 0 {
-		if prefix := m.tableRefs[0].prefix; prefix != "" {
-			return m.QuoteWord(prefix)
+		if ref := m.tableRefs[0]; ref.prefix != "" {
+			if ref.alias {
+				return m.QuoteWord(ref.prefix)
+			}
+			if table := m.db.GetCore().guessPrimaryTableName(ref.table); table != "" {
+				return m.QuoteWord(table)
+			}
 		}
 	}
 	if gstr.Contains(m.tables, " JOIN ") {
