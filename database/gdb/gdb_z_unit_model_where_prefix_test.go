@@ -89,4 +89,15 @@ func Test_Model_Where_AutoPrefix(t *testing.T) {
 		t.Assert(sql, `SELECT * FROM "s"."a" LEFT JOIN "s"."b" ON (s.b.id=s.a.id) WHERE "a"."id"=?`)
 		t.Assert(db.lookups[0], "#a")
 	})
+	// SQL Server quotes identifiers with brackets; a qualified main table keeps a single table
+	// part in the condition prefix there too.
+	gtest.C(t, func(t *gtest.T) {
+		db := newDialectFakeDB("id", "lang")
+		db.chars = &[2]string{"[", "]"}
+		sql, _ := db.Model("s.a").
+			LeftJoin("s.b", "s.b.id=s.a.id").
+			Where(map[string]any{"id": 1}).
+			getFormattedSqlAndArgs(ctx, SelectTypeDefault, false)
+		t.Assert(sql, `SELECT * FROM [s].[a] LEFT JOIN [s].[b] ON (s.b.id=s.a.id) WHERE [a].[id]=?`)
+	})
 }
