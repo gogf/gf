@@ -121,12 +121,13 @@ func copyRecursive(original, cpy reflect.Value) {
 		if original.IsNil() {
 			return
 		}
-		cpy.Set(reflect.MakeMap(original.Type()))
-		for _, key := range original.MapKeys() {
-			originalValue := original.MapIndex(key)
+		cpy.Set(reflect.MakeMapWithSize(original.Type(), original.Len()))
+		mapIter := original.MapRange()
+		for mapIter.Next() {
+			originalValue := mapIter.Value()
 			copyValue := reflect.New(originalValue.Type()).Elem()
 			copyRecursive(originalValue, copyValue)
-			copyKey := Copy(key.Interface())
+			copyKey := Copy(mapIter.Key().Interface())
 			cpy.SetMapIndex(reflect.ValueOf(copyKey), copyValue)
 		}
 

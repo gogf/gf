@@ -199,7 +199,7 @@ func (c *Converter) SliceStr(anyInput any, option ...SliceOption) ([]string, err
 			length = originValueAndKind.OriginValue.Len()
 			slice  = make([]string, length)
 		)
-		for i := 0; i < length; i++ {
+		for i := range length {
 			s, err = c.String(originValueAndKind.OriginValue.Index(i).Interface())
 			if err != nil && !sliceOption.ContinueOnError {
 				return nil, err

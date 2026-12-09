@@ -80,11 +80,10 @@ func (c *Converter) MapToMap(
 		}
 	}()
 	var (
-		paramsKeys       = paramsRv.MapKeys()
 		pointerKeyType   = pointerRv.Type().Key()
 		pointerValueType = pointerRv.Type().Elem()
 		pointerValueKind = pointerValueType.Kind()
-		dataMap          = reflect.MakeMapWithSize(pointerRv.Type(), len(paramsKeys))
+		dataMap          = reflect.MakeMapWithSize(pointerRv.Type(), paramsRv.Len())
 		mapOption        = c.getMapOption(option...)
 		convertOption    = ConvertOption{
 			StructOption: StructOption{ContinueOnError: mapOption.ContinueOnError},
@@ -96,12 +95,17 @@ func (c *Converter) MapToMap(
 	if pointerValueKind == reflect.Pointer {
 		pointerValueKind = pointerValueType.Elem().Kind()
 	}
-	for _, key := range paramsKeys {
-		mapValue := reflect.New(pointerValueType).Elem()
+	iterator := paramsRv.MapRange()
+	for iterator.Next() {
+		var (
+			key         = iterator.Key()
+			sourceValue = iterator.Value()
+			mapValue    = reflect.New(pointerValueType).Elem()
+		)
 		switch pointerValueKind {
 		case reflect.Map:
 			// For nested map types, recursively call MapToMap.
-			if err = c.MapToMap(paramsRv.MapIndex(key).Interface(), mapValue.Addr().Interface(), mapping, option...); err != nil {
+			if err = c.MapToMap(sourceValue.Interface(), mapValue.Addr().Interface(), mapping, option...); err != nil {
 				return err
 			}
 		case reflect.Struct:
@@ -110,13 +114,13 @@ func (c *Converter) MapToMap(
 				PriorityTag:       "",
 				ContinueOnError:   mapOption.ContinueOnError,
 			}
-			if err = c.Struct(paramsRv.MapIndex(key).Interface(), mapValue, structOption); err != nil {
+			if err = c.Struct(sourceValue.Interface(), mapValue, structOption); err != nil {
 				return err
 			}
 		default:
 			convertResult, err := c.doConvert(
 				doConvertInput{
-					FromValue:  paramsRv.MapIndex(key).Interface(),
+					FromValue:  sourceValue.Interface(),
 					ToTypeName: pointerValueType.String(),
 					ReferValue: mapValue,
 				},

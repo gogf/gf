@@ -28,20 +28,15 @@ package common
 
 import (
 	"os"
+
+	"github.com/gogf/gf/cmd/gf/v2/internal/utility/utils"
 )
 
 // IsInteractiveTerminal reports whether the provided file looks like an
 // interactive terminal. Returning false also covers nil files, pipes and
 // regular files used by tests.
 func IsInteractiveTerminal(file *os.File) bool {
-	if file == nil {
-		return false
-	}
-	info, err := file.Stat()
-	if err != nil {
-		return false
-	}
-	return info.Mode()&os.ModeCharDevice != 0
+	return utils.IsInteractiveTerminal(file)
 }
 
 // SelectableEntry describes one candidate row for interactive selection.

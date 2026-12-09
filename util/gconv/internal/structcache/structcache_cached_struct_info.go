@@ -141,7 +141,7 @@ func (csi *CachedStructInfo) genFieldConvertFunc(fieldType reflect.Type) (conver
 	if convertFunc == nil {
 		return nil
 	}
-	for i := 0; i < ptr; i++ {
+	for range ptr {
 		// If it is a pointer type, it needs to be packaged
 		convertFunc = genPtrConvertFunc(convertFunc)
 	}
@@ -159,9 +159,9 @@ func (csi *CachedStructInfo) genPriorityTagAndFieldName(
 			// Example:
 			// orm:"id, priority"
 			// orm:"name, with:uid=id"
-			tagValueItems := strings.Split(value, ",")
+			tagName, _, _ := strings.Cut(value, ",")
 			// json:",omitempty"
-			trimmedTagName := strings.TrimSpace(tagValueItems[0])
+			trimmedTagName := strings.TrimSpace(tagName)
 			if trimmedTagName != "" {
 				priorityTagAndFieldName = append(priorityTagAndFieldName, trimmedTagName)
 				break

@@ -231,6 +231,7 @@ func (r *Request) doGetRequestStruct(pointer any, mapping ...map[string]string) 
 		}
 	}
 
+	r.removeNonFileValues(data, pointer)
 	return data, gconv.Struct(data, pointer, mapping...)
 }
 
@@ -273,6 +274,55 @@ func (r *Request) mergeUploadFiles(data map[string]any, pointer any) error {
 		data[key] = reflect.ValueOf(files).Convert(fieldType).Interface()
 	}
 	return nil
+}
+
+// removeNonFileValues removes the request parameters that cannot be converted to the struct
+// fields of file type, for example an empty string posted with the same name of a file field.
+// Such values are not uploading files, so the fields are kept empty for the following
+// validation, instead of failing the struct converting with a panic, see issue #4193.
+func (r *Request) removeNonFileValues(data map[string]any, pointer any) {
+	var fields []gstructs.Field
+	if r.isServeHandlerReqStruct(pointer) {
+		// The registered fields are precomputed at handler registering, which avoids
+		// the reflection of the struct fields for most requests.
+		fields = r.reqStructFields()
+	} else {
+		var err error
+		fields, err = gstructs.Fields(gstructs.FieldsInput{
+			Pointer:         pointer,
+			RecursiveOption: gstructs.RecursiveOptionEmbedded,
+		})
+		if err != nil {
+			// The `pointer` is not a struct, which has no file field to handle.
+			return
+		}
+	}
+	for _, field := range fields {
+		if !isFileType(field.Field.Type) {
+			continue
+		}
+		foundKey, foundValue := gutil.MapPossibleItemByKey(data, field.TagPriorityName())
+		if foundKey == "" {
+			continue
+		}
+		switch foundValue.(type) {
+		case *UploadFile, UploadFiles:
+		default:
+			delete(data, foundKey)
+		}
+	}
+}
+
+// isServeHandlerReqStruct checks whether the given pointer is the request struct of the
+// serving handler, whose fields are precomputed at handler registering.
+func (r *Request) isServeHandlerReqStruct(pointer any) bool {
+	if r.serveHandler == nil || r.serveHandler.Handler == nil {
+		return false
+	}
+	funcType := r.serveHandler.Handler.Info.Type
+	return funcType != nil &&
+		funcType.NumIn() == 2 &&
+		reflect.TypeOf(pointer) == funcType.In(1)
 }
 
 // mergeDefaultStructValue merges the request parameters with default values from struct tag definition.

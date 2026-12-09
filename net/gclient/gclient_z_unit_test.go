@@ -591,6 +591,29 @@ func TestLoadKeyCrt(t *testing.T) {
 	})
 }
 
+func TestClient_SetTLSKeyCrt_KeepsVerificationSetting(t *testing.T) {
+	var (
+		crtFile = gfile.Dir(gdebug.CallerFilePath()) + gfile.Separator + "testdata/server.crt"
+		keyFile = gfile.Dir(gdebug.CallerFilePath()) + gfile.Separator + "testdata/server.key"
+	)
+	gtest.C(t, func(t *gtest.T) {
+		client := gclient.New()
+		transport := client.Transport.(*http.Transport)
+		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: false}
+
+		t.AssertNil(client.SetTLSKeyCrt(crtFile, keyFile))
+		t.Assert(client.Transport.(*http.Transport).TLSClientConfig.InsecureSkipVerify, false)
+	})
+	gtest.C(t, func(t *gtest.T) {
+		client := gclient.New()
+		transport := client.Transport.(*http.Transport)
+		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
+
+		t.AssertNil(client.SetTLSKeyCrt(crtFile, keyFile))
+		t.Assert(client.Transport.(*http.Transport).TLSClientConfig.InsecureSkipVerify, true)
+	})
+}
+
 func TestClient_DoRequest(t *testing.T) {
 	s := g.Server(guid.S())
 	s.BindHandler("/hello", func(r *ghttp.Request) {
