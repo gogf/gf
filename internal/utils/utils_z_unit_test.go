@@ -7,8 +7,10 @@
 package utils_test
 
 import (
+	"fmt"
 	"io"
 	"reflect"
+	"strings"
 	"testing"
 	"unsafe"
 
@@ -76,6 +78,48 @@ func Test_RemoveSymbols(t *testing.T) {
 		t.Assert(utils.RemoveSymbols(`a😀b`), `a😀b`)
 		// Invalid UTF-8 bytes are decoded as utf8.RuneError and kept.
 		t.Assert(utils.RemoveSymbols("a\xffb\xfe"), "a�b�")
+	})
+}
+
+func Test_EqualFoldWithoutChars(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		t.Assert(utils.EqualFoldWithoutChars(`UserName`, `user_name`), true)
+		t.Assert(utils.EqualFoldWithoutChars(`-a-b._a c1!@#`, `ABAC1`), true)
+		t.Assert(utils.EqualFoldWithoutChars(`我_是-帅哥`, `我是帅哥`), true)
+		t.Assert(utils.EqualFoldWithoutChars(``, ``), true)
+		t.Assert(utils.EqualFoldWithoutChars(``, `_-. `), true)
+		t.Assert(utils.EqualFoldWithoutChars(`user_name`, `user_names`), false)
+		t.Assert(utils.EqualFoldWithoutChars(`user_names`, `user_name`), false)
+		t.Assert(utils.EqualFoldWithoutChars(`user_id`, `user_ip`), false)
+		t.Assert(utils.EqualFoldWithoutChars(`a`, ``), false)
+		// Non-ASCII runes follow simple Unicode case-folding, as strings.EqualFold does.
+		t.Assert(utils.EqualFoldWithoutChars("K", `k`), true) // Kelvin sign.
+		t.Assert(utils.EqualFoldWithoutChars(`Σ`, `ς`), true)
+		t.Assert(utils.EqualFoldWithoutChars(`ß`, `ẞ`), true)
+		t.Assert(utils.EqualFoldWithoutChars(`Σ`, `s`), false)
+		// Invalid UTF-8 bytes are compared as utf8.RuneError, which RemoveSymbols keeps.
+		t.Assert(utils.EqualFoldWithoutChars("a\xffb", "A�B"), true)
+	})
+	// It agrees with comparing the symbol-removed strings by strings.EqualFold.
+	gtest.C(t, func(t *gtest.T) {
+		var (
+			samples = []string{
+				``, `_`, `a`, `A`, `ab`, `a_b`, `A-B`, `a.b `, `ba`,
+				`user_name`, `UserName`, `USERNAME`, `user_name_1`, `UserName1`,
+				"K", `k`, `K`, `Σ`, `σ`, `ς`, `ß`, `ẞ`, `ss`,
+				`我`, `我_是`, `我是`, "a\xffb", "a�b", `😀`, `_😀_`,
+			}
+			mismatches []string
+		)
+		for _, s1 := range samples {
+			for _, s2 := range samples {
+				expect := strings.EqualFold(utils.RemoveSymbols(s1), utils.RemoveSymbols(s2))
+				if utils.EqualFoldWithoutChars(s1, s2) != expect {
+					mismatches = append(mismatches, fmt.Sprintf("%q vs %q", s1, s2))
+				}
+			}
+		}
+		t.Assert(strings.Join(mismatches, "; "), "")
 	})
 }
 

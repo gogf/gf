@@ -123,6 +123,7 @@ func (m *localMetricManager) GetMetricOptionForRequestDurationByMap(attrMap gmet
 		Attributes: attrMap.Pick(
 			metricAttrKeyServerAddress,
 			metricAttrKeyServerPort,
+			metricAttrKeyHttpRoute,
 		),
 	}
 }

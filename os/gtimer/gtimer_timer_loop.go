@@ -36,13 +36,11 @@ func (t *Timer) loop() {
 
 // proceed function proceeds the timer job checking and running logic.
 func (t *Timer) proceed(currentTimerTicks int64) {
-	var value any
 	for {
-		value = t.queue.Pop()
-		if value == nil {
+		entry, ok := t.queue.Pop()
+		if !ok {
 			break
 		}
-		entry := value.(*Entry)
 		// It checks if it meets the ticks' requirement.
 		if jobNextTicks := entry.nextTicks.Val(); currentTimerTicks < jobNextTicks {
 			// It pushes the job back if current ticks does not meet its running ticks requirement.
