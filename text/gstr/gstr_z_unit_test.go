@@ -9,6 +9,7 @@
 package gstr_test
 
 import (
+	"math"
 	"testing"
 
 	"github.com/gogf/gf/v2/test/gtest"
@@ -176,6 +177,30 @@ func Test_NumberFormat(t *testing.T) {
 		t.Assert(gstr.NumberFormat(1234567.8910, 2, "#", "/"), "1/234/567#89")
 		t.Assert(gstr.NumberFormat(-1234567.8910, 2, "#", "/"), "-1/234/567#89")
 	})
+	// A half is rounded away from zero, as PHP number_format does.
+	gtest.C(t, func(t *gtest.T) {
+		t.Assert(gstr.NumberFormat(0.5, 0, ".", ","), "1")
+		t.Assert(gstr.NumberFormat(2.5, 0, ".", ","), "3")
+		t.Assert(gstr.NumberFormat(-2.5, 0, ".", ","), "-3")
+		t.Assert(gstr.NumberFormat(0.125, 2, ".", ","), "0.13")
+		t.Assert(gstr.NumberFormat(1234.5, 0, ".", ","), "1,235")
+		t.Assert(gstr.NumberFormat(1234.4, 0, ".", ","), "1,234")
+		t.Assert(gstr.NumberFormat(0, 2, ".", ","), "0.00")
+		// The sign is dropped when the number is rounded to zero.
+		t.Assert(gstr.NumberFormat(-0.001, 2, ".", ","), "0.00")
+		t.Assert(gstr.NumberFormat(-0.4, 0, ".", ","), "0")
+		t.Assert(gstr.NumberFormat(math.Copysign(0, -1), 2, ".", ","), "0.00")
+		t.Assert(gstr.NumberFormat(math.Copysign(0, -1), 0, ".", ","), "0")
+	})
+	// Rounding is exact for numbers that do not fit float64 once scaled.
+	gtest.C(t, func(t *gtest.T) {
+		t.Assert(gstr.NumberFormat(9007199254740990, 2, ".", ","), "9,007,199,254,740,990.00")
+		t.Assert(gstr.NumberFormat(35184372088832.0234375, 2, ".", ","), "35,184,372,088,832.02")
+		t.Assert(gstr.NumberFormat(1.005, 2, ".", ","), "1.01")
+		t.Assert(gstr.NumberFormat(999.995, 2, ".", ","), "1,000.00")
+		t.Assert(gstr.NumberFormat(-99.5, 0, ".", ","), "-100")
+		t.Assert(gstr.NumberFormat(1e21, 1, ".", ""), "1000000000000000000000.0")
+	})
 }
 
 func Test_ChunkSplit(t *testing.T) {
@@ -183,6 +208,11 @@ func Test_ChunkSplit(t *testing.T) {
 		t.Assert(gstr.ChunkSplit("1234", 1, "#"), "1#2#3#4#")
 		t.Assert(gstr.ChunkSplit("我爱123", 1, "#"), "我#爱#1#2#3#")
 		t.Assert(gstr.ChunkSplit("1234", 1, ""), "1\r\n2\r\n3\r\n4\r\n")
+	})
+	// Non-positive chunkLen.
+	gtest.C(t, func(t *gtest.T) {
+		t.Assert(gstr.ChunkSplit("1234", -1, "#"), "1234#")
+		t.Assert(gstr.ChunkSplit("1234", 0, "#"), "1234#")
 	})
 }
 
@@ -257,6 +287,12 @@ func Test_Str(t *testing.T) {
 		t.Assert(gstr.Str("name@example.com", ""), "")
 		t.Assert(gstr.Str("name@example.com", "z"), "")
 	})
+	// The `needle` of multiple bytes is included as a whole.
+	gtest.C(t, func(t *gtest.T) {
+		t.Assert(gstr.Str("name@example.com", "@ex"), "@example.com")
+		t.Assert(gstr.Str("name@example.com", ".com"), ".com")
+		t.Assert(gstr.Str("我爱GoFrame", "爱"), "爱GoFrame")
+	})
 }
 
 func Test_StrEx(t *testing.T) {
@@ -264,6 +300,11 @@ func Test_StrEx(t *testing.T) {
 		t.Assert(gstr.StrEx("name@example.com", "@"), "example.com")
 		t.Assert(gstr.StrEx("name@example.com", ""), "")
 		t.Assert(gstr.StrEx("name@example.com", "z"), "")
+	})
+	gtest.C(t, func(t *gtest.T) {
+		t.Assert(gstr.StrEx("name@example.com", "@ex"), "ample.com")
+		t.Assert(gstr.StrEx("name@example.com", ".com"), "")
+		t.Assert(gstr.StrEx("我爱GoFrame", "爱"), "GoFrame")
 	})
 }
 

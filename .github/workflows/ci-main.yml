@@ -35,6 +35,9 @@ concurrency:
   group: '${{ github.workflow }} @ ${{ github.event.pull_request.head.label || github.head_ref || github.ref }}'
   cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
 
+permissions:
+  contents: read
+
 env:
   TZ: "Asia/Shanghai"
   # for unit testing cases of some components that only execute on the latest go version.
@@ -67,10 +70,10 @@ jobs:
       run:  sudo ln -sf /usr/share/zoneinfo/Asia/Shanghai /etc/localtime
 
     - name: Checkout Repository
-      uses: actions/checkout@v7
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
     - name: Setup tmate Session
-      uses: mxschmitt/action-tmate@v3
+      uses: mxschmitt/action-tmate@35b54afac29c97fb54faba5b513f8fbd1882f113 # v3
       if: ${{ github.event_name == 'workflow_dispatch' && inputs.debug }}
       with:
         detached: true
@@ -115,8 +118,10 @@ jobs:
             ;;
           core)
             # `cmd/gf` belongs to this group and its tests hit real mysql, mariadb and
-            # postgres instances on every Go version, while the contrib backends below
-            # are only exercised on the latest one (see ci-main.sh).
+            # postgres instances. It requires go 1.26, so it is skipped on the older
+            # matrix entries (see ci-main.sh), but the services are cheap to start and
+            # keep the step free of version assumptions. The contrib backends below are
+            # only exercised on the latest one.
             services="mysql mariadb postgres"
             if [ "${{ matrix.go-version }}" = "$LATEST_GO_VERSION" ]; then
               services="mysql mariadb postgres etcd redis polaris zookeeper"
@@ -169,7 +174,7 @@ jobs:
         exit 1
       
     - name: Setup Golang ${{ matrix.go-version }}
-      uses: actions/setup-go@v7
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
       with:
         go-version: ${{ matrix.go-version }}
         # Cache is managed manually below: setup-go keys a single cache entry on all
@@ -183,7 +188,7 @@ jobs:
 
     - name: Restore Go module cache
       id: mod-cache
-      uses: actions/cache/restore@v6
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
       with:
         path: ~/go/pkg/mod
         key: ${{ runner.os }}-go-mod-main-${{ matrix.group == '386' && 'core' || matrix.group }}-${{ hashFiles('**/go.sum') }}
@@ -192,7 +197,7 @@ jobs:
 
     - name: Restore Go build cache
       id: build-cache
-      uses: actions/cache/restore@v6
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
       with:
         path: ~/.cache/go-build
         key: ${{ runner.os }}-go-build-main-${{ matrix.go-version }}-${{ matrix.group }}-${{ steps.cache-month.outputs.month }}
@@ -200,7 +205,7 @@ jobs:
           ${{ runner.os }}-go-build-main-${{ matrix.go-version }}-${{ matrix.group }}-
 
     - name: Install Protoc
-      uses: arduino/setup-protoc@v3
+      uses: arduino/setup-protoc@c65c819552d16ad3c9b72d9dfd5ba5237b9c906b # v3
       with:
         version: "31.x"
         repo-token: ${{ secrets.GITHUB_TOKEN }}
@@ -228,14 +233,14 @@ jobs:
 
     - name: Save Go module cache
       if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' && matrix.go-version == env.LATEST_GO_VERSION && matrix.group != '386' && steps.mod-cache.outputs.cache-hit != 'true' }}
-      uses: actions/cache/save@v6
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
       with:
         path: ~/go/pkg/mod
         key: ${{ steps.mod-cache.outputs.cache-primary-key }}
 
     - name: Save Go build cache
       if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.build-cache.outputs.cache-hit != 'true' }}
-      uses: actions/cache/save@v6
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
       with:
         path: ~/.cache/go-build
         key: ${{ steps.build-cache.outputs.cache-primary-key }}
@@ -250,7 +255,7 @@ jobs:
         bash .github/workflows/scripts/docker-services.sh clean || true
 
     - name: Report Coverage
-      uses: codecov/codecov-action@v7
+      uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7
       # Reports on master and on pull requests, on the latest go version only. The flag
       # carries both dimensions, `go-<version>-<group>`, and .codecov.yml waits for all
       # of them before publishing statuses.
