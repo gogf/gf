@@ -910,6 +910,36 @@ const (
 	fieldTypeTimestampz = "timestamptz"
 	fieldTypeJson       = "json"
 	fieldTypeJsonb      = "jsonb"
+
+	// PostgreSQL specific types.
+	fieldTypeInt2            = "int2"
+	fieldTypeInt4            = "int4"
+	fieldTypeInteger         = "integer"
+	fieldTypeInt8            = "int8"
+	fieldTypeFloat4          = "float4"
+	fieldTypeFloat8          = "float8"
+	fieldTypeDoublePrecision = "double precision"
+	fieldTypeBoolean         = "boolean"
+
+	// Oracle specific types.
+	fieldTypeNumber = "number"
+
+	// MSSQL specific types.
+	fieldTypeDatetime2      = "datetime2"
+	fieldTypeDatetimeOffset = "datetimeoffset"
+	fieldTypeSmalldatetime  = "smalldatetime"
+
+	// Generic field type keywords used for fallback local type detection.
+	fieldTypeText      = "text"
+	fieldTypeChar      = "char"
+	fieldTypeCharacter = "character"
+	fieldTypeClob      = "clob"
+	fieldTypeNtext     = "ntext"
+	fieldTypeXml       = "xml"
+	fieldTypeString    = "string"
+	fieldTypeBytea     = "bytea"
+	fieldTypeImage     = "image"
+	fieldTypeRaw       = "raw"
 )
 
 // modifierUnsigned is a field type modifier, like `int(10) unsigned`.
