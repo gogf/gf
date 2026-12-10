@@ -8,7 +8,9 @@
 package gmeta
 
 import (
+	"maps"
 	"reflect"
+	"sync"
 
 	"github.com/gogf/gf/v2/container/gvar"
 	"github.com/gogf/gf/v2/os/gstructs"
@@ -23,8 +25,63 @@ const metaAttributeName = "Meta"
 // metaType holds the reflection. Type of Meta, used for efficient type comparison.
 var metaType = reflect.TypeOf(Meta{})
 
+// cachedData caches the parsed metadata by type, as metadata is defined by struct tags
+// and does not change at runtime.
+var cachedData sync.Map // map[reflect.Type]map[string]string
+
 // Data retrieves and returns all metadata from `object`.
 func Data(object any) map[string]string {
+	return maps.Clone(data(object))
+}
+
+// Get retrieves and returns specified metadata by `key` from `object`.
+func Get(object any, key string) *gvar.Var {
+	v, ok := data(object)[key]
+	if !ok {
+		return nil
+	}
+	return gvar.New(v)
+}
+
+// data returns the metadata of `object` from cache, parsing and caching it on first use.
+// The returned map is shared, so it must not be modified.
+func data(object any) map[string]string {
+	cacheKey := dataCacheKey(object)
+	if cacheKey == nil {
+		return parseData(object)
+	}
+	if v, ok := cachedData.Load(cacheKey); ok {
+		return v.(map[string]string)
+	}
+	metadata := parseData(object)
+	cachedData.Store(cacheKey, metadata)
+	return metadata
+}
+
+// dataCacheKey returns the type that determines the metadata of `object`,
+// or nil if the result should not be cached.
+func dataCacheKey(object any) reflect.Type {
+	switch v := object.(type) {
+	case reflect.Type:
+		for v.Kind() == reflect.Pointer {
+			v = v.Elem()
+		}
+		if v.Kind() == reflect.Struct {
+			return v
+		}
+		return nil
+	case reflect.Value:
+		if v.IsValid() {
+			return v.Type()
+		}
+		return nil
+	default:
+		return reflect.TypeOf(object)
+	}
+}
+
+// parseData parses and returns all metadata from `object`.
+func parseData(object any) map[string]string {
 	reflectType, err := gstructs.StructType(object)
 	if err != nil {
 		return nil
@@ -35,13 +92,4 @@ func Data(object any) map[string]string {
 		}
 	}
 	return map[string]string{}
-}
-
-// Get retrieves and returns specified metadata by `key` from `object`.
-func Get(object any, key string) *gvar.Var {
-	v, ok := Data(object)[key]
-	if !ok {
-		return nil
-	}
-	return gvar.New(v)
 }
