@@ -25,7 +25,9 @@ func Benchmark_MapToMap(b *testing.B) {
 	b.Run("Single", func(b *testing.B) {
 		for i := 0; i < b.N; i++ {
 			var dst map[string]int
-			_ = MapToMap(mapToMapSource, &dst)
+			if err := MapToMap(mapToMapSource, &dst); err != nil {
+				b.Fatal(err)
+			}
 			mapToMapResult = dst
 		}
 	})
@@ -33,7 +35,9 @@ func Benchmark_MapToMap(b *testing.B) {
 		b.RunParallel(func(pb *testing.PB) {
 			var dst map[string]int
 			for pb.Next() {
-				_ = MapToMap(mapToMapSource, &dst)
+				if err := MapToMap(mapToMapSource, &dst); err != nil {
+					b.Fatal(err)
+				}
 			}
 			runtime.KeepAlive(dst)
 		})
@@ -53,7 +57,9 @@ func Benchmark_MapToMap_StringInt(b *testing.B) {
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
 		var dst map[string]any
-		_ = MapToMap(params, &dst)
+		if err := MapToMap(params, &dst); err != nil {
+			b.Fatal(err)
+		}
 		mapToMapResultAny = dst
 	}
 }
