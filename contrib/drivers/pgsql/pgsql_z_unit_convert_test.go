@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/gogf/gf/v2/database/gdb"
+	"github.com/gogf/gf/v2/os/gtime"
 	"github.com/gogf/gf/v2/test/gtest"
 
 	"github.com/gogf/gf/contrib/drivers/pgsql/v2"
@@ -423,6 +424,54 @@ func Test_ConvertValueForLocal(t *testing.T) {
 		t.Assert(ok, true)
 		t.Assert(len(resultBytes), len(input))
 		t.Assert(resultBytes, input)
+	})
+}
+
+// Test_ConvertValueForLocal_ZonelessTimestamp covers issue 4578.
+// lib/pq scans timestamp without time zone at offset 0. A configured Timezone
+// has to be applied to that wall clock. timestamptz and an unset Timezone stay
+// on the scanned instant. A civil time the zone skips is not invented.
+func Test_ConvertValueForLocal_ZonelessTimestamp(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		db, err := gdb.New(gdb.ConfigNode{
+			Type:     "pgsql",
+			Timezone: "Asia/Shanghai",
+		})
+		t.AssertNil(err)
+		wall := time.Date(2026, 12, 8, 12, 0, 0, 0, time.FixedZone("", 0))
+		for _, fieldType := range []string{"timestamp", "timestamp(6)", "timestamp without time zone"} {
+			got, err := db.ConvertValueForLocal(context.Background(), fieldType, wall)
+			t.AssertNil(err)
+			gt, ok := got.(*gtime.Time)
+			t.Assert(ok, true)
+			loc, err := time.LoadLocation("Asia/Shanghai")
+			t.AssertNil(err)
+			want := time.Date(2026, 12, 8, 12, 0, 0, 0, loc)
+			t.Assert(gt.Unix(), want.Unix())
+			t.Assert(gt.Hour(), 12)
+			t.Assert(gt.Location().String(), "Asia/Shanghai")
+		}
+
+		zoned := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+		got, err := db.ConvertValueForLocal(context.Background(), "timestamptz", zoned)
+		t.AssertNil(err)
+		t.Assert(got.(*gtime.Time).Unix(), zoned.Unix())
+
+		plain, err := gdb.New(gdb.ConfigNode{Type: "pgsql"})
+		t.AssertNil(err)
+		got, err = plain.ConvertValueForLocal(context.Background(), "timestamp", wall)
+		t.AssertNil(err)
+		t.Assert(got.(*gtime.Time).Unix(), wall.Unix())
+
+		ny, err := gdb.New(gdb.ConfigNode{
+			Type:     "pgsql",
+			Timezone: "America/New_York",
+		})
+		t.AssertNil(err)
+		gap := time.Date(2026, 3, 8, 2, 30, 0, 0, time.FixedZone("", 0))
+		got, err = ny.ConvertValueForLocal(context.Background(), "timestamp", gap)
+		t.AssertNil(err)
+		t.Assert(got.(*gtime.Time).Unix(), gap.Unix())
 	})
 }
 
