@@ -4,6 +4,9 @@
 // If a copy of the MIT was not distributed with this file,
 // You can obtain one at https://github.com/gogf/gf.
 
+// This file tests the converting of record data with table field metadata: one record looks
+// up the table fields once, however many fields it has.
+
 package gdb
 
 import (
