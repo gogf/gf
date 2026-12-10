@@ -217,12 +217,7 @@ func (oai *OpenApiV3) structToSchema(object any) (*Schema, error) {
 				}
 
 				if value, ok := strings.CutPrefix(rule, validationRuleKeyForMaxLength); ok {
-					maxlength := gconv.Uint64(value)
-					if ref.Value.Type == TypeArray {
-						ref.Value.MaxItems = &maxlength
-					} else {
-						ref.Value.MaxLength = &maxlength
-					}
+					setLengthRuleMax(ref.Value, gconv.Uint64(value))
 				}
 
 				if value, ok := strings.CutPrefix(rule, validationRuleKeyForMin); ok {
@@ -233,26 +228,14 @@ func (oai *OpenApiV3) structToSchema(object any) (*Schema, error) {
 				}
 
 				if value, ok := strings.CutPrefix(rule, validationRuleKeyForMinLength); ok {
-					minlength := gconv.Uint64(value)
-					if ref.Value.Type == TypeArray {
-						ref.Value.MinItems = minlength
-					} else {
-						ref.Value.MinLength = minlength
-					}
+					setLengthRuleMin(ref.Value, gconv.Uint64(value))
 				}
 
 				if value, ok := strings.CutPrefix(rule, validationRuleKeyForLength); ok {
 					lengthRule := gstr.Split(value, ",")
 					if len(lengthRule) == 2 {
-						minlength := gconv.Uint64(lengthRule[0])
-						maxlength := gconv.Uint64(lengthRule[1])
-						if ref.Value.Type == TypeArray {
-							ref.Value.MinItems = minlength
-							ref.Value.MaxItems = &maxlength
-						} else {
-							ref.Value.MinLength = minlength
-							ref.Value.MaxLength = &maxlength
-						}
+						setLengthRuleMin(ref.Value, gconv.Uint64(lengthRule[0]))
+						setLengthRuleMax(ref.Value, gconv.Uint64(lengthRule[1]))
 					}
 				}
 
@@ -279,6 +262,37 @@ func (oai *OpenApiV3) structToSchema(object any) (*Schema, error) {
 	}
 
 	return schema, nil
+}
+
+// setLengthRuleMin writes the lower bound of a `length` or `min-length` rule into the
+// keyword that applies to the type of `schema`.
+//
+// gvalid counts the elements of an array or a map and the characters of anything else,
+// while JSON Schema applies `minItems` only to an array, `minProperties` only to an
+// object and `minLength` only to a string. A map is documented as an object with
+// `additionalProperties`, and `[]byte` is documented as a string.
+func setLengthRuleMin(schema *Schema, bound uint64) {
+	switch {
+	case schema.Type == TypeArray:
+		schema.MinItems = bound
+	case schema.AdditionalProperties != nil:
+		schema.MinProps = bound
+	default:
+		schema.MinLength = bound
+	}
+}
+
+// setLengthRuleMax writes the upper bound of a `length` or `max-length` rule into the
+// keyword that applies to the type of `schema`. See setLengthRuleMin.
+func setLengthRuleMax(schema *Schema, bound uint64) {
+	switch {
+	case schema.Type == TypeArray:
+		schema.MaxItems = &bound
+	case schema.AdditionalProperties != nil:
+		schema.MaxProps = &bound
+	default:
+		schema.MaxLength = &bound
+	}
 }
 
 func (oai *OpenApiV3) tagMapToSchema(tagMap map[string]string, schema *Schema) error {
