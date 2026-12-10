@@ -94,4 +94,12 @@ func Test_SliceToMapWithColumnAsKey(t *testing.T) {
 			2: m2,
 		})
 	})
+	gtest.C(t, func(t *gtest.T) {
+		m := gutil.SliceToMapWithColumnAsKey(1, "K1")
+		t.Assert(len(m), 0)
+	})
+	gtest.C(t, func(t *gtest.T) {
+		m := gutil.SliceToMapWithColumnAsKey(nil, "K1")
+		t.Assert(len(m), 0)
+	})
 }

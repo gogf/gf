@@ -105,14 +105,16 @@ func SliceToMapWithColumnAsKey(slice any, key any) map[any]any {
 		reflectValue = reflectValue.Elem()
 		reflectKind = reflectValue.Kind()
 	}
-	data := make(map[any]any, reflectValue.Len())
 	switch reflectKind {
 	case reflect.Slice, reflect.Array:
-		for i := 0; i < reflectValue.Len(); i++ {
+		length := reflectValue.Len()
+		data := make(map[any]any, length)
+		for i := 0; i < length; i++ {
 			if k, ok := ItemValue(reflectValue.Index(i), key); ok {
 				data[k] = reflectValue.Index(i).Interface()
 			}
 		}
+		return data
 	}
-	return data
+	return make(map[any]any)
 }
