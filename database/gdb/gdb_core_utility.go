@@ -141,34 +141,47 @@ func (c *Core) TableFields(ctx context.Context, table string, schema ...string) 
 	return
 }
 
-// ClearTableFields removes certain cached table fields of current configuration group.
+// ClearTableFields removes certain cached table fields of current configuration group,
+// including the soft time metadata derived from them.
 func (c *Core) ClearTableFields(ctx context.Context, table string, schema ...string) (err error) {
 	tableFieldsCacheKey := genTableFieldsCacheKey(
 		c.db.GetGroup(),
 		gutil.GetOrDefaultStr(c.db.GetSchema(), schema...),
 		table,
 	)
-	_, err = c.innerMemCache.Remove(ctx, tableFieldsCacheKey)
-	return
+	if _, err = c.innerMemCache.Remove(ctx, tableFieldsCacheKey); err != nil {
+		return err
+	}
+	return c.removeInnerMemCacheKeys(ctx, genSoftTimeFieldNameTypeCacheKeyPrefix(table))
 }
 
-// ClearTableFieldsAll removes all cached table fields of current configuration group.
+// ClearTableFieldsAll removes all cached table fields of current configuration group,
+// including the soft time metadata derived from them and the cached table names.
 func (c *Core) ClearTableFieldsAll(ctx context.Context) (err error) {
-	var (
-		keys, _     = c.innerMemCache.KeyStrings(ctx)
-		cachePrefix = cachePrefixTableFields
-		removedKeys = make([]any, 0)
+	return c.removeInnerMemCacheKeys(
+		ctx, cachePrefixTableFields, cachePrefixSoftTimeField, cachePrefixTableNames,
 	)
+}
+
+// removeInnerMemCacheKeys removes all cache entries whose key has one of given prefixes.
+func (c *Core) removeInnerMemCacheKeys(ctx context.Context, prefixes ...string) (err error) {
+	keys, err := c.innerMemCache.KeyStrings(ctx)
+	if err != nil {
+		return err
+	}
+	removedKeys := make([]any, 0)
 	for _, key := range keys {
-		if gstr.HasPrefix(key, cachePrefix) {
-			removedKeys = append(removedKeys, key)
+		for _, prefix := range prefixes {
+			if gstr.HasPrefix(key, prefix) {
+				removedKeys = append(removedKeys, key)
+				break
+			}
 		}
 	}
-
-	if len(removedKeys) > 0 {
-		err = c.innerMemCache.Removes(ctx, removedKeys)
+	if len(removedKeys) == 0 {
+		return nil
 	}
-	return
+	return c.innerMemCache.Removes(ctx, removedKeys)
 }
 
 // ClearCache removes cached sql result of certain table.

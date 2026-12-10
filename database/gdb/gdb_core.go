@@ -801,7 +801,8 @@ func (c *Core) GetTablesWithCache() ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return result.Strings(), nil
+	// The cached slice is copied, so that a caller changing the result cannot change the cache.
+	return slices.Clone(result.Strings()), nil
 }
 
 // IsSoftCreatedFieldName checks and returns whether given field name is an automatic-filled created time.
