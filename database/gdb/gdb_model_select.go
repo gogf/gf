@@ -760,6 +760,8 @@ func (m *Model) getFormattedSqlAndArgs(
 	ctx context.Context, selectType SelectType, limit1 bool,
 ) (sqlWithHolder string, holderArgs []any) {
 	tableExpression := m.getPartitionedTableExpression()
+	// Move the soft delete conditions of LEFT JOIN tables into their ON clauses.
+	_, tableExpression = m.softTimeMaintainer().GetDeleteConditionForSelect(ctx, tableExpression)
 	switch selectType {
 	case SelectTypeCount:
 		queryFields := "COUNT(1)"
@@ -770,14 +772,14 @@ func (m *Model) getFormattedSqlAndArgs(
 		}
 		// Raw SQL Model.
 		if m.rawSql != "" {
-			conditionWhere, conditionExtra, conditionArgs := m.formatCondition(ctx, false, true)
+			conditionWhere, conditionExtra, conditionArgs := m.formatCondition(ctx, false, true, true)
 			sqlWithHolder = fmt.Sprintf(
 				"SELECT %s FROM (%s%s) AS T",
 				queryFields, m.rawSql, conditionWhere+conditionExtra,
 			)
 			return sqlWithHolder, conditionArgs
 		}
-		conditionWhere, conditionExtra, conditionArgs := m.formatCondition(ctx, false, true)
+		conditionWhere, conditionExtra, conditionArgs := m.formatCondition(ctx, false, true, true)
 		sqlWithHolder = fmt.Sprintf("SELECT %s FROM %s%s", queryFields, tableExpression, conditionWhere+conditionExtra)
 		if len(m.groupBy) > 0 {
 			sqlWithHolder = fmt.Sprintf("SELECT COUNT(1) FROM (%s) count_alias", sqlWithHolder)
@@ -785,7 +787,7 @@ func (m *Model) getFormattedSqlAndArgs(
 		return sqlWithHolder, conditionArgs
 
 	default:
-		conditionWhere, conditionExtra, conditionArgs := m.formatCondition(ctx, limit1, false)
+		conditionWhere, conditionExtra, conditionArgs := m.formatCondition(ctx, limit1, false, true)
 		// Raw SQL Model, especially for UNION/UNION ALL featured SQL.
 		if m.rawSql != "" {
 			sqlWithHolder = fmt.Sprintf(
@@ -1004,8 +1006,10 @@ func (m *Model) unquoteIdentifier(s string) string {
 // Note that this function does not change any attribute value of the `m`.
 //
 // The parameter `limit1` specifies whether limits querying only one record if m.limit is not set.
+// The parameter `isSelectStatement` specifies whether the condition is for a select statement,
+// whose LEFT JOIN soft delete conditions belong to the ON clauses instead of the WHERE clause.
 func (m *Model) formatCondition(
-	ctx context.Context, limit1 bool, isCountStatement bool,
+	ctx context.Context, limit1 bool, isCountStatement bool, isSelectStatement bool,
 ) (conditionWhere string, conditionExtra string, conditionArgs []any) {
 	var autoPrefix = m.getAutoPrefix()
 	// GROUP BY.
@@ -1014,7 +1018,12 @@ func (m *Model) formatCondition(
 	}
 	// WHERE
 	conditionWhere, conditionArgs = m.whereBuilder.Build()
-	softDeletingCondition := m.softTimeMaintainer().GetDeleteCondition(ctx)
+	var softDeletingCondition string
+	if isSelectStatement {
+		softDeletingCondition, _ = m.softTimeMaintainer().GetDeleteConditionForSelect(ctx, m.tables)
+	} else {
+		softDeletingCondition = m.softTimeMaintainer().GetDeleteCondition(ctx)
+	}
 	if m.rawSql != "" && conditionWhere != "" {
 		if gstr.ContainsI(m.rawSql, sqlWhere) {
 			conditionWhere = sqlAnd + conditionWhere
