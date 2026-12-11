@@ -1046,17 +1046,26 @@ func (m *Model) formatCondition(
 	}
 	// HAVING.
 	if len(m.having) > 0 {
-		havingHolder := WhereHolder{
-			Where:  m.having[0],
-			Args:   gconv.Interfaces(m.having[1]),
-			Prefix: autoPrefix,
+		var (
+			havingHolder = WhereHolder{
+				Where:  m.having[0],
+				Args:   gconv.Interfaces(m.having[1]),
+				Prefix: autoPrefix,
+			}
+			tableForHaving = m.tables
+			tableKnown     = false
+		)
+		if table := m.getTableNameForPrefix(autoPrefix); table != "" {
+			tableForHaving = table
+			tableKnown = true
 		}
 		havingStr, havingArgs := formatWhereHolder(ctx, m.db, formatWhereHolderInput{
 			WhereHolder: havingHolder,
 			OmitNil:     m.option&optionOmitNilWhere > 0,
 			OmitEmpty:   m.option&optionOmitEmptyWhere > 0,
 			Schema:      m.schema,
-			Table:       m.tables,
+			Table:       tableForHaving,
+			TableKnown:  tableKnown,
 		})
 		if len(havingStr) > 0 {
 			conditionExtra += " HAVING " + havingStr

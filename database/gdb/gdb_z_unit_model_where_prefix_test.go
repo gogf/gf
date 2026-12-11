@@ -4,7 +4,8 @@
 // If a copy of the MIT was not distributed with this file,
 // You can obtain one at https://github.com/gogf/gf.
 
-// This file tests the column prefix automatically added to the where conditions of a join query.
+// This file tests the column prefix automatically added to the where and having conditions of a
+// join query.
 
 package gdb
 
@@ -99,5 +100,30 @@ func Test_Model_Where_AutoPrefix(t *testing.T) {
 			Where(map[string]any{"id": 1}).
 			getFormattedSqlAndArgs(ctx, SelectTypeDefault, false)
 		t.Assert(sql, `SELECT * FROM [s].[a] LEFT JOIN [s].[b] ON (s.b.id=s.a.id) WHERE [a].[id]=?`)
+	})
+}
+
+// Test_Model_Having_AutoPrefix asserts that a struct Having on a join query is mapped by the
+// table of the main-table alias and prefixed with that alias.
+func Test_Model_Having_AutoPrefix(t *testing.T) {
+	var ctx = context.Background()
+	gtest.C(t, func(t *gtest.T) {
+		db := newDialectFakeDB("id", "lang")
+		type query struct{ Id int }
+		sql, _ := db.Model("a x").
+			LeftJoin("b", "b.id=x.id").
+			Having(query{Id: 1}).
+			getFormattedSqlAndArgs(ctx, SelectTypeDefault, false)
+		t.Assert(sql, `SELECT * FROM "a" x LEFT JOIN "b" ON (b.id=x.id) HAVING "x"."id"=?`)
+		t.Assert(db.lookups[0], "#a")
+	})
+	gtest.C(t, func(t *gtest.T) {
+		db := newDialectFakeDB("id", "lang")
+		type query struct{ Id int }
+		sql, _ := db.Model("s.a").
+			LeftJoin("s.b", "s.b.id=s.a.id").
+			Having(query{Id: 1}).
+			getFormattedSqlAndArgs(ctx, SelectTypeDefault, false)
+		t.Assert(sql, `SELECT * FROM "s"."a" LEFT JOIN "s"."b" ON (s.b.id=s.a.id) HAVING "a"."id"=?`)
 	})
 }
