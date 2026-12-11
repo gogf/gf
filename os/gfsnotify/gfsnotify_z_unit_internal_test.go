@@ -148,3 +148,54 @@ func Test_Watcher_RemoveCallbackKeepsDescendantCallback(t *testing.T) {
 		}
 	})
 }
+
+func Test_fileAllDirs_SkipAncestorAlias(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		var (
+			rootDir = t.TempDir()
+			subDir  = filepath.Join(rootDir, "sub")
+			loopDir = filepath.Join(subDir, "loop")
+		)
+		t.AssertNil(os.Mkdir(subDir, 0o755))
+		// Create a directory alias of an ancestor, like a symbolic link pointing to a parent
+		// directory. Scanning such a directory recursively results in infinite recursion.
+		if err := os.Symlink(rootDir, loopDir); err != nil {
+			t.Skipf("symbolic link is not supported: %v", err)
+		}
+
+		t.Assert(fileAllDirs(rootDir), []string{rootDir, subDir})
+
+		paths, err := fileScanDir(rootDir, "*", true)
+		t.AssertNil(err)
+		t.Assert(paths, []string{subDir})
+	})
+}
+
+func Test_fileInfo(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		path := t.TempDir()
+
+		info := fileInfo(path)
+		t.AssertNE(info, nil)
+		t.Assert(info.IsDir(), true)
+
+		t.Assert(fileInfo(filepath.Join(path, "not-exists")) == nil, true)
+	})
+}
+
+func Test_fileAllDirs_SkipUnstatedEntry(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		var (
+			rootDir   = t.TempDir()
+			subDir    = filepath.Join(rootDir, "sub")
+			brokenDir = filepath.Join(rootDir, "broken")
+		)
+		t.AssertNil(os.Mkdir(subDir, 0o755))
+		// A dangling symbolic link cannot be stated, so it is neither a directory nor a scan target.
+		if err := os.Symlink(filepath.Join(rootDir, "not-exists"), brokenDir); err != nil {
+			t.Skipf("symbolic link is not supported: %v", err)
+		}
+
+		t.Assert(fileAllDirs(rootDir), []string{rootDir, subDir})
+	})
+}
