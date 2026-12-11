@@ -316,12 +316,7 @@ func doScanList(
 			if len(relationDataMap) > 0 {
 				relationFromAttrField = relationFromAttrValue.FieldByName(relationBindToFieldName)
 				if relationFromAttrField.IsValid() {
-					// results := make(Result, 0)
-					results := make([]any, 0)
-					for _, v := range SliceAny(relationDataMap[String(relationFromAttrField.Interface())]) {
-						item := v
-						results = append(results, item)
-					}
+					results := SliceAny(relationDataMap[String(relationFromAttrField.Interface())])
 					if err = Structs(results, bindToAttrValue.Addr()); err != nil {
 						return err
 					}

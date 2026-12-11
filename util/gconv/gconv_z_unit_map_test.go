@@ -458,3 +458,71 @@ func TestMapReflectMapKeys(t *testing.T) {
 		t.Assert(gconv.Map(map[int64][]int{1: {1}}), map[string]any{"1": []int{1}})
 	})
 }
+
+// mapToMapStringerKey is a named string map key implementing String, which String
+// converting calls.
+type mapToMapStringerKey string
+
+func (k mapToMapStringerKey) String() string {
+	return "s_" + string(k)
+}
+
+// mapToMapNamedKey is a named string map key without a String method.
+type mapToMapNamedKey string
+
+// TestMapToMap_Keys asserts that a key already of the target type is kept for the
+// builtin key types, while a named key type keeps being converted.
+func TestMapToMap_Keys(t *testing.T) {
+	// Builtin key types.
+	gtest.C(t, func(t *gtest.T) {
+		src := map[string]int{"a": 1, "b": 2}
+		var dst map[string]any
+		t.AssertNil(gconv.MapToMap(src, &dst))
+		t.Assert(dst, map[string]any{"a": 1, "b": 2})
+	})
+	gtest.C(t, func(t *gtest.T) {
+		src := map[int]string{1: "a", 2: "b"}
+		var dst map[int]any
+		t.AssertNil(gconv.MapToMap(src, &dst))
+		t.Assert(dst, map[int]any{1: "a", 2: "b"})
+	})
+	// A named key type without a String method keeps its value.
+	gtest.C(t, func(t *gtest.T) {
+		src := map[mapToMapNamedKey]int{"a": 1}
+		var dst map[mapToMapNamedKey]any
+		t.AssertNil(gconv.MapToMap(src, &dst))
+		t.Assert(len(dst), 1)
+		t.Assert(dst[mapToMapNamedKey("a")], 1)
+	})
+	// A named key type with a String method is still converted by it.
+	gtest.C(t, func(t *gtest.T) {
+		src := map[mapToMapStringerKey]int{"a": 1}
+		var dst map[mapToMapStringerKey]any
+		t.AssertNil(gconv.MapToMap(src, &dst))
+		t.Assert(len(dst), 1)
+		t.Assert(dst[mapToMapStringerKey("s_a")], 1)
+	})
+}
+
+// structNestedMapStringerKey is a named map key implementing String inside a struct field.
+type structNestedMapStringerKey string
+
+func (k structNestedMapStringerKey) String() string {
+	return "n_" + string(k)
+}
+
+// TestMap_StructNestedMapKeys covers the map attribute of a struct converted to a map.
+func TestMap_StructNestedMapKeys(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		type nestedStruct struct {
+			Plain map[string]int
+			Named map[structNestedMapStringerKey]int
+		}
+		m := gconv.MapDeep(nestedStruct{
+			Plain: map[string]int{"a": 1},
+			Named: map[structNestedMapStringerKey]int{"b": 2},
+		})
+		t.Assert(m["Plain"], map[string]any{"a": 1})
+		t.Assert(m["Named"], map[string]any{"n_b": 2})
+	})
+}

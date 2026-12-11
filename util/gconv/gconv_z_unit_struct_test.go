@@ -507,3 +507,29 @@ func TestStructFuzzyMatchingKeys(t *testing.T) {
 		t.Assert(user, &User{UserName: "john", Nickname: "j"})
 	})
 }
+
+// TestStruct_SliceOfPointers covers binding a slice of maps to a slice of struct
+// pointers, whose element type name is resolved once per slice.
+func TestStruct_SliceOfPointers(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		type Item struct {
+			Id   int
+			Name string
+		}
+		type S struct {
+			Items []*Item
+		}
+		var s S
+		err := gconv.Struct(map[string]any{
+			"Items": []any{
+				map[string]any{"Id": 1, "Name": "a"},
+				map[string]any{"Id": 2, "Name": "b"},
+			},
+		}, &s)
+		t.AssertNil(err)
+		t.Assert(len(s.Items), 2)
+		t.Assert(s.Items[0].Name, "a")
+		t.Assert(s.Items[1].Id, 2)
+		t.Assert(s.Items[1].Name, "b")
+	})
+}
