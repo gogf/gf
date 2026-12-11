@@ -14,9 +14,13 @@ import (
 	"testing"
 	"time"
 
+	_ "github.com/gogf/gf/contrib/nosql/redis/v2"
+
 	"github.com/gogf/gf/v2/container/gvar"
 	"github.com/gogf/gf/v2/database/gdb"
+	"github.com/gogf/gf/v2/database/gredis"
 	"github.com/gogf/gf/v2/frame/g"
+	"github.com/gogf/gf/v2/os/gcache"
 	"github.com/gogf/gf/v2/os/gtime"
 	"github.com/gogf/gf/v2/test/gtest"
 	"github.com/gogf/gf/v2/text/gregex"
@@ -2064,5 +2068,68 @@ func Test_Issue4698(t *testing.T) {
 		t.AssertNil(err)
 		t.Assert(count, TableSize)
 		t.Assert(len(result), TableSize)
+	})
+}
+
+type Issue2790 struct {
+	Id   int
+	Test []byte
+}
+
+// https://github.com/gogf/gf/issues/2790
+func Test_Issue2790(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		var (
+			err         error
+			redisConfig = &gredis.Config{
+				Address: "127.0.0.1:6379",
+				Db:      9,
+			}
+			table    = "issue2790"
+			cacheKey = "SelectCache:Issue2790"
+		)
+		// Create redis client object.
+		redis, err := gredis.New(redisConfig)
+		if err != nil {
+			panic(err)
+		}
+		_, err = redis.Del(ctx, cacheKey)
+		t.AssertNil(err)
+		cache := db.GetCache()
+		cacheAdapter := cache.GetAdapter()
+		defer cache.SetAdapter(cacheAdapter)
+		cache.SetAdapter(gcache.NewAdapterRedis(redis))
+
+		array := gstr.SplitAndTrim(gtest.DataContent(`issues`, `2790.sql`), ";")
+		for _, v := range array {
+			_, err := db.Exec(ctx, v)
+			t.AssertNil(err)
+		}
+		defer dropTable(table)
+		defer func() {
+			_, err = redis.Del(ctx, cacheKey)
+			t.AssertNil(err)
+		}()
+		// The first query reads from the database and populates the cache.
+		issue2790CacheMissResult := []*Issue2790{}
+		err = db.Model(table).Ctx(ctx).
+			Cache(gdb.CacheOption{
+				Duration: 0,
+				Name:     "Issue2790",
+				Force:    false,
+			}).
+			Scan(&issue2790CacheMissResult)
+		t.AssertNil(err)
+		// The second query reads the cached result from Redis.
+		issue2790CacheHitResult := []*Issue2790{}
+		err = db.Model(table).Ctx(ctx).
+			Cache(gdb.CacheOption{
+				Duration: 0,
+				Name:     "Issue2790",
+				Force:    false,
+			}).
+			Scan(&issue2790CacheHitResult)
+		t.AssertNil(err)
+		t.AssertEQ(issue2790CacheHitResult, issue2790CacheMissResult)
 	})
 }
