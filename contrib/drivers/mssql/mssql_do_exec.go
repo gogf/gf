@@ -17,8 +17,15 @@ import (
 	"github.com/gogf/gf/v2/database/gdb"
 )
 
-// outputInsertedClause is the OUTPUT clause returning a column of the inserted rows.
-const outputInsertedClause = " OUTPUT INSERTED.%s"
+const (
+	// outputInsertedDeclare declares a table variable to receive inserted IDENTITY values,
+	// which SQL Server requires (OUTPUT ... INTO) when the target table has enabled DML triggers.
+	outputInsertedDeclare = "DECLARE @__gf_inserted TABLE (id BIGINT); "
+	// outputInsertedClause is the OUTPUT ... INTO clause returning a column of the inserted rows.
+	outputInsertedClause = " OUTPUT INSERTED.%s INTO @__gf_inserted"
+	// outputInsertedSelect selects the captured IDENTITY values from the table variable.
+	outputInsertedSelect = "; SELECT id FROM @__gf_inserted"
+)
 
 // The constants of GetInsertOutputSql.
 //
@@ -78,8 +85,20 @@ func (d *Driver) DoExec(ctx context.Context, link gdb.Link, sqlStr string, args 
 			link = &txLinkMssql{tx.GetSqlTX()}
 		}
 	}
-	sqlStr = sqlStr[:pos] + fmt.Sprintf(outputInsertedClause, d.QuoteWord(identityField)) + sqlStr[pos:]
+	sqlStr = buildInsertOutputSql(sqlStr, pos, d.QuoteWord(identityField))
 	return d.Core.DoExec(ctx, &outputLink{Link: link}, sqlStr, args...)
+}
+
+// buildInsertOutputSql rewrites an INSERT statement built by gdb.Core.DoInsert so that its
+// IDENTITY column is captured via OUTPUT ... INTO a table variable and selected back.
+// Using OUTPUT ... INTO avoids SQL Server Error 334 on tables with enabled DML triggers.
+func buildInsertOutputSql(sqlStr string, pos int, quotedIdentityField string) string {
+	trimmed := strings.TrimRight(sqlStr[pos:], " \t\r\n;")
+	return outputInsertedDeclare +
+		sqlStr[:pos] +
+		fmt.Sprintf(outputInsertedClause, quotedIdentityField) +
+		trimmed +
+		outputInsertedSelect
 }
 
 // insertColumnListEnd returns the position following the parenthesis that closes the column list

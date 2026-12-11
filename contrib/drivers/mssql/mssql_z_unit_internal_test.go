@@ -315,3 +315,37 @@ func Test_RewriteSavePoint(t *testing.T) {
 		t.Assert(isReleaseSavePoint("SAVEPOINT transaction1"), false)
 	})
 }
+
+// Test_BuildInsertOutputSql asserts that INSERT statements with an IDENTITY column are rewritten
+// to use OUTPUT ... INTO a table variable (avoiding SQL Server Error 334 on trigger-enabled tables)
+// and that DoFilter converts placeholders without altering the table variable batch.
+func Test_BuildInsertOutputSql(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		var (
+			d   = &Driver{}
+			sql = `INSERT INTO "test_table"("name") VALUES(?)`
+			pos = insertColumnListEnd(sql)
+		)
+		t.AssertGT(pos, 0)
+
+		out := buildInsertOutputSql(sql, pos, `"id"`)
+		t.Assert(
+			out,
+			`DECLARE @__gf_inserted TABLE (id BIGINT); INSERT INTO "test_table"("name") OUTPUT INSERTED."id" INTO @__gf_inserted VALUES(?); SELECT id FROM @__gf_inserted`,
+		)
+		filtered := rewriteQuery(convertPlaceholders(rewriteSavePoint(out)))
+		t.Assert(
+			filtered,
+			`DECLARE @__gf_inserted TABLE (id BIGINT); INSERT INTO "test_table"("name") OUTPUT INSERTED."id" INTO @__gf_inserted VALUES(@p1); SELECT id FROM @__gf_inserted`,
+		)
+
+		batchSql := `INSERT INTO "test_table"("name") VALUES(?),(?);`
+		batchPos := insertColumnListEnd(batchSql)
+		batchOut := buildInsertOutputSql(batchSql, batchPos, `"id"`)
+		t.Assert(
+			batchOut,
+			`DECLARE @__gf_inserted TABLE (id BIGINT); INSERT INTO "test_table"("name") OUTPUT INSERTED."id" INTO @__gf_inserted VALUES(?),(?); SELECT id FROM @__gf_inserted`,
+		)
+		t.Assert(d != nil, true)
+	})
+}
