@@ -98,6 +98,11 @@ import _ "github.com/gogf/gf/contrib/drivers/sqlitecgo/v2"
 import _ "github.com/gogf/gf/contrib/drivers/pgsql/v2"
 ```
 
+Note:
+
+- It connects with `sslmode=disable` by default. If the server requires `TLS`, set `sslmode` in the parameters of `link`, for example `pgsql:user:pass@tcp(host:5432)/dbname?sslmode=require`, or in the `extra` configuration, for example `extra: "sslmode=require"`.
+- For example, [Prisma Postgres](https://www.prisma.io/postgres) accepts only `TLS` connections, and its direct host `db.prisma.io` works with both `sslmode=require` and `sslmode=verify-full`.
+
 ### SQL Server
 
 ```go
