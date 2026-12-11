@@ -13,6 +13,8 @@ import (
 
 	"github.com/gogf/gf/v2/container/gvar"
 	"github.com/gogf/gf/v2/encoding/gjson"
+	"github.com/gogf/gf/v2/errors/gcode"
+	"github.com/gogf/gf/v2/errors/gerror"
 	"github.com/gogf/gf/v2/internal/empty"
 	"github.com/gogf/gf/v2/internal/reflection"
 	"github.com/gogf/gf/v2/util/gconv"
@@ -195,7 +197,35 @@ func (r Result) RecordKeyUint(key string) map[uint]Record {
 // Structs converts `r` to struct slice.
 // Note that the parameter `pointer` should be type of *[]struct/*[]*struct.
 // It also accepts *[]map/*[]*map, which are filled with the same values as List.
+// It returns an error for slices of builtin types such as *[]int and *[]string,
+// as a record cannot be converted to a single value; use Array for one column.
 func (r Result) Structs(pointer any) (err error) {
+	var elemType reflect.Type
+	if reflectInfo := reflection.OriginTypeAndKind(pointer); reflectInfo.OriginKind == reflect.Slice {
+		elemType = reflectInfo.OriginType.Elem()
+		if elemType.Kind() == reflect.Pointer {
+			elemType = elemType.Elem()
+		}
+		// Converting a record to a builtin type such as int or string fails,
+		// and ContinueOnError would leave every element zero, or set it to
+		// the record JSON for string. This is checked before the empty result,
+		// so that the error does not depend on whether records are found.
+		// Named types are not checked, as they may convert records with
+		// UnmarshalValue or with a converter registered to GetConverter.
+		switch elemType.Kind() {
+		case reflect.Struct, reflect.Map, reflect.Pointer:
+			// Converted from records, *[]**struct included.
+		default:
+			if elemType.PkgPath() == "" {
+				return gerror.NewCodef(
+					gcode.CodeInvalidParameter,
+					`element of parameter "pointer" should be type of struct/*struct/map/*map, but got "%s"; `+
+						`use Array to retrieve the values of a single column`,
+					reflectInfo.OriginType.Elem(),
+				)
+			}
+		}
+	}
 	// If the result is empty and the target pointer is not empty, it returns error.
 	if r.IsEmpty() {
 		if !empty.IsEmpty(pointer, true) {
@@ -205,14 +235,8 @@ func (r Result) Structs(pointer any) (err error) {
 	}
 	// Struct converting does not fill map elements, so map slices are
 	// converted from List instead.
-	if reflectInfo := reflection.OriginTypeAndKind(pointer); reflectInfo.OriginKind == reflect.Slice {
-		elemType := reflectInfo.OriginType.Elem()
-		if elemType.Kind() == reflect.Pointer {
-			elemType = elemType.Elem()
-		}
-		if elemType.Kind() == reflect.Map {
-			return converter.Scan(r.List(), pointer, gconv.ScanOption{ContinueOnError: true})
-		}
+	if elemType != nil && elemType.Kind() == reflect.Map {
+		return converter.Scan(r.List(), pointer, gconv.ScanOption{ContinueOnError: true})
 	}
 	var (
 		sliceOption  = gconv.SliceOption{ContinueOnError: true}
