@@ -54,7 +54,9 @@ type Adapter interface {
 	// It deletes the `key` if `duration` < 0 or given `value` is nil.
 	//
 	// Note that it differs from function `SetIfNotExistFunc` is that the function `f` is executed within
-	// writing mutex lock for concurrent safety purpose.
+	// a mutex lock of `key` for concurrent safety purpose. The lock is held for `key` only, so `f` can use
+	// other keys of the same cache, but it must not set `key` itself with a function value, for example with a
+	// FuncLock function.
 	SetIfNotExistFuncLock(ctx context.Context, key any, f Func, duration time.Duration) (ok bool, err error)
 
 	// Get retrieves and returns the associated value of given `key`.
@@ -89,7 +91,9 @@ type Adapter interface {
 	// if `value` is a function and the function result is nil.
 	//
 	// Note that it differs from function `GetOrSetFunc` is that the function `f` is executed within
-	// writing mutex lock for concurrent safety purpose.
+	// a mutex lock of `key` for concurrent safety purpose. The lock is held for `key` only, so `f` can use
+	// other keys of the same cache, but it must not set `key` itself with a function value, for example with a
+	// FuncLock function.
 	GetOrSetFuncLock(ctx context.Context, key any, f Func, duration time.Duration) (result *gvar.Var, err error)
 
 	// Contains checks and returns true if `key` exists in the cache, or else returns false.
