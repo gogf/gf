@@ -356,7 +356,8 @@ func (app *cRunApp) collectWatchPaths(dir string, ignorePatterns []string, watch
 	var validSubDirs []string
 	hasIgnoredChild := false
 	for _, entry := range entries {
-		if !gfile.IsDir(entry) {
+		entryInfo, statErr := os.Stat(entry)
+		if statErr != nil || !entryInfo.IsDir() {
 			continue
 		}
 		if isIgnoredDirName(entry, ignorePatterns) {
@@ -367,7 +368,7 @@ func (app *cRunApp) collectWatchPaths(dir string, ignorePatterns []string, watch
 		// recursion while scanning, for example: a directory named "..." on Windows
 		// (trailing dots are trimmed by the system), or a symbolic link/junction pointing
 		// to a parent directory.
-		if dirAliasesAncestor(entry, childAncestors) {
+		if dirAliasesAncestor(entryInfo, childAncestors) {
 			hasIgnoredChild = true
 			continue
 		}
@@ -451,11 +452,9 @@ func isIgnoredDirName(name string, ignorePatterns []string) bool {
 //  2. A symbolic link or junction pointing to a parent directory.
 //
 // Recursively scanning such a directory results in infinite recursion, so it must be skipped.
-func dirAliasesAncestor(dir string, ancestors []os.FileInfo) bool {
-	info, err := os.Stat(dir)
-	if err != nil {
-		return false
-	}
+// The parameter `info` is the file info of the directory, which is stated once by the caller
+// and reused for both the directory check and the ancestor comparison.
+func dirAliasesAncestor(info os.FileInfo, ancestors []os.FileInfo) bool {
 	for _, ancestor := range ancestors {
 		if os.SameFile(info, ancestor) {
 			return true
