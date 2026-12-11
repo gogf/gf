@@ -1,0 +1,129 @@
+// Copyright GoFrame Author(https://goframe.org). All Rights Reserved.
+//
+// This Source Code Form is subject to the terms of the MIT License.
+// If a copy of the MIT was not distributed with this file,
+// You can obtain one at https://github.com/gogf/gf.
+
+// This file tests the column prefix automatically added to the where and having conditions of a
+// join query.
+
+package gdb
+
+import (
+	"context"
+	"testing"
+
+	"github.com/gogf/gf/v2/test/gtest"
+)
+
+// Test_Model_Where_AutoPrefix asserts that the conditions of a map Where on a join query are
+// prefixed with the alias of the main table, or with its name without the schema parts.
+func Test_Model_Where_AutoPrefix(t *testing.T) {
+	var ctx = context.Background()
+	gtest.C(t, func(t *gtest.T) {
+		db := newDialectFakeDB("id", "lang")
+		sql, _ := db.Model("a x").
+			LeftJoin("b", "b.id=x.id").
+			Where(map[string]any{"id": 1}).
+			getFormattedSqlAndArgs(ctx, SelectTypeDefault, false)
+		t.Assert(sql, `SELECT * FROM "a" x LEFT JOIN "b" ON (b.id=x.id) WHERE "x"."id"=?`)
+	})
+	gtest.C(t, func(t *gtest.T) {
+		db := newDialectFakeDB("id", "lang")
+		sql, _ := db.Model("a", "x").
+			LeftJoin("b", "b.id=x.id").
+			Where(map[string]any{"id": 1}).
+			getFormattedSqlAndArgs(ctx, SelectTypeDefault, false)
+		t.Assert(sql, `SELECT * FROM "a" AS "x" LEFT JOIN "b" ON (b.id=x.id) WHERE "x"."id"=?`)
+	})
+	gtest.C(t, func(t *gtest.T) {
+		db := newDialectFakeDB("id", "lang")
+		sql, _ := db.Model("a").
+			LeftJoin("b", "b.id=a.id").
+			Where(map[string]any{"id": 1}).
+			getFormattedSqlAndArgs(ctx, SelectTypeDefault, false)
+		t.Assert(sql, `SELECT * FROM "a" LEFT JOIN "b" ON (b.id=a.id) WHERE "a"."id"=?`)
+	})
+	gtest.C(t, func(t *gtest.T) {
+		db := newDialectFakeDB("id", "lang")
+		sql, _ := db.Model("s.a").
+			LeftJoin("s.b", "s.b.id=s.a.id").
+			Where(map[string]any{"id": 1}).
+			getFormattedSqlAndArgs(ctx, SelectTypeDefault, false)
+		t.Assert(sql, `SELECT * FROM "s"."a" LEFT JOIN "s"."b" ON (s.b.id=s.a.id) WHERE "a"."id"=?`)
+	})
+	gtest.C(t, func(t *gtest.T) {
+		db := newDialectFakeDB("id", "lang")
+		sql, _ := db.Model("a, d").
+			LeftJoin("b", "b.id=a.id").
+			Where(map[string]any{"id": 1}).
+			getFormattedSqlAndArgs(ctx, SelectTypeDefault, false)
+		t.Assert(sql, `SELECT * FROM "a","d" LEFT JOIN "b" ON (b.id=a.id) WHERE "a"."id"=?`)
+	})
+	gtest.C(t, func(t *gtest.T) {
+		db := newDialectFakeDB("id", "lang")
+		sql, _ := db.Model("a x").
+			LeftJoin("b", "b.id=x.id").
+			Where(map[string]any{"x.id": 1}).
+			getFormattedSqlAndArgs(ctx, SelectTypeDefault, false)
+		t.Assert(sql, `SELECT * FROM "a" x LEFT JOIN "b" ON (b.id=x.id) WHERE x.id=?`)
+	})
+	// A struct condition keeps its fields, which are mapped by the table of the alias: the first
+	// lookup is the field mapping of the condition.
+	gtest.C(t, func(t *gtest.T) {
+		db := newDialectFakeDB("id", "lang")
+		type query struct{ Id int }
+		sql, _ := db.Model("a x").
+			LeftJoin("b", "b.id=x.id").
+			Where(query{Id: 1}).
+			getFormattedSqlAndArgs(ctx, SelectTypeDefault, false)
+		t.Assert(sql, `SELECT * FROM "a" x LEFT JOIN "b" ON (b.id=x.id) WHERE "x"."id"=?`)
+		t.Assert(db.lookups[0], "#a")
+	})
+	gtest.C(t, func(t *gtest.T) {
+		db := newDialectFakeDB("id", "lang")
+		type query struct{ Id int }
+		sql, _ := db.Model("s.a").
+			LeftJoin("s.b", "s.b.id=s.a.id").
+			Where(query{Id: 1}).
+			getFormattedSqlAndArgs(ctx, SelectTypeDefault, false)
+		t.Assert(sql, `SELECT * FROM "s"."a" LEFT JOIN "s"."b" ON (s.b.id=s.a.id) WHERE "a"."id"=?`)
+		t.Assert(db.lookups[0], "#a")
+	})
+	// SQL Server quotes identifiers with brackets; a qualified main table keeps a single table
+	// part in the condition prefix there too.
+	gtest.C(t, func(t *gtest.T) {
+		db := newDialectFakeDB("id", "lang")
+		db.chars = &[2]string{"[", "]"}
+		sql, _ := db.Model("s.a").
+			LeftJoin("s.b", "s.b.id=s.a.id").
+			Where(map[string]any{"id": 1}).
+			getFormattedSqlAndArgs(ctx, SelectTypeDefault, false)
+		t.Assert(sql, `SELECT * FROM [s].[a] LEFT JOIN [s].[b] ON (s.b.id=s.a.id) WHERE [a].[id]=?`)
+	})
+}
+
+// Test_Model_Having_AutoPrefix asserts that a struct Having on a join query is mapped by the
+// table of the main-table alias and prefixed with that alias.
+func Test_Model_Having_AutoPrefix(t *testing.T) {
+	var ctx = context.Background()
+	gtest.C(t, func(t *gtest.T) {
+		db := newDialectFakeDB("id", "lang")
+		type query struct{ Id int }
+		sql, _ := db.Model("a x").
+			LeftJoin("b", "b.id=x.id").
+			Having(query{Id: 1}).
+			getFormattedSqlAndArgs(ctx, SelectTypeDefault, false)
+		t.Assert(sql, `SELECT * FROM "a" x LEFT JOIN "b" ON (b.id=x.id) HAVING "x"."id"=?`)
+		t.Assert(db.lookups[0], "#a")
+	})
+	gtest.C(t, func(t *gtest.T) {
+		db := newDialectFakeDB("id", "lang")
+		type query struct{ Id int }
+		sql, _ := db.Model("s.a").
+			LeftJoin("s.b", "s.b.id=s.a.id").
+			Having(query{Id: 1}).
+			getFormattedSqlAndArgs(ctx, SelectTypeDefault, false)
+		t.Assert(sql, `SELECT * FROM "s"."a" LEFT JOIN "s"."b" ON (s.b.id=s.a.id) HAVING "a"."id"=?`)
+	})
+}
