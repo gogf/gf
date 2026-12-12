@@ -24,7 +24,66 @@ func Test_configNodeToSource(t *testing.T) {
 			Type:     "mysql",
 			Protocol: "unix",
 		}
-		source := configNodeToSource(configNode)
+		source, err := configNodeToSource(configNode)
+		t.AssertNil(err)
 		t.Assert(source, "username:password@unix(/tmp/mysql.sock)/dbname?charset=")
+	})
+
+	// Characters that the DSN grammar handles unambiguously are kept as they are.
+	gtest.C(t, func(t *gtest.T) {
+		configNode := &gdb.ConfigNode{
+			Host:     "127.0.0.1",
+			Port:     "3306",
+			User:     "username",
+			Pass:     "p@ss/w:o?rd",
+			Name:     "dbname",
+			Protocol: "tcp",
+			Charset:  "utf8",
+			Timezone: "Asia/Shanghai",
+			Extra:    "parseTime=true",
+		}
+		source, err := configNodeToSource(configNode)
+		t.AssertNil(err)
+		t.Assert(
+			source,
+			"username:p@ss/w:o?rd@tcp(127.0.0.1:3306)/dbname?charset=utf8&loc=Asia%2FShanghai&parseTime=true",
+		)
+	})
+}
+
+// Values the DSN cannot carry are rejected instead of being silently altered.
+func Test_configNodeToSource_invalid(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		_, err := configNodeToSource(&gdb.ConfigNode{
+			Host:     "127.0.0.1",
+			Port:     "3306",
+			User:     "user:name",
+			Pass:     "password",
+			Name:     "dbname",
+			Protocol: "tcp",
+		})
+		t.AssertNE(err, nil)
+	})
+	gtest.C(t, func(t *gtest.T) {
+		_, err := configNodeToSource(&gdb.ConfigNode{
+			Host:     "127.0.0.1",
+			Port:     "3306",
+			User:     "username",
+			Pass:     "password",
+			Name:     "db?name",
+			Protocol: "tcp",
+		})
+		t.AssertNE(err, nil)
+	})
+	gtest.C(t, func(t *gtest.T) {
+		_, err := configNodeToSource(&gdb.ConfigNode{
+			Host:     "127.0.0.1",
+			Port:     "3306",
+			User:     "username",
+			Pass:     "password",
+			Name:     "db/name",
+			Protocol: "tcp",
+		})
+		t.AssertNE(err, nil)
 	})
 }
