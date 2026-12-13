@@ -4,6 +4,8 @@
 // If a copy of the MIT was not distributed with this file,
 // You can obtain one at https://github.com/gogf/gf.
 
+// Pool operations and worker lifecycle.
+
 package grpool
 
 import (
@@ -16,6 +18,8 @@ import (
 // Add pushes a new job to the pool.
 // The job will be executed asynchronously.
 func (p *Pool) Add(ctx context.Context, f Func) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	if p.closed.Val() {
 		return gerror.NewCode(
 			gcode.CodeInvalidOperation,
@@ -26,8 +30,7 @@ func (p *Pool) Add(ctx context.Context, f Func) error {
 		Ctx:  ctx,
 		Func: f,
 	})
-	// Check and fork new worker.
-	p.checkAndForkNewGoroutineWorker()
+	p.forkWorkerLocked()
 	return nil
 }
 
@@ -92,6 +95,8 @@ func (p *Pool) ClearJobs() (count int) {
 
 // Pause pauses pool work. Jobs are kept in the queue and will be processed when the pool resumes.
 func (p *Pool) Pause() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	if p.IsClosed() {
 		return false
 	}
@@ -110,6 +115,8 @@ func (p *Pool) IsPaused() bool {
 
 // Resume resumes pool work.
 func (p *Pool) Resume() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	if p.IsClosed() {
 		return false
 	}
@@ -126,57 +133,106 @@ func (p *Pool) IsClosed() bool {
 	return p.closed.Val()
 }
 
-// Close closes the goroutine pool, which makes all goroutines exit.
+// ShutdownOption controls how Shutdown handles queued jobs.
+type ShutdownOption struct {
+	DiscardQueued bool // Leave queued jobs unrun and wait only for jobs already taken by workers.
+}
+
+// Close rejects new jobs and leaves queued jobs unrun without waiting for workers.
 func (p *Pool) Close() {
-	if p.closed.Cas(false, true) {
-		if p.timer != nil {
-			p.timer.Close()
-		}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.closeLocked(true)
+}
+
+// closeLocked stops the supervisor and preserves any earlier decision to discard queued jobs.
+func (p *Pool) closeLocked(discard bool) {
+	if discard {
+		p.discard.Set(true)
+	}
+	if p.closed.Cas(false, true) && p.timer != nil {
+		p.timer.Close()
 	}
 }
 
-// checkAndForkNewGoroutineWorker checks and creates a new goroutine worker.
-// Note that the worker dies if the job function panics and the job has no recover handling.
+// Shutdown rejects new jobs and waits for workers to exit. By default it drains
+// queued jobs, even if the pool is paused, unless Close has already been called.
+// Canceling ctx stops the wait and leaves the pool closed.
+// A job must not call Shutdown on its own pool because it would wait for itself.
+func (p *Pool) Shutdown(ctx context.Context, option ...ShutdownOption) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.closeLocked(len(option) > 0 && option[0].DiscardQueued)
+
+	// Take the same lock as Wait so cancellation cannot miss a waiter.
+	stop := context.AfterFunc(ctx, func() {
+		p.mu.Lock()
+		p.idle.Broadcast()
+		p.mu.Unlock()
+	})
+	defer stop()
+
+	for p.count.Val() != 0 || (!p.discard.Val() && p.list.Size() != 0) {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if p.count.Val() == 0 {
+			// The supervisor has stopped and no worker remains to drain the queue.
+			p.count.Add(1)
+			go p.asynchronousWorker()
+		}
+		p.idle.Wait()
+	}
+	return nil
+}
+
+// checkAndForkNewGoroutineWorker prevents a supervisor already running at shutdown
+// from starting a worker after Shutdown returns.
 func (p *Pool) checkAndForkNewGoroutineWorker() {
-	// Check whether fork new goroutine or not.
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.closed.Val() {
+		p.forkWorkerLocked()
+	}
+}
+
+// forkWorkerLocked starts a worker if the open pool has capacity.
+func (p *Pool) forkWorkerLocked() {
 	if p.paused.Load() {
 		return
 	}
-	var n int
-	for {
-		n = p.count.Val()
-		if limit := p.limit.Load(); limit != -1 && int64(n) >= limit {
-			// No need fork new goroutine.
-			return
-		}
-		if p.count.Cas(n, n+1) {
-			// Use CAS to guarantee atomicity.
-			break
-		}
+	if limit := p.limit.Load(); limit != -1 && int64(p.count.Val()) >= limit {
+		return
 	}
-
-	// Create job function in goroutine.
+	p.count.Add(1)
 	go p.asynchronousWorker()
 }
 
+// nextJob makes checking the discard flag and taking a job atomic with respect to Close.
+func (p *Pool) nextJob() *localPoolItem {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.discard.Val() || (p.paused.Load() && !p.closed.Val()) {
+		return nil
+	}
+	return p.list.PopBack()
+}
+
+// asynchronousWorker runs jobs outside the pool lock and wakes waiters on exit.
 func (p *Pool) asynchronousWorker() {
 	var (
 		n      int
 		addVal = -1
 	)
-	defer func() { p.count.Add(addVal) }()
-	// Hard working, one by one, job never empty, worker never die.
-	for !p.closed.Val() {
-		if p.paused.Load() {
-			return
-		}
-		listItem := p.list.PopBack()
+	defer func() {
+		p.mu.Lock()
+		p.count.Add(addVal)
+		p.idle.Broadcast()
+		p.mu.Unlock()
+	}()
+	for {
+		listItem := p.nextJob()
 		if listItem == nil {
-			return
-		}
-		// Avoid starting new work after Pause() is observed.
-		if p.paused.Load() {
-			p.list.PushBack(listItem)
 			return
 		}
 		listItem.Func(listItem.Ctx)
