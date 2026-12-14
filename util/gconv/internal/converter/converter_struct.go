@@ -8,7 +8,6 @@ package converter
 
 import (
 	"reflect"
-	"strings"
 
 	"github.com/gogf/gf/v2/errors/gcode"
 	"github.com/gogf/gf/v2/errors/gerror"
@@ -275,7 +274,6 @@ func (c *Converter) bindStructWithLoopFieldInfos(
 ) (err error) {
 	var (
 		cachedFieldInfo *structcache.CachedFieldInfo
-		fuzzLastKey     string
 		fieldValue      reflect.Value
 		paramKey        string
 		paramValue      any
@@ -310,8 +308,18 @@ func (c *Converter) bindStructWithLoopFieldInfos(
 			continue
 		}
 
-		fuzzLastKey = cachedFieldInfo.LastFuzzyKey.Load().(string)
-		if paramValue, ok = paramsMap[fuzzLastKey]; !ok {
+		// Try the key that this attribute matched last time first. It follows the rules of
+		// fuzzy matching: a key bound by another attribute in this converting is not bound
+		// again, and the empty string records that nothing matched last time, so it is not
+		// taken as a parameter key.
+		paramKey = cachedFieldInfo.LastFuzzyKey.Load().(string)
+		ok = false
+		if paramKey != "" {
+			if _, used := usedParamsKeyOrTagNameMap[paramKey]; !used {
+				paramValue, ok = paramsMap[paramKey]
+			}
+		}
+		if !ok {
 			paramKey, paramValue = fuzzyMatchingFieldName(
 				cachedFieldInfo.RemoveSymbolsFieldName, paramsMap, usedParamsKeyOrTagNameMap,
 			)
@@ -352,8 +360,10 @@ func fuzzyMatchingFieldName(
 		if _, ok := usedParamsKeyMap[paramKey]; ok {
 			continue
 		}
-		removeParamKeyUnderline := utils.RemoveSymbols(paramKey)
-		if strings.EqualFold(fieldName, removeParamKeyUnderline) {
+		// `fieldName` has no symbols already, so this equals comparing it with the
+		// symbol-removed `paramKey`, without allocating a symbol-removed copy for each
+		// key of each converted struct.
+		if utils.EqualFoldWithoutChars(fieldName, paramKey) {
 			return paramKey, paramValue
 		}
 	}

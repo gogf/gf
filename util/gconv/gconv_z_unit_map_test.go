@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/gogf/gf/v2/container/gvar"
 	"github.com/gogf/gf/v2/frame/g"
 	"github.com/gogf/gf/v2/test/gtest"
 	"github.com/gogf/gf/v2/util/gconv"
@@ -411,5 +412,49 @@ func TestMaptoMapsExtra(t *testing.T) {
 		t.AssertNil(err)
 		t.Assert(len(v), 2)
 		t.Assert(v, e)
+	})
+}
+
+// stringerMapKey is a named string map key implementing String, which Map uses for the key.
+type stringerMapKey string
+
+// String returns the key with a prefix, so that a test can tell whether it is called.
+func (k stringerMapKey) String() string {
+	return "key_" + string(k)
+}
+
+// namedMapKey is a named string map key without a String method.
+type namedMapKey string
+
+// TestMapReflectMapKeys covers the keys of maps that are not one of the common map
+// types and are therefore converted by reflection.
+func TestMapReflectMapKeys(t *testing.T) {
+	// Plain string keys are taken as they are, and the values are kept unchanged.
+	gtest.C(t, func(t *gtest.T) {
+		var (
+			v1 = gvar.New(1)
+			v2 = gvar.New("b")
+			m  = gconv.Map(map[string]*gvar.Var{"a": v1, "b_c": v2, "": nil})
+		)
+		t.Assert(len(m), 3)
+		t.Assert(m["a"] == v1, true)
+		t.Assert(m["b_c"] == v2, true)
+		value, ok := m[""]
+		t.Assert(ok, true)
+		t.AssertNil(value)
+	})
+	gtest.C(t, func(t *gtest.T) {
+		t.Assert(gconv.Map(map[string][]int{"a": {1, 2}}), map[string]any{"a": []int{1, 2}})
+	})
+	// A named string key keeps being converted by its String method.
+	gtest.C(t, func(t *gtest.T) {
+		t.Assert(gconv.Map(map[stringerMapKey][]int{"a": {1}}), map[string]any{"key_a": []int{1}})
+	})
+	gtest.C(t, func(t *gtest.T) {
+		t.Assert(gconv.Map(map[namedMapKey][]int{"a": {1}}), map[string]any{"a": []int{1}})
+	})
+	// Keys of other kinds are converted to strings.
+	gtest.C(t, func(t *gtest.T) {
+		t.Assert(gconv.Map(map[int64][]int{1: {1}}), map[string]any{"1": []int{1}})
 	})
 }

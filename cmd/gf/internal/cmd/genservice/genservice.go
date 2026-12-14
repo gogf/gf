@@ -31,11 +31,18 @@ import (
 const (
 	CGenServiceConfig = `gfcli.gen.service`
 	CGenServiceUsage  = `gf gen service [OPTION]`
-	CGenServiceBrief  = `parse struct and associated functions from packages to generate service go file`
-	CGenServiceEg     = `
+	// CGenServiceBrief is shown in `gf gen -h`.
+	CGenServiceBrief = `deprecated: parse struct and associated functions from packages to generate service go file`
+	CGenServiceEg    = `
 gf gen service
 gf gen service -f Snake
 `
+	// genServiceDeprecationNotice is shown in `gf gen service -h` and printed when the command runs.
+	// The command stays usable, and new business components should be maintained as packages under service.
+	genServiceDeprecationNotice = `DEPRECATED: gf gen service is deprecated and is kept only for compatibility.
+Maintain business components as module packages directly under the service directory, for example internal/service/user.`
+	// CGenServiceDc is the description section of `gf gen service -h`.
+	CGenServiceDc                = "\n" + genServiceDeprecationNotice + "\n"
 	CGenServiceBriefSrcFolder    = `source folder path to be parsed. default: internal/logic`
 	CGenServiceBriefDstFolder    = `destination folder path storing automatically generated go files. default: internal/service`
 	CGenServiceBriefFileNameCase = `
@@ -64,6 +71,7 @@ func init() {
 		`CGenServiceUsage`:             CGenServiceUsage,
 		`CGenServiceBrief`:             CGenServiceBrief,
 		`CGenServiceEg`:                CGenServiceEg,
+		`CGenServiceDc`:                CGenServiceDc,
 		`CGenServiceBriefSrcFolder`:    CGenServiceBriefSrcFolder,
 		`CGenServiceBriefDstFolder`:    CGenServiceBriefDstFolder,
 		`CGenServiceBriefFileNameCase`: CGenServiceBriefFileNameCase,
@@ -78,7 +86,7 @@ func init() {
 type (
 	CGenService      struct{}
 	CGenServiceInput struct {
-		g.Meta          `name:"service" config:"{CGenServiceConfig}" usage:"{CGenServiceUsage}" brief:"{CGenServiceBrief}" eg:"{CGenServiceEg}"`
+		g.Meta          `name:"service" config:"{CGenServiceConfig}" usage:"{CGenServiceUsage}" brief:"{CGenServiceBrief}" eg:"{CGenServiceEg}" dc:"{CGenServiceDc}"`
 		SrcFolder       string   `short:"s" name:"srcFolder" brief:"{CGenServiceBriefSrcFolder}" d:"internal/logic"`
 		DstFolder       string   `short:"d" name:"dstFolder" brief:"{CGenServiceBriefDstFolder}" d:"internal/service"`
 		DstFileNameCase string   `short:"f" name:"dstFileNameCase" brief:"{CGenServiceBriefFileNameCase}" d:"Snake"`
@@ -109,7 +117,16 @@ type folderInfo struct {
 	FileInfos []*fileInfo
 }
 
+// Service generates service files from logic packages.
+// It prints a deprecation notice and recommends maintaining business module packages under service.
 func (c CGenService) Service(ctx context.Context, in CGenServiceInput) (out *CGenServiceOutput, err error) {
+	mlog.Print(genServiceDeprecationNotice)
+	return c.generate(ctx, in)
+}
+
+// generate parses source packages and writes service files.
+// The watch-file path calls it again, so the deprecation notice is printed only once.
+func (c CGenService) generate(ctx context.Context, in CGenServiceInput) (out *CGenServiceOutput, err error) {
 	in.SrcFolder = filepath.ToSlash(in.SrcFolder)
 	in.SrcFolder = gstr.TrimRight(in.SrcFolder, `/`)
 	in.WatchFile = filepath.ToSlash(in.WatchFile)
@@ -151,7 +168,7 @@ func (c CGenService) Service(ctx context.Context, in CGenServiceInput) (out *CGe
 
 		in.WatchFile = ""
 		in.Packages = []string{gfile.Basename(watchFileDir)}
-		return c.Service(ctx, in)
+		return c.generate(ctx, in)
 	}
 
 	if !gfile.Exists(in.SrcFolder) {
