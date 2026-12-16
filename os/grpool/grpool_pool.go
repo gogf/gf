@@ -135,10 +135,12 @@ func (p *Pool) IsClosed() bool {
 
 // ShutdownOption controls how Shutdown handles queued jobs.
 type ShutdownOption struct {
-	DiscardQueued bool // Leave queued jobs unrun and wait only for jobs already taken by workers.
+	// DiscardQueued leaves queued jobs unrun and waits only for jobs already taken by workers.
+	// The queued jobs are not removed from the queue, so Jobs still reports them after Shutdown returns.
+	DiscardQueued bool
 }
 
-// Close rejects new jobs and leaves queued jobs unrun without waiting for workers.
+// Close rejects new jobs and leaves queued jobs unrun in the queue without waiting for workers.
 func (p *Pool) Close() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -157,7 +159,10 @@ func (p *Pool) closeLocked(discard bool) {
 
 // Shutdown rejects new jobs and waits for workers to exit. By default it drains
 // queued jobs, even if the pool is paused, unless Close has already been called.
-// Canceling ctx stops the wait and leaves the pool closed.
+// With DiscardQueued, queued jobs are left unrun in the queue and are not removed.
+// Only the first element of option is used.
+// Canceling ctx stops the wait and leaves the pool closed. If there are no running
+// workers and nothing to drain, Shutdown returns nil even if ctx is already canceled.
 // A job must not call Shutdown on its own pool because it would wait for itself.
 func (p *Pool) Shutdown(ctx context.Context, option ...ShutdownOption) error {
 	p.mu.Lock()
