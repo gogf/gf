@@ -33,6 +33,11 @@ func (c *Core) Query(ctx context.Context, sql string, args ...any) (result Resul
 	return c.db.DoQuery(ctx, nil, sql, args...)
 }
 
+// DoQueryForMetadata reads metadata needed to build SQL even during preview.
+func (c *Core) DoQueryForMetadata(ctx context.Context, link Link, sql string, args ...any) (Result, error) {
+	return c.db.DoQuery(context.WithValue(ctx, ctxKeyInternalProducedSQL, struct{}{}), link, sql, args...)
+}
+
 // DoQuery commits the sql string and its arguments to underlying driver
 // through given link object and returns the execution result.
 func (c *Core) DoQuery(ctx context.Context, link Link, sql string, args ...any) (result Result, err error) {
@@ -62,7 +67,7 @@ func (c *Core) DoQuery(ctx context.Context, link Link, sql string, args ...any) 
 	if v := ctx.Value(ctxKeyCatchSQL); v != nil {
 		var (
 			manager      = v.(*CatchSQLManager)
-			formattedSql = FormatSqlWithArgs(sql, args)
+			formattedSql = c.formatSqlWithArgs(sql, args)
 		)
 		manager.SQLArray.Append(formattedSql)
 		if !manager.DoCommit && ctx.Value(ctxKeyInternalProducedSQL) == nil {
@@ -120,7 +125,7 @@ func (c *Core) DoExec(ctx context.Context, link Link, sql string, args ...any) (
 	if v := ctx.Value(ctxKeyCatchSQL); v != nil {
 		var (
 			manager      = v.(*CatchSQLManager)
-			formattedSql = FormatSqlWithArgs(sql, args)
+			formattedSql = c.formatSqlWithArgs(sql, args)
 		)
 		manager.SQLArray.Append(formattedSql)
 		if !manager.DoCommit && ctx.Value(ctxKeyInternalProducedSQL) == nil {
@@ -163,7 +168,7 @@ func (c *Core) DoCommit(ctx context.Context, in DoCommitInput) (out DoCommitOutp
 		stmtSqlRow           *sql.Row
 		rowsAffected         int64
 		cancelFuncForTimeout context.CancelFunc
-		formattedSql         = FormatSqlWithArgs(in.Sql, in.Args)
+		formattedSql         = c.formatSqlWithArgs(in.Sql, in.Args)
 		timestampMilli1      = gtime.TimestampMilli()
 	)
 
@@ -174,7 +179,7 @@ func (c *Core) DoCommit(ctx context.Context, in DoCommitInput) (out DoCommitOutp
 				if v, ok := exception.(error); ok && gerror.HasStack(v) {
 					err = v
 				} else {
-					err = gerror.WrapCodef(gcode.CodeDbOperationError, gerror.NewCodef(gcode.CodeInternalPanic, "%+v", exception), FormatSqlWithArgs(in.Sql, in.Args))
+					err = gerror.WrapCodef(gcode.CodeDbOperationError, gerror.NewCodef(gcode.CodeInternalPanic, "%+v", exception), c.formatSqlWithArgs(in.Sql, in.Args))
 				}
 			}
 		}
@@ -254,15 +259,21 @@ func (c *Core) DoCommit(ctx context.Context, in DoCommitInput) (out DoCommitOutp
 		out.RawResult = sqlResult
 
 	case SqlTypeStmtQueryContext:
+		// A returned Rows still needs its context while the caller scans it.
 		ctx, cancelFuncForTimeout = c.GetCtxTimeout(ctx, ctxTimeoutTypeQuery)
-		defer cancelFuncForTimeout()
 		stmtSqlRows, err = in.Stmt.QueryContext(ctx, in.Args...)
+		if err != nil {
+			cancelFuncForTimeout()
+		}
 		out.RawResult = stmtSqlRows
 
 	case SqlTypeStmtQueryRowContext:
+		// database/sql defers scanning until after QueryRowContext returns.
 		ctx, cancelFuncForTimeout = c.GetCtxTimeout(ctx, ctxTimeoutTypeQuery)
-		defer cancelFuncForTimeout()
 		stmtSqlRow = in.Stmt.QueryRowContext(ctx, in.Args...)
+		if stmtSqlRow.Err() != nil {
+			cancelFuncForTimeout()
+		}
 		out.RawResult = stmtSqlRow
 
 	default:
@@ -303,6 +314,10 @@ func (c *Core) DoCommit(ctx context.Context, in DoCommitInput) (out DoCommitOutp
 		}
 	)
 
+	if stmtSqlRow != nil {
+		sqlObj.Error = stmtSqlRow.Err()
+	}
+
 	// Tracing.
 	c.traceSpanEnd(ctx, span, sqlObj)
 
@@ -314,7 +329,7 @@ func (c *Core) DoCommit(ctx context.Context, in DoCommitInput) (out DoCommitOutp
 		err = gerror.WrapCode(
 			gcode.CodeDbOperationError,
 			err,
-			FormatSqlWithArgs(in.Sql, in.Args),
+			c.formatSqlWithArgs(in.Sql, in.Args),
 		)
 	}
 	return out, err

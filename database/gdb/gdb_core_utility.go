@@ -141,13 +141,27 @@ func (c *Core) TableFields(ctx context.Context, table string, schema ...string) 
 	return
 }
 
+// normalizeTableFieldsName lets a dialect define the cache identity without changing the SQL identifier.
+func (c *Core) normalizeTableFieldsName(ctx context.Context, table, schema string) (string, bool, error) {
+	if wrapper, ok := c.db.(*DriverWrapperDB); ok {
+		if dialect, ok := wrapper.DB.(interface {
+			TableFieldsCacheName(context.Context, string, string) (string, error)
+		}); ok {
+			name, err := dialect.TableFieldsCacheName(ctx, table, schema)
+			return name, true, err
+		}
+	}
+	return table, false, nil
+}
+
 // ClearTableFields removes certain cached table fields of current configuration group.
 func (c *Core) ClearTableFields(ctx context.Context, table string, schema ...string) (err error) {
-	tableFieldsCacheKey := genTableFieldsCacheKey(
-		c.db.GetGroup(),
-		gutil.GetOrDefaultStr(c.db.GetSchema(), schema...),
-		table,
-	)
+	database := gutil.GetOrDefaultStr(c.db.GetSchema(), schema...)
+	name, _, err := c.normalizeTableFieldsName(ctx, table, database)
+	if err != nil {
+		return err
+	}
+	tableFieldsCacheKey := genTableFieldsCacheKey(c.db.GetGroup(), database, name)
 	_, err = c.innerMemCache.Remove(ctx, tableFieldsCacheKey)
 	return
 }

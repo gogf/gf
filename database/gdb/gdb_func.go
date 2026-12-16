@@ -116,6 +116,12 @@ func ToSQL(ctx context.Context, f func(ctx context.Context) error) (sql string, 
 	return
 }
 
+// IsSQLPreview reports whether ctx captures SQL without executing application statements.
+func IsSQLPreview(ctx context.Context) bool {
+	manager, ok := ctx.Value(ctxKeyCatchSQL).(*CatchSQLManager)
+	return ok && !manager.DoCommit
+}
+
 // CatchSQL catches and returns all sql statements that are EXECUTED in given closure function.
 // Be caution that, all the following sql statements should use the context object passing by function `f`.
 func CatchSQL(ctx context.Context, f func(ctx context.Context) error) (sqlArray []string, err error) {
@@ -923,11 +929,16 @@ func handleSliceAndStructArgsForSql(oldSql string, oldArgs []any) (newSql string
 			switch oldArg.(type) {
 			// Do not append Raw arg to args but directly into the sql.
 			case Raw, *Raw:
-				var counter = 0
+				var (
+					counter = 0
+					target  = index + insertHolderCount + 1
+					rawSQL  = gconv.String(oldArg)
+				)
 				newSql = gstr.ReplaceFunc(newSql, `?`, func(s string) string {
 					counter++
-					if counter == index+insertHolderCount+1 {
-						return gconv.String(oldArg)
+					if counter == target {
+						insertHolderCount += strings.Count(rawSQL, "?") - 1
+						return rawSQL
 					}
 					return s
 				})
@@ -939,6 +950,16 @@ func handleSliceAndStructArgsForSql(oldSql string, oldArgs []any) (newSql string
 		}
 	}
 	return
+}
+
+// formatSqlWithArgs lets the driver render diagnostic output for its own bind syntax.
+func (c *Core) formatSqlWithArgs(sql string, args []any) string {
+	if wrapper, ok := c.db.(*DriverWrapperDB); ok {
+		if formatter, ok := wrapper.DB.(interface{ FormatSqlWithArgs(string, []any) string }); ok {
+			return formatter.FormatSqlWithArgs(sql, args)
+		}
+	}
+	return FormatSqlWithArgs(sql, args)
 }
 
 // FormatSqlWithArgs binds the arguments to the sql string and returns a complete

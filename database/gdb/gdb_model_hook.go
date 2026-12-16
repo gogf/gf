@@ -187,20 +187,13 @@ func (h *HookInsertInput) Next(ctx context.Context) (result sql.Result, err erro
 		return h.handler(ctx, h)
 	}
 
-	// No need to handle table change.
-
-	// Schema change.
 	if h.Schema != "" && h.Schema != h.originalSchemaName.String() {
 		h.link, err = h.Model.db.GetCore().MasterLink(h.Schema)
 		if err != nil {
 			return
 		}
-		h.Model.db.GetCore().schema = h.Schema
-		defer func() {
-			h.Model.db.GetCore().schema = h.originalSchemaName.String()
-		}()
 	}
-	return h.Model.db.DoInsert(ctx, h.link, h.Table, h.Data, h.Option)
+	return h.Model.writeDB(ctx, h.Schema).DoInsert(ctx, h.link, h.Table, h.Data, h.Option)
 }
 
 // Next calls the next hook handler.
@@ -234,20 +227,23 @@ func (h *HookUpdateInput) Next(ctx context.Context) (result sql.Result, err erro
 		h.Condition = sqlWhere + h.Condition
 	}
 
-	// No need to handle table change.
-
-	// Schema change.
 	if h.Schema != "" && h.Schema != h.originalSchemaName.String() {
 		h.link, err = h.Model.db.GetCore().MasterLink(h.Schema)
 		if err != nil {
 			return
 		}
-		h.Model.db.GetCore().schema = h.Schema
-		defer func() {
-			h.Model.db.GetCore().schema = h.originalSchemaName.String()
-		}()
 	}
-	return h.Model.db.DoUpdate(ctx, h.link, h.Table, h.Data, h.Condition, h.Args...)
+	return h.Model.writeDB(ctx, h.Schema).DoUpdate(ctx, h.link, h.Table, h.Data, h.Condition, h.Args...)
+}
+
+// writeDB keeps metadata on the write schema without changing the model's shared Core.
+func (m *Model) writeDB(ctx context.Context, schema string) DB {
+	if schema == "" || schema == m.db.GetSchema() {
+		return m.db
+	}
+	db := m.db.Ctx(ctx)
+	db.GetCore().schema = schema
+	return db
 }
 
 // Next calls the next hook handler.
