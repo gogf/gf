@@ -225,7 +225,8 @@ func Test_MSSQL_Insert_ToSQL(t *testing.T) {
 		t.AssertNil(err)
 		t.Assert(id, 0)
 		t.Assert(insertUnquote(sqlStr), fmt.Sprintf(
-			"INSERT INTO %s(NAME) OUTPUT INSERTED.ID VALUES('a')", identityTable,
+			"DECLARE @__gf_inserted TABLE (id BIGINT); INSERT INTO %s(NAME) OUTPUT INSERTED.ID INTO @__gf_inserted VALUES('a'); SELECT id FROM @__gf_inserted",
+			identityTable,
 		))
 
 		count, err := db.Model(identityTable).Count()
@@ -275,7 +276,8 @@ func Test_MSSQL_Insert_CatchSQL(t *testing.T) {
 		t.Assert(id, 1)
 		t.AssertGT(len(sqlArray), 0)
 		t.Assert(insertUnquote(sqlArray[len(sqlArray)-1]), fmt.Sprintf(
-			"INSERT INTO %s(NAME) OUTPUT INSERTED.ID VALUES('a')", table,
+			"DECLARE @__gf_inserted TABLE (id BIGINT); INSERT INTO %s(NAME) OUTPUT INSERTED.ID INTO @__gf_inserted VALUES('a'); SELECT id FROM @__gf_inserted",
+			table,
 		))
 
 		value, err := db.Model(table).Where("id", 1).Value("name")
@@ -291,15 +293,58 @@ func Test_MSSQL_Insert_CatchSQL(t *testing.T) {
 		t.AssertNil(err)
 		t.AssertGE(len(sqlArray), 2)
 		t.Assert(insertUnquote(sqlArray[len(sqlArray)-2]), fmt.Sprintf(
-			"INSERT INTO %s(NAME) OUTPUT INSERTED.ID VALUES('b')", table,
+			"DECLARE @__gf_inserted TABLE (id BIGINT); INSERT INTO %s(NAME) OUTPUT INSERTED.ID INTO @__gf_inserted VALUES('b'); SELECT id FROM @__gf_inserted",
+			table,
 		))
 		t.Assert(insertUnquote(sqlArray[len(sqlArray)-1]), fmt.Sprintf(
-			"INSERT INTO %s(NAME) OUTPUT INSERTED.ID VALUES('c')", table,
+			"DECLARE @__gf_inserted TABLE (id BIGINT); INSERT INTO %s(NAME) OUTPUT INSERTED.ID INTO @__gf_inserted VALUES('c'); SELECT id FROM @__gf_inserted",
+			table,
 		))
 
 		count, err := db.Model(table).Count()
 		t.AssertNil(err)
 		t.Assert(count, 3)
+	})
+}
+
+// Test_MSSQL_Insert_IdentityTrigger tests inserting into a table that has both an IDENTITY column
+// and an enabled AFTER INSERT trigger, ensuring OUTPUT ... INTO avoids SQL Server Error 334.
+func Test_MSSQL_Insert_IdentityTrigger(t *testing.T) {
+	table := insertCreateIdentityTable()
+	defer dropTable(table)
+
+	triggerName := fmt.Sprintf("tr_%s_i", table)
+	_, err := db.Exec(ctx, fmt.Sprintf(`
+		CREATE TRIGGER %s ON %s
+		AFTER INSERT
+		AS
+		BEGIN
+			SET NOCOUNT ON;
+			UPDATE t
+			SET t.NAME = t.NAME + '_triggered'
+			FROM %s t
+			INNER JOIN inserted i ON t.ID = i.ID;
+		END
+	`, triggerName, table, table))
+	gtest.AssertNil(err)
+
+	gtest.C(t, func(t *gtest.T) {
+		id, err := db.Model(table).Ctx(ctx).Data(g.Map{"name": "a"}).InsertAndGetId()
+		t.AssertNil(err)
+		t.Assert(id, 1)
+
+		res, err := db.Model(table).Ctx(ctx).Data(g.List{{"name": "b"}, {"name": "c"}}).Insert()
+		t.AssertNil(err)
+		affected, err := res.RowsAffected()
+		t.AssertNil(err)
+		t.Assert(affected, 2)
+		firstBatchId, err := res.LastInsertId()
+		t.AssertNil(err)
+		t.Assert(firstBatchId, 2)
+
+		names, err := db.Model(table).OrderAsc("id").Array("name")
+		t.AssertNil(err)
+		t.Assert(names, g.Slice{"a_triggered", "b_triggered", "c_triggered"})
 	})
 }
 
