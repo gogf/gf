@@ -156,7 +156,7 @@ func PosR(haystack, needle string, startOffset ...int) int {
 	}
 
 	if offset < 0 {
-		haystack = haystack[:offset+length+1]
+		haystack = haystack[:min(offset+length+len(needle), length)]
 	} else {
 		haystack = haystack[offset:]
 	}
@@ -190,7 +190,7 @@ func PosRI(haystack, needle string, startOffset ...int) int {
 	}
 
 	if offset < 0 {
-		haystack = haystack[:offset+length+1]
+		haystack = haystack[:min(offset+length+len(needle), length)]
 	} else {
 		haystack = haystack[offset:]
 	}
