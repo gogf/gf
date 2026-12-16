@@ -1,3 +1,5 @@
+//go:build !gbase8s_gci || !cgo
+
 package gbase8s
 
 import (
