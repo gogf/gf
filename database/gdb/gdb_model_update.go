@@ -51,7 +51,7 @@ func (m *Model) Update(dataAndWhere ...any) (result sql.Result, err error) {
 		newData                                       any
 		stm                                           = m.softTimeMaintainer()
 		reflectInfo                                   = reflection.OriginTypeAndKind(m.data)
-		conditionWhere, conditionExtra, conditionArgs = m.formatCondition(ctx, false, false)
+		conditionWhere, conditionExtra, conditionArgs = m.formatCondition(ctx, false, false, false)
 		conditionStr                                  = conditionWhere + conditionExtra
 		fieldNameUpdate, fieldTypeUpdate              = stm.GetFieldInfo(ctx, "", m.tablesInit, SoftTimeFieldUpdate)
 	)
