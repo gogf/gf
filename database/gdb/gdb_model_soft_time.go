@@ -207,20 +207,25 @@ func (m *softTimeMaintainer) GetDeleteCondition(ctx context.Context) string {
 	if m.unscoped {
 		return ""
 	}
-	conditionArray := garray.NewStrArray()
-	if gstr.Contains(m.tables, " JOIN ") {
+	var (
+		conditionArray = garray.NewStrArray()
+		maskedTables   = maskParenthesizedContent(m.tables)
+	)
+	if gstr.Contains(maskedTables, " JOIN ") {
 		// Base table.
-		tableMatch, _ := gregex.MatchString(`(.+?) [A-Z]+ JOIN`, m.tables)
-		conditionArray.Append(m.getConditionOfTableStringForSoftDeleting(ctx, tableMatch[1]))
+		tableMatch, _ := gregex.MatchString(`(.+?) [A-Z]+ JOIN`, maskedTables)
+		if len(tableMatch) > 1 {
+			conditionArray.Append(m.getConditionOfTableStringForSoftDeleting(ctx, tableMatch[1]))
+		}
 		// Multiple joined tables, exclude the sub query sql which contains char '(' and ')'.
-		tableMatches, _ := gregex.MatchAllString(`JOIN ([^()]+?) ON`, m.tables)
+		tableMatches, _ := gregex.MatchAllString(`JOIN ([^()]+?) ON`, maskedTables)
 		for _, match := range tableMatches {
 			conditionArray.Append(m.getConditionOfTableStringForSoftDeleting(ctx, match[1]))
 		}
 	}
-	if conditionArray.Len() == 0 && gstr.Contains(m.tables, ",") {
+	if conditionArray.Len() == 0 && gstr.Contains(maskedTables, ",") {
 		// Multiple base tables.
-		for _, s := range gstr.SplitAndTrim(m.tables, ",") {
+		for _, s := range gstr.SplitAndTrim(maskedTables, ",") {
 			conditionArray.Append(m.getConditionOfTableStringForSoftDeleting(ctx, s))
 		}
 	}
@@ -228,12 +233,82 @@ func (m *softTimeMaintainer) GetDeleteCondition(ctx context.Context) string {
 	if conditionArray.Len() > 0 {
 		return conditionArray.Join(sqlAnd)
 	}
-	// Only one table.
+	// Only one table; skip parenthesized derived tables / subqueries.
+	if strings.HasPrefix(strings.TrimSpace(m.tablesInit), "(") {
+		return ""
+	}
 	fieldName, fieldType := m.GetFieldInfo(ctx, "", m.tablesInit, SoftTimeFieldDelete)
 	if fieldName != "" {
 		return m.buildDeleteCondition(ctx, "", fieldName, fieldType)
 	}
 	return ""
+}
+
+// maskParenthesizedContent replaces the content inside every top-level pair of parentheses
+// with empty parentheses "()", so top-level table parsing ignores commas and JOIN clauses
+// nested inside derived-table subqueries or ON(...) expressions.
+func maskParenthesizedContent(s string) string {
+	if !strings.ContainsRune(s, '(') {
+		return s
+	}
+	var (
+		builder strings.Builder
+		depth   int
+		quote   byte
+	)
+	builder.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		if quote != 0 {
+			if depth == 0 {
+				builder.WriteByte(ch)
+			}
+			if quote == '\'' && ch == '\\' && i+1 < len(s) {
+				i++
+				if depth == 0 {
+					builder.WriteByte(s[i])
+				}
+				continue
+			}
+			if ch == quote {
+				if i+1 < len(s) && s[i+1] == quote {
+					i++
+					if depth == 0 {
+						builder.WriteByte(s[i])
+					}
+					continue
+				}
+				quote = 0
+			}
+			continue
+		}
+		switch ch {
+		case '\'', '"', '`':
+			quote = ch
+			if depth == 0 {
+				builder.WriteByte(ch)
+			}
+		case '(':
+			if depth == 0 {
+				builder.WriteByte(ch)
+			}
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+				if depth == 0 {
+					builder.WriteByte(ch)
+				}
+			} else {
+				builder.WriteByte(ch)
+			}
+		default:
+			if depth == 0 {
+				builder.WriteByte(ch)
+			}
+		}
+	}
+	return builder.String()
 }
 
 // getConditionOfTableStringForSoftDeleting does something as its name describes.
@@ -243,6 +318,10 @@ func (m *softTimeMaintainer) GetDeleteCondition(ctx context.Context) string {
 // - `demo`
 // - demo
 func (m *softTimeMaintainer) getConditionOfTableStringForSoftDeleting(ctx context.Context, s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" || strings.HasPrefix(s, "(") {
+		return ""
+	}
 	var (
 		table  string
 		schema string
