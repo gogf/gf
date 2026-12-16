@@ -442,8 +442,8 @@ func parseConfigNodeLink(node *ConfigNode) (*ConfigNode, error) {
 		if len(match) <= 5 {
 			return nil, gerror.NewCodef(
 				gcode.CodeInvalidParameter,
-				`invalid link configuration: %s, shuold be pattern like: %s`,
-				link, linkPatternDescription,
+				`invalid link configuration: expected pattern %s`,
+				linkPatternDescription,
 			)
 		}
 		node.Type = match[1]
