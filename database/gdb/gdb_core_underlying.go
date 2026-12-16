@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strings"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/trace"
@@ -22,6 +23,7 @@ import (
 	"github.com/gogf/gf/v2/errors/gcode"
 	"github.com/gogf/gf/v2/errors/gerror"
 	"github.com/gogf/gf/v2/internal/intlog"
+	"github.com/gogf/gf/v2/net/gtrace"
 	"github.com/gogf/gf/v2/os/gtime"
 	"github.com/gogf/gf/v2/util/gconv"
 	"github.com/gogf/gf/v2/util/guid"
@@ -163,7 +165,6 @@ func (c *Core) DoCommit(ctx context.Context, in DoCommitInput) (out DoCommitOutp
 		stmtSqlRow           *sql.Row
 		rowsAffected         int64
 		cancelFuncForTimeout context.CancelFunc
-		formattedSql         = FormatSqlWithArgs(in.Sql, in.Args)
 		timestampMilli1      = gtime.TimestampMilli()
 	)
 
@@ -189,10 +190,6 @@ func (c *Core) DoCommit(ctx context.Context, in DoCommitInput) (out DoCommitOutp
 	switch in.Type {
 	case SqlTypeBegin:
 		ctx, cancelFuncForTimeout = c.GetCtxTimeout(ctx, ctxTimeoutTypeTrans)
-		formattedSql = fmt.Sprintf(
-			`%s (IosolationLevel: %s, ReadOnly: %t)`,
-			formattedSql, in.TxOptions.Isolation.String(), in.TxOptions.ReadOnly,
-		)
 		if sqlTx, err = in.Db.BeginTx(ctx, &in.TxOptions); err == nil {
 			tx := &TXCore{
 				db:            c.db,
@@ -286,22 +283,31 @@ func (c *Core) DoCommit(ctx context.Context, in DoCommitInput) (out DoCommitOutp
 			sql:  in.Sql,
 		}
 	}
-	var (
-		timestampMilli2 = gtime.TimestampMilli()
-		sqlObj          = &Sql{
-			Sql:           in.Sql,
-			Type:          in.Type,
-			Args:          in.Args,
-			Format:        formattedSql,
-			Error:         err,
-			Start:         timestampMilli1,
-			End:           timestampMilli2,
-			Group:         c.db.GetGroup(),
-			Schema:        c.db.GetSchema(),
-			RowsAffected:  rowsAffected,
-			IsTransaction: in.IsTransaction,
+	timestampMilli2 := gtime.TimestampMilli()
+	// The formatted SQL is only consumed by debug logging and tracing.
+	var formattedSql string
+	if c.db.GetDebug() || (!gtrace.IsUsingDefaultProvider() && gtrace.IsTracingInternal()) {
+		formattedSql = FormatSqlWithArgs(in.Sql, in.Args)
+		if in.Type == SqlTypeBegin {
+			formattedSql = fmt.Sprintf(
+				`%s (IosolationLevel: %s, ReadOnly: %t)`,
+				formattedSql, in.TxOptions.Isolation.String(), in.TxOptions.ReadOnly,
+			)
 		}
-	)
+	}
+	sqlObj := &Sql{
+		Sql:           in.Sql,
+		Type:          in.Type,
+		Args:          in.Args,
+		Format:        formattedSql,
+		Error:         err,
+		Start:         timestampMilli1,
+		End:           timestampMilli2,
+		Group:         c.db.GetGroup(),
+		Schema:        c.db.GetSchema(),
+		RowsAffected:  rowsAffected,
+		IsTransaction: in.IsTransaction,
+	}
 
 	// Tracing.
 	c.traceSpanEnd(ctx, span, sqlObj)
@@ -393,57 +399,61 @@ func (c *Core) FormatUpsert(columns []string, list List, option DoInsertOption) 
 	var onDuplicateStr string
 	if option.OnDuplicateStr != "" {
 		onDuplicateStr = option.OnDuplicateStr
-	} else if len(option.OnDuplicateMap) > 0 {
-		for k, v := range option.OnDuplicateMap {
-			if len(onDuplicateStr) > 0 {
-				onDuplicateStr += ","
-			}
-			switch v.(type) {
-			case Raw, *Raw:
-				onDuplicateStr += fmt.Sprintf(
-					"%s=%s",
-					c.QuoteWord(k),
-					v,
-				)
-			case Counter, *Counter:
-				var counter Counter
-				switch value := v.(type) {
-				case Counter:
-					counter = value
-				case *Counter:
-					counter = *value
-				}
-				operator, columnVal := c.getCounterAlter(counter)
-				onDuplicateStr += fmt.Sprintf(
-					"%s=%s%s%s",
-					c.QuoteWord(k),
-					c.QuoteWord(counter.Field),
-					operator,
-					gconv.String(columnVal),
-				)
-			default:
-				onDuplicateStr += fmt.Sprintf(
-					"%s=VALUES(%s)",
-					c.QuoteWord(k),
-					c.QuoteWord(gconv.String(v)),
-				)
-			}
-		}
 	} else {
-		for _, column := range columns {
-			// If it's `SAVE` operation, do not automatically update the creating time.
-			if c.IsSoftCreatedFieldName(column) {
-				continue
+		var builder strings.Builder
+		if len(option.OnDuplicateMap) > 0 {
+			for k, v := range option.OnDuplicateMap {
+				if builder.Len() > 0 {
+					builder.WriteByte(',')
+				}
+				switch v.(type) {
+				case Raw, *Raw:
+					builder.WriteString(fmt.Sprintf(
+						"%s=%s",
+						c.QuoteWord(k),
+						v,
+					))
+				case Counter, *Counter:
+					var counter Counter
+					switch value := v.(type) {
+					case Counter:
+						counter = value
+					case *Counter:
+						counter = *value
+					}
+					operator, columnVal := c.getCounterAlter(counter)
+					builder.WriteString(fmt.Sprintf(
+						"%s=%s%s%s",
+						c.QuoteWord(k),
+						c.QuoteWord(counter.Field),
+						operator,
+						gconv.String(columnVal),
+					))
+				default:
+					builder.WriteString(fmt.Sprintf(
+						"%s=VALUES(%s)",
+						c.QuoteWord(k),
+						c.QuoteWord(gconv.String(v)),
+					))
+				}
 			}
-			if len(onDuplicateStr) > 0 {
-				onDuplicateStr += ","
+		} else {
+			for _, column := range columns {
+				// If it's `SAVE` operation, do not automatically update the creating time.
+				if c.IsSoftCreatedFieldName(column) {
+					continue
+				}
+				if builder.Len() > 0 {
+					builder.WriteByte(',')
+				}
+				quoted := c.QuoteWord(column)
+				builder.WriteString(quoted)
+				builder.WriteString("=VALUES(")
+				builder.WriteString(quoted)
+				builder.WriteByte(')')
 			}
-			onDuplicateStr += fmt.Sprintf(
-				"%s=VALUES(%s)",
-				c.QuoteWord(column),
-				c.QuoteWord(column),
-			)
 		}
+		onDuplicateStr = builder.String()
 	}
 
 	return InsertOnDuplicateKeyUpdate + " " + onDuplicateStr, nil

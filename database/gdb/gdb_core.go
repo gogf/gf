@@ -401,7 +401,7 @@ func (c *Core) Save(ctx context.Context, table string, data any, batch ...int) (
 func (c *Core) fieldsToSequence(ctx context.Context, table string, fields []string) ([]string, error) {
 	var (
 		fieldSet               = gset.NewStrSetFrom(fields)
-		fieldsResultInSequence = make([]string, 0)
+		fieldsResultInSequence = make([]string, 0, len(fields))
 		tableFields, err       = c.db.TableFields(ctx, c.tableNameForFields(table))
 	)
 	if err != nil {
@@ -608,8 +608,8 @@ func (c *Core) DoUpdate(ctx context.Context, link Link, table string, data any, 
 		}
 		// Sort the data keys in sequence of table fields.
 		var (
-			dataKeys       = make([]string, 0)
-			keysInSequence = make([]string, 0)
+			dataKeys       = make([]string, 0, len(dataMap))
+			keysInSequence []string
 		)
 		for k := range dataMap {
 			dataKeys = append(dataKeys, k)

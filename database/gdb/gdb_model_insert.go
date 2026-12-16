@@ -377,8 +377,9 @@ func (m *Model) formatDoInsertOption(insertOption InsertOption, columnNames []st
 			reflectInfo := reflection.OriginValueAndKind(m.onDuplicate)
 			switch reflectInfo.OriginKind {
 			case reflect.String:
-				option.OnDuplicateMap = make(map[string]any)
-				for _, v := range gstr.SplitAndTrim(reflectInfo.OriginValue.String(), ",") {
+				onDuplicateKeys := gstr.SplitAndTrim(reflectInfo.OriginValue.String(), ",")
+				option.OnDuplicateMap = make(map[string]any, len(onDuplicateKeys))
+				for _, v := range onDuplicateKeys {
 					if onDuplicateExKeySet.Contains(m.db.FoldIdentifier(v)) {
 						continue
 					}
@@ -386,8 +387,9 @@ func (m *Model) formatDoInsertOption(insertOption InsertOption, columnNames []st
 				}
 
 			case reflect.Map:
-				option.OnDuplicateMap = make(map[string]any)
-				for k, v := range gconv.Map(m.onDuplicate) {
+				onDuplicateData := gconv.Map(m.onDuplicate)
+				option.OnDuplicateMap = make(map[string]any, len(onDuplicateData))
+				for k, v := range onDuplicateData {
 					if onDuplicateExKeySet.Contains(m.db.FoldIdentifier(k)) {
 						continue
 					}
@@ -395,8 +397,9 @@ func (m *Model) formatDoInsertOption(insertOption InsertOption, columnNames []st
 				}
 
 			case reflect.Slice, reflect.Array:
-				option.OnDuplicateMap = make(map[string]any)
-				for _, v := range gconv.Strings(m.onDuplicate) {
+				onDuplicateKeys := gconv.Strings(m.onDuplicate)
+				option.OnDuplicateMap = make(map[string]any, len(onDuplicateKeys))
+				for _, v := range onDuplicateKeys {
 					if onDuplicateExKeySet.Contains(m.db.FoldIdentifier(v)) {
 						continue
 					}
@@ -412,7 +415,7 @@ func (m *Model) formatDoInsertOption(insertOption InsertOption, columnNames []st
 			}
 		}
 	} else if onDuplicateExKeySet.Size() > 0 {
-		option.OnDuplicateMap = make(map[string]any)
+		option.OnDuplicateMap = make(map[string]any, len(columnNames))
 		for _, v := range columnNames {
 			if onDuplicateExKeySet.Contains(m.db.FoldIdentifier(v)) {
 				continue
