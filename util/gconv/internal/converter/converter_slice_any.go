@@ -100,8 +100,11 @@ func (c *Converter) SliceAny(anyInput any, _ ...SliceOption) ([]any, error) {
 			array[k] = v
 		}
 	case []uint32:
-		for _, v := range value {
-			array = append(array, v)
+		if len(value) > 0 {
+			array = make([]any, len(value))
+			for k, v := range value {
+				array[k] = v
+			}
 		}
 	case []uint64:
 		array = make([]any, len(value))
