@@ -1034,6 +1034,16 @@ func (m *Model) formatCondition(
 	}
 	// HAVING.
 	if len(m.having) > 0 {
+		var (
+			havingSchema = m.schema
+			havingTable  = m.tables
+		)
+		if actualSchema, err := m.getActualSchema(ctx, havingSchema); err == nil {
+			havingSchema = actualSchema
+		}
+		if actualTable, err := m.getActualTable(ctx, havingTable); err == nil {
+			havingTable = actualTable
+		}
 		havingHolder := WhereHolder{
 			Where:  m.having[0],
 			Args:   gconv.Interfaces(m.having[1]),
@@ -1043,8 +1053,8 @@ func (m *Model) formatCondition(
 			WhereHolder: havingHolder,
 			OmitNil:     m.option&optionOmitNilWhere > 0,
 			OmitEmpty:   m.option&optionOmitEmptyWhere > 0,
-			Schema:      m.schema,
-			Table:       m.tables,
+			Schema:      havingSchema,
+			Table:       havingTable,
 		})
 		if len(havingStr) > 0 {
 			conditionExtra += " HAVING " + havingStr
