@@ -7,6 +7,8 @@
 package gmeta_test
 
 import (
+	"reflect"
+	"sync"
 	"testing"
 
 	"github.com/gogf/gf/v2/internal/json"
@@ -69,5 +71,72 @@ func TestMeta_Json(t *testing.T) {
 		b, err := json.Marshal(a)
 		t.AssertNil(err)
 		t.Assert(string(b), `{"Id":100}`)
+	})
+}
+
+func TestMeta_Data_Types(t *testing.T) {
+	type A struct {
+		gmeta.Meta `tag:"123" orm:"456"`
+		Id         int
+	}
+	type B struct {
+		Id int
+	}
+
+	gtest.C(t, func(t *gtest.T) {
+		var (
+			a      *A
+			expect = map[string]string{"tag": "123", "orm": "456"}
+		)
+		for _, object := range []any{
+			A{}, &A{}, a, &a, []A{}, []*A{}, &[]A{}, reflect.TypeOf(a), reflect.ValueOf(a),
+		} {
+			// The first call parses the metadata, the second one reads it from cache.
+			t.Assert(gmeta.Data(object), expect)
+			t.Assert(gmeta.Data(object), expect)
+		}
+
+		t.AssertNE(gmeta.Data(B{}), nil)
+		t.Assert(len(gmeta.Data(B{})), 0)
+		t.AssertNil(gmeta.Get(B{}, "tag"))
+		t.AssertNil(gmeta.Data(1))
+		t.AssertNil(gmeta.Data(nil))
+	})
+}
+
+func TestMeta_Data_SameTypeName(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		type A struct {
+			gmeta.Meta `tag:"1"`
+		}
+		t.AssertEQ(gmeta.Get(A{}, "tag").String(), "1")
+	})
+	gtest.C(t, func(t *gtest.T) {
+		type A struct {
+			gmeta.Meta `tag:"2"`
+		}
+		t.AssertEQ(gmeta.Get(A{}, "tag").String(), "2")
+	})
+}
+
+func TestMeta_Data_Modify(t *testing.T) {
+	type A struct {
+		gmeta.Meta `tag:"123"`
+	}
+
+	gtest.C(t, func(t *gtest.T) {
+		var wg sync.WaitGroup
+		for i := 0; i < 10; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				data := gmeta.Data(&A{})
+				data["tag"] = "changed"
+				data["new"] = "new"
+			}()
+		}
+		wg.Wait()
+		t.Assert(gmeta.Data(&A{}), map[string]string{"tag": "123"})
+		t.AssertNil(gmeta.Get(&A{}, "new"))
 	})
 }
