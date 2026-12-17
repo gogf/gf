@@ -144,10 +144,26 @@ func (c *Core) TableFields(ctx context.Context, table string, schema ...string) 
 // configuration group, including the soft time metadata derived from them.
 // The optional schema parameter is accepted for compatibility and is not used.
 func (c *Core) ClearTableFields(ctx context.Context, table string, schema ...string) (err error) {
-	if err = c.removeInnerMemCacheTableFields(ctx, table); err != nil {
+	var (
+		softTimePrefix = genSoftTimeFieldNameTypeCacheKeyPrefix(table)
+		groupPrefix    = fmt.Sprintf(`%s%s@`, cachePrefixTableFields, c.db.GetGroup())
+		tableSuffix    = `#` + table
+		removedKeys    = make([]any, 0)
+	)
+	keys, err := c.innerMemCache.KeyStrings(ctx)
+	if err != nil {
 		return err
 	}
-	return c.removeInnerMemCacheKeys(ctx, genSoftTimeFieldNameTypeCacheKeyPrefix(table))
+	for _, key := range keys {
+		if gstr.HasPrefix(key, softTimePrefix) ||
+			gstr.HasPrefix(key, groupPrefix) && gstr.HasSuffix(key, tableSuffix) {
+			removedKeys = append(removedKeys, key)
+		}
+	}
+	if len(removedKeys) == 0 {
+		return nil
+	}
+	return c.innerMemCache.Removes(ctx, removedKeys)
 }
 
 // ClearTableFieldsAll removes all cached table fields of current configuration group,
@@ -171,29 +187,6 @@ func (c *Core) removeInnerMemCacheKeys(ctx context.Context, prefixes ...string) 
 				removedKeys = append(removedKeys, key)
 				break
 			}
-		}
-	}
-	if len(removedKeys) == 0 {
-		return nil
-	}
-	return c.innerMemCache.Removes(ctx, removedKeys)
-}
-
-// removeInnerMemCacheTableFields removes the cached table fields of `table` in every schema of
-// current configuration group.
-func (c *Core) removeInnerMemCacheTableFields(ctx context.Context, table string) (err error) {
-	var (
-		groupPrefix = fmt.Sprintf(`%s%s@`, cachePrefixTableFields, c.db.GetGroup())
-		tableSuffix = `#` + table
-	)
-	keys, err := c.innerMemCache.KeyStrings(ctx)
-	if err != nil {
-		return err
-	}
-	removedKeys := make([]any, 0)
-	for _, key := range keys {
-		if gstr.HasPrefix(key, groupPrefix) && gstr.HasSuffix(key, tableSuffix) {
-			removedKeys = append(removedKeys, key)
 		}
 	}
 	if len(removedKeys) == 0 {
