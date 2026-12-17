@@ -18,23 +18,7 @@ import (
 
 // Open creates and returns an underlying sql.DB object for clickhouse.
 func (d *Driver) Open(config *gdb.ConfigNode) (db *sql.DB, err error) {
-	var source string
-	// clickhouse://username:password@host1:9000,host2:9000/database?dial_timeout=200ms&max_execution_time=60
-	if config.Pass != "" {
-		source = fmt.Sprintf(
-			"clickhouse://%s:%s@%s:%s/%s?debug=%t",
-			config.User, url.PathEscape(config.Pass),
-			config.Host, config.Port, config.Name, config.Debug,
-		)
-	} else {
-		source = fmt.Sprintf(
-			"clickhouse://%s@%s:%s/%s?debug=%t",
-			config.User, config.Host, config.Port, config.Name, config.Debug,
-		)
-	}
-	if config.Extra != "" {
-		source = fmt.Sprintf("%s&%s", source, config.Extra)
-	}
+	source := configNodeToSource(config)
 	if db, err = sql.Open(driverName, source); err != nil {
 		err = gerror.WrapCodef(
 			gcode.CodeDbOperationError, err,
@@ -43,4 +27,25 @@ func (d *Driver) Open(config *gdb.ConfigNode) (db *sql.DB, err error) {
 		return nil, err
 	}
 	return
+}
+
+// configNodeToSource builds the DSN for `config`. The user name and the password are
+// percent-encoded for the URL userinfo part, and the database name for the path, so
+// characters like `@`, `:` or `/` cannot move the host or the database of the connection.
+// clickhouse://username:password@host1:9000,host2:9000/database?dial_timeout=200ms&max_execution_time=60
+func configNodeToSource(config *gdb.ConfigNode) string {
+	var userInfo string
+	if config.Pass != "" {
+		userInfo = url.UserPassword(config.User, config.Pass).String()
+	} else {
+		userInfo = url.User(config.User).String()
+	}
+	source := fmt.Sprintf(
+		"clickhouse://%s@%s:%s/%s?debug=%t",
+		userInfo, config.Host, config.Port, url.PathEscape(config.Name), config.Debug,
+	)
+	if config.Extra != "" {
+		source = fmt.Sprintf("%s&%s", source, config.Extra)
+	}
+	return source
 }
