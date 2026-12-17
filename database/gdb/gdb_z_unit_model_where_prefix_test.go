@@ -38,6 +38,14 @@ func Test_Model_Where_AutoPrefix(t *testing.T) {
 	})
 	gtest.C(t, func(t *gtest.T) {
 		db := newDialectFakeDB("id", "lang")
+		sql, _ := db.Model("a").As("x").
+			LeftJoin("b", "b.id=x.id").
+			Where(map[string]any{"id": 1}).
+			getFormattedSqlAndArgs(ctx, SelectTypeDefault, false)
+		t.Assert(sql, `SELECT * FROM "a" AS x LEFT JOIN "b" ON (b.id=x.id) WHERE "x"."id"=?`)
+	})
+	gtest.C(t, func(t *gtest.T) {
+		db := newDialectFakeDB("id", "lang")
 		sql, _ := db.Model("a").
 			LeftJoin("b", "b.id=a.id").
 			Where(map[string]any{"id": 1}).
@@ -83,6 +91,16 @@ func Test_Model_Where_AutoPrefix(t *testing.T) {
 	gtest.C(t, func(t *gtest.T) {
 		db := newDialectFakeDB("id", "lang")
 		type query struct{ Id int }
+		sql, _ := db.Model("a").As("x").
+			LeftJoin("b", "b.id=x.id").
+			Where(query{Id: 1}).
+			getFormattedSqlAndArgs(ctx, SelectTypeDefault, false)
+		t.Assert(sql, `SELECT * FROM "a" AS x LEFT JOIN "b" ON (b.id=x.id) WHERE "x"."id"=?`)
+		t.Assert(db.lookups[0], "#a")
+	})
+	gtest.C(t, func(t *gtest.T) {
+		db := newDialectFakeDB("id", "lang")
+		type query struct{ Id int }
 		sql, _ := db.Model("s.a").
 			LeftJoin("s.b", "s.b.id=s.a.id").
 			Where(query{Id: 1}).
@@ -100,6 +118,15 @@ func Test_Model_Where_AutoPrefix(t *testing.T) {
 			Where(map[string]any{"id": 1}).
 			getFormattedSqlAndArgs(ctx, SelectTypeDefault, false)
 		t.Assert(sql, `SELECT * FROM [s].[a] LEFT JOIN [s].[b] ON (s.b.id=s.a.id) WHERE [a].[id]=?`)
+	})
+	gtest.C(t, func(t *gtest.T) {
+		db := newDialectFakeDB("id", "lang")
+		db.chars = &[2]string{"[", "]"}
+		sql, _ := db.Model("s.a", "x").
+			LeftJoin("s.b", "s.b.id=x.id").
+			Where(map[string]any{"id": 1}).
+			getFormattedSqlAndArgs(ctx, SelectTypeDefault, false)
+		t.Assert(sql, `SELECT * FROM [s].[a] AS [x] LEFT JOIN [s].[b] ON (s.b.id=x.id) WHERE [x].[id]=?`)
 	})
 }
 
