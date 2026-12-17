@@ -85,17 +85,24 @@ func configNodeToTimezone(config *gdb.ConfigNode) string {
 	return timezoneDefault
 }
 
+// quoteDSNValue quotes a value for the ADO-style DSN accepted by go-mssqldb.
+// The value is wrapped in double quotes and inner double quotes are doubled, so
+// semicolons and spaces inside the value cannot split the DSN.
+func quoteDSNValue(value string) string {
+	return `"` + strings.ReplaceAll(value, `"`, `""`) + `"`
+}
+
 func configNodeToSource(config *gdb.ConfigNode) (string, error) {
 	var source string
 	source = fmt.Sprintf(
 		"user id=%s;password=%s;server=%s;encrypt=disable",
-		config.User, config.Pass, config.Host,
+		quoteDSNValue(config.User), quoteDSNValue(config.Pass), quoteDSNValue(config.Host),
 	)
 	if config.Name != "" {
-		source = fmt.Sprintf("%s;database=%s", source, config.Name)
+		source = fmt.Sprintf("%s;database=%s", source, quoteDSNValue(config.Name))
 	}
 	if config.Port != "" {
-		source = fmt.Sprintf("%s;port=%s", source, config.Port)
+		source = fmt.Sprintf("%s;port=%s", source, quoteDSNValue(config.Port))
 	}
 	hasTimezone := false
 	if config.Extra != "" {
@@ -107,6 +114,8 @@ func configNodeToSource(config *gdb.ConfigNode) (string, error) {
 				`invalid extra configuration: %s`, config.Extra,
 			)
 		}
+		// Extra is appended verbatim: it holds driver options in the DSN syntax,
+		// so callers may already quote the values there.
 		for k, v := range extraMap {
 			if strings.EqualFold(k, timezoneParamName) {
 				hasTimezone = true
@@ -115,7 +124,7 @@ func configNodeToSource(config *gdb.ConfigNode) (string, error) {
 		}
 	}
 	if !hasTimezone {
-		source += fmt.Sprintf(`;%s=%s`, timezoneParamName, configNodeToTimezone(config))
+		source += fmt.Sprintf(`;%s=%s`, timezoneParamName, quoteDSNValue(configNodeToTimezone(config)))
 	}
 	return source, nil
 }
