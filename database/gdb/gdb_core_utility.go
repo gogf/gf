@@ -16,7 +16,6 @@ import (
 	"github.com/gogf/gf/v2/errors/gerror"
 	"github.com/gogf/gf/v2/text/gregex"
 	"github.com/gogf/gf/v2/text/gstr"
-	"github.com/gogf/gf/v2/util/gutil"
 )
 
 // GetDB returns the underlying DB.
@@ -141,15 +140,11 @@ func (c *Core) TableFields(ctx context.Context, table string, schema ...string) 
 	return
 }
 
-// ClearTableFields removes certain cached table fields of current configuration group,
-// including the soft time metadata derived from them.
+// ClearTableFields removes the cached table fields of the table in every schema of current
+// configuration group, including the soft time metadata derived from them.
+// The optional schema parameter is accepted for compatibility and is not used.
 func (c *Core) ClearTableFields(ctx context.Context, table string, schema ...string) (err error) {
-	tableFieldsCacheKey := genTableFieldsCacheKey(
-		c.db.GetGroup(),
-		gutil.GetOrDefaultStr(c.db.GetSchema(), schema...),
-		table,
-	)
-	if _, err = c.innerMemCache.Remove(ctx, tableFieldsCacheKey); err != nil {
+	if err = c.removeInnerMemCacheTableFields(ctx, table); err != nil {
 		return err
 	}
 	return c.removeInnerMemCacheKeys(ctx, genSoftTimeFieldNameTypeCacheKeyPrefix(table))
@@ -176,6 +171,29 @@ func (c *Core) removeInnerMemCacheKeys(ctx context.Context, prefixes ...string) 
 				removedKeys = append(removedKeys, key)
 				break
 			}
+		}
+	}
+	if len(removedKeys) == 0 {
+		return nil
+	}
+	return c.innerMemCache.Removes(ctx, removedKeys)
+}
+
+// removeInnerMemCacheTableFields removes the cached table fields of `table` in every schema of
+// current configuration group.
+func (c *Core) removeInnerMemCacheTableFields(ctx context.Context, table string) (err error) {
+	var (
+		groupPrefix = fmt.Sprintf(`%s%s@`, cachePrefixTableFields, c.db.GetGroup())
+		tableSuffix = `#` + table
+	)
+	keys, err := c.innerMemCache.KeyStrings(ctx)
+	if err != nil {
+		return err
+	}
+	removedKeys := make([]any, 0)
+	for _, key := range keys {
+		if gstr.HasPrefix(key, groupPrefix) && gstr.HasSuffix(key, tableSuffix) {
+			removedKeys = append(removedKeys, key)
 		}
 	}
 	if len(removedKeys) == 0 {
