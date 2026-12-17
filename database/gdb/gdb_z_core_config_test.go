@@ -4,9 +4,12 @@
 // If a copy of the MIT was not distributed with this file,
 // You can obtain one at https://github.com/gogf/gf.
 
+// Tests ORM configuration and default group handling.
+
 package gdb
 
 import (
+	"sync"
 	"testing"
 	"time"
 
@@ -208,35 +211,99 @@ func Test_Core_GetPrefix(t *testing.T) {
 	})
 }
 
+// setupDefaultGroupTest isolates group lookups using the built-in driver without a database connection.
+func setupDefaultGroupTest(t *gtest.T, groups ...string) {
+	t.Helper()
+	const driver = "default"
+	var (
+		originalConfig = GetAllConfig()
+		originalGroup  = GetDefaultGroup()
+		config         = make(Config, len(groups))
+	)
+	t.Cleanup(func() {
+		SetDefaultGroup(originalGroup)
+		if err := SetConfig(originalConfig); err != nil {
+			t.Errorf("restore database config: %v", err)
+		}
+	})
+	for _, group := range groups {
+		config[group] = ConfigGroup{{Type: driver}}
+	}
+	t.AssertNil(SetConfig(config))
+	SetDefaultGroup(DefaultGroupName)
+}
+
+// Test_SetDefaultGroup_Concurrent checks both default lookups during and after group changes.
+func Test_SetDefaultGroup_Concurrent(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		const (
+			alternate  = "report"
+			iterations = 32
+		)
+		setupDefaultGroupTest(t, DefaultGroupName, alternate)
+		var (
+			readers sync.WaitGroup
+			start   = make(chan struct{})
+		)
+		// Readers may observe either group. Only NewByGroup returns an instance we own.
+		read := func(open func(...string) (DB, error), independent bool) {
+			<-start
+			for range iterations {
+				db, err := open()
+				if err != nil {
+					t.Errorf("default group lookup failed: %v", err)
+					return
+				}
+				group := db.GetGroup()
+				if independent {
+					if err := db.Close(t.Context()); err != nil {
+						t.Errorf("closing NewByGroup instance for %q failed: %v", group, err)
+					}
+				}
+				if group != DefaultGroupName && group != alternate {
+					t.Errorf("unexpected default group %q", group)
+					return
+				}
+			}
+		}
+		readers.Go(func() { read(Instance, false) })
+		readers.Go(func() { read(NewByGroup, true) })
+		close(start)
+		for range iterations {
+			SetDefaultGroup(alternate)
+			SetDefaultGroup(DefaultGroupName)
+		}
+		readers.Wait()
+
+		// Omitted and explicitly empty names must both follow each switch exactly.
+		for _, want := range []string{alternate, DefaultGroupName} {
+			SetDefaultGroup(want)
+			shared, err := Instance()
+			t.AssertNil(err)
+			t.Assert(shared.GetGroup(), want)
+			explicit, err := Instance(want)
+			t.AssertNil(err)
+			t.Assert(explicit == shared, true)
+			empty, err := Instance("")
+			t.AssertNil(err)
+			t.Assert(empty == shared, true)
+
+			assertIndependent := func(db DB, err error) {
+				t.AssertNil(err)
+				group := db.GetGroup()
+				t.AssertNil(db.Close(t.Context()))
+				t.Assert(group, want)
+			}
+			assertIndependent(NewByGroup())
+			assertIndependent(NewByGroup(""))
+		}
+	})
+}
+
+// Test_GetDefaultGroup_NotClearInstances checks that reading the default preserves the cached instance.
 func Test_GetDefaultGroup_NotClearInstances(t *testing.T) {
 	gtest.C(t, func(t *gtest.T) {
-		var (
-			originalGroup  = configs.group
-			originalConfig = configs.config
-			fakeDriverName = "fake_get_default_group_driver"
-		)
-		defer func() {
-			configs.Lock()
-			configs.group = originalGroup
-			configs.config = originalConfig
-			configs.Unlock()
-			delete(driverMap, fakeDriverName)
-			instances.Clear()
-		}()
-
-		err := Register(fakeDriverName, &fakeConfigDriver{})
-		t.AssertNil(err)
-
-		err = SetConfig(Config{
-			DefaultGroupName: ConfigGroup{
-				{
-					Host: "127.0.0.1",
-					Port: "3306",
-					Type: fakeDriverName,
-				},
-			},
-		})
-		t.AssertNil(err)
+		setupDefaultGroupTest(t, DefaultGroupName)
 
 		db1, err := Instance()
 		t.AssertNil(err)
@@ -249,14 +316,4 @@ func Test_GetDefaultGroup_NotClearInstances(t *testing.T) {
 		t.AssertNil(err)
 		t.Assert(db1 == db2, true)
 	})
-}
-
-type fakeConfigDriver struct{}
-
-func (d *fakeConfigDriver) New(core *Core, _ *ConfigNode) (DB, error) {
-	db := &dialectFakeDB{
-		Core: core,
-	}
-	core.db = db
-	return db, nil
 }
