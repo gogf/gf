@@ -750,6 +750,8 @@ const (
 	defaultMaxOpenConnCount               = 0                // Max open connection count in pool. Default is no limit.
 	defaultMaxConnLifeTime                = 30 * time.Second // Max lifetime for per connection in pool in seconds.
 	cachePrefixTableFields                = `TableFields:`
+	cachePrefixTableNames                 = `Tables:`
+	cachePrefixSoftTimeField              = `getSoftFieldNameAndType:`
 	cachePrefixSelectCache                = `SelectCache:`
 	commandEnvKeyForDryRun                = "gf.gdb.dryrun"
 	modelForDaoSuffix                     = `ForDao`
