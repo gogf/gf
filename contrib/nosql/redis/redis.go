@@ -8,6 +8,7 @@
 package redis
 
 import (
+	"context"
 	"crypto/tls"
 	"time"
 
@@ -42,11 +43,23 @@ func init() {
 
 // New creates and returns a redis adapter using go-redis.
 func New(config *gredis.Config) *Redis {
+	return NewWithCredentialsProvider(config, nil)
+}
+
+// NewWithCredentialsProvider creates an adapter that fetches credentials for each new Redis connection.
+// If provider is nil, the adapter uses config.User and config.Pass.
+// Sentinel connections always use config.SentinelUser and config.SentinelPass.
+func NewWithCredentialsProvider(
+	config *gredis.Config,
+	provider func(ctx context.Context) (username, password string, err error),
+) *Redis {
 	fillWithDefaultConfiguration(config)
 	opts := &redis.UniversalOptions{
-		Addrs:            gstr.SplitAndTrim(config.Address, ","),
-		Username:         config.User,
-		Password:         config.Pass,
+		Addrs:                      gstr.SplitAndTrim(config.Address, ","),
+		Username:                   config.User,
+		Password:                   config.Pass,
+		CredentialsProviderContext: provider,
+
 		SentinelUsername: config.SentinelUser,
 		SentinelPassword: config.SentinelPass,
 		DB:               config.Db,
