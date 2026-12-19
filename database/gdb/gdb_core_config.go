@@ -27,6 +27,16 @@ type Config map[string]ConfigGroup
 type ConfigGroup []ConfigNode
 
 // ConfigNode is configuration for one node.
+//
+// The fields describing the connection, such as Host, Port, User, Pass, Name, Charset,
+// Protocol, Timezone and Namespace, hold raw values. Drivers quote and escape them
+// according to the connection string syntax of their own, so callers should pass values
+// as they are, without adding quotes or escapes.
+//
+// Link is a legacy single-string form that is parsed into the fields above, see
+// parseConfigNodeLink. Extra holds driver-specific options that are appended to the
+// connection string verbatim: its syntax belongs to the driver, and gdb does not quote
+// or escape it.
 type ConfigNode struct {
 	// Host specifies the server address, can be either IP address or domain name
 	// Example: "127.0.0.1", "localhost"
@@ -49,11 +59,14 @@ type ConfigNode struct {
 	// Example: mysql, mariadb, sqlite, mssql, pgsql, oracle, clickhouse, dm.
 	Type string `json:"type"`
 
-	// Link provides custom connection string that combines all configuration in one string
+	// Link provides custom connection string that combines all configuration in one string.
+	// It is parsed into the fields above instead of being passed to the driver as is.
 	// Optional field
 	Link string `json:"link"`
 
-	// Extra provides additional configuration options for third-party database drivers
+	// Extra provides additional configuration options for third-party database drivers.
+	// The content is driver-specific and is appended to the connection string as is,
+	// so any quoting it needs is the responsibility of the caller.
 	// Optional field
 	Extra string `json:"extra"`
 
