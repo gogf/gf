@@ -33,60 +33,69 @@ type CacheOption struct {
 	Force bool
 }
 
+// cacheBinaryValueKey is the key of the marker shape that wraps a `[]byte` value for
+// serialization, for example `{"__gfBytes":"AAAA"}`.
+const cacheBinaryValueKey = "__gfBytes"
+
 // selectCacheItem is the cache item for SELECT statement result.
 type selectCacheItem struct {
 	Result            Result // Sql result of SELECT statement.
 	FirstResultColumn string // The first column name of result, for Value/Count functions.
-
-	// Binary lists the column names of Result that hold `[]byte` values.
-	// Cache adapters that serialize the item, for example the redis adapter, convert
-	// `[]byte` values into base64-encoded strings, so these columns are recorded here
-	// to be restored when the result is read back from the cache.
-	Binary []string `json:"binary,omitempty"`
 }
 
-// markBinaryColumns records the columns of Result that hold `[]byte` values.
-func (item *selectCacheItem) markBinaryColumns() {
-	var columnNames = make(map[string]struct{})
-	for _, row := range item.Result {
-		for columnName, value := range row {
+// encodeBinaryValues wraps the `[]byte` values of result into the marker shape, and returns
+// a copy so that the result returned to the caller is not polluted.
+func encodeBinaryValues(result Result) Result {
+	var hasBinary bool
+	for _, row := range result {
+		for _, value := range row {
 			if _, ok := value.Val().([]byte); ok {
-				columnNames[columnName] = struct{}{}
+				hasBinary = true
+				break
 			}
 		}
+		if hasBinary {
+			break
+		}
 	}
-	if len(columnNames) == 0 {
-		return
+	if !hasBinary {
+		return result
 	}
-	item.Binary = make([]string, 0, len(columnNames))
-	for columnName := range columnNames {
-		item.Binary = append(item.Binary, columnName)
+	var encoded = make(Result, len(result))
+	for i, row := range result {
+		var newRow = make(Record, len(row))
+		for columnName, value := range row {
+			if bytesValue, ok := value.Val().([]byte); ok {
+				newRow[columnName] = gvar.New(map[string]any{
+					cacheBinaryValueKey: base64.StdEncoding.EncodeToString(bytesValue),
+				})
+			} else {
+				newRow[columnName] = value
+			}
+		}
+		encoded[i] = newRow
 	}
+	return encoded
 }
 
-// restoreBinaryColumns converts the base64-encoded strings of the columns recorded
-// in Binary back to `[]byte` values, which makes the result read from cache the same
-// as the one read from database.
-//
-// Cache adapters that keep the result object in memory do not serialize it, so their
-// values are `[]byte` already and are left untouched here.
-func (item *selectCacheItem) restoreBinaryColumns(ctx context.Context) {
-	if len(item.Binary) == 0 {
-		return
-	}
+// restoreBinaryValues unwraps the marker shape back to `[]byte` values, so that the result
+// read from cache is the same as the one read from database. Other values keep as they are.
+func (item *selectCacheItem) restoreBinaryValues(ctx context.Context) {
 	for _, row := range item.Result {
-		for _, columnName := range item.Binary {
-			encoded, ok := row[columnName].Val().(string)
+		for columnName, value := range row {
+			marker, ok := value.Val().(map[string]any)
+			if !ok || len(marker) != 1 {
+				continue
+			}
+			encoded, ok := marker[cacheBinaryValueKey].(string)
 			if !ok {
 				continue
 			}
 			bytesValue, err := base64.StdEncoding.DecodeString(encoded)
 			if err != nil {
-				// The value is not a base64 string written by the cache serialization,
-				// so it keeps as it is.
 				intlog.Printf(
 					ctx,
-					`restore binary column "%s" failed as its cached value is not in base64: %+v`,
+					`restore binary value of column "%s" failed: %+v`,
 					columnName, err,
 				)
 				continue
@@ -155,7 +164,11 @@ func (m *Model) getSelectResultFromCache(ctx context.Context, sql string, args .
 		if err = v.Scan(&cacheItem); err != nil {
 			return nil, err
 		}
-		cacheItem.restoreBinaryColumns(ctx)
+		if cacheItem == nil {
+			intlog.Printf(ctx, `invalid select cache value of key "%s", fall back to database`, cacheKey)
+			return nil, nil
+		}
+		cacheItem.restoreBinaryValues(ctx)
 		return cacheItem.Result, nil
 	}
 	return
@@ -204,10 +217,9 @@ func (m *Model) saveSelectResultToCache(
 	var (
 		core      = m.db.GetCore()
 		cacheItem = &selectCacheItem{
-			Result: result,
+			Result: encodeBinaryValues(result),
 		}
 	)
-	cacheItem.markBinaryColumns()
 	if internalData := core.getInternalColumnFromCtx(ctx); internalData != nil {
 		cacheItem.FirstResultColumn = internalData.FirstResultColumn
 	}
