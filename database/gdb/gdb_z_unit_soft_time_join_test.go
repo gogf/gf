@@ -186,3 +186,159 @@ func Test_Model_SoftDelete_LeftJoin_WriteCondition(t *testing.T) {
 		t.Assert(condition, `"x"."deleted_at" IS NULL AND "y"."deleted_at" IS NULL`)
 	})
 }
+
+// tableColumnsFakeDB is a partitionFakeDB that reports the columns of each table by its name,
+// and none for a table it does not know.
+type tableColumnsFakeDB struct {
+	*partitionFakeDB
+	tableColumns map[string][]string
+	// fieldCalls counts the TableFields calls of each table.
+	fieldCalls map[string]int
+	// quoteCalls counts the GetChars calls, made once per identifier quoted, so the soft delete
+	// conditions built by a statement are observable through it.
+	quoteCalls int
+}
+
+// newTableColumnsFakeDB returns a tableColumnsFakeDB with the given columns of each table.
+func newTableColumnsFakeDB(tableColumns map[string][]string) *tableColumnsFakeDB {
+	db := &tableColumnsFakeDB{
+		partitionFakeDB: newPartitionFakeDB(true),
+		tableColumns:    tableColumns,
+		fieldCalls:      make(map[string]int),
+	}
+	db.Core.db = db
+	return db
+}
+
+// GetChars counts the quoting of identifiers.
+func (d *tableColumnsFakeDB) GetChars() (string, string) {
+	d.quoteCalls++
+	return d.partitionFakeDB.GetChars()
+}
+
+// TableFields returns the datetime columns of the table, none for an unknown table.
+func (d *tableColumnsFakeDB) TableFields(_ context.Context, table string, _ ...string) (map[string]*TableField, error) {
+	d.fieldCalls[table]++
+	fields := make(map[string]*TableField)
+	for i, column := range d.tableColumns[table] {
+		fields[column] = &TableField{Index: i, Name: column, Type: "datetime"}
+	}
+	return fields, nil
+}
+
+// Test_Model_SoftDelete_LeftJoin_MainTableWithoutSoftDelete asserts that a main table without a
+// soft delete column leaves no WHERE condition when only the LEFT JOIN table has one, which is
+// moved into its ON clause without falling back to the table of a single-table Model.
+func Test_Model_SoftDelete_LeftJoin_MainTableWithoutSoftDelete(t *testing.T) {
+	var ctx = context.Background()
+	gtest.C(t, func(t *gtest.T) {
+		db := newTableColumnsFakeDB(map[string][]string{
+			"a": {"id"},
+			"b": {"id", "deleted_at"},
+		})
+		model := db.Model("a", "x").LeftJoin("b", "y", "y.id=x.id")
+		sqlWithHolder, _ := model.getFormattedSqlAndArgs(ctx, SelectTypeDefault, false)
+		t.Assert(sqlWithHolder,
+			`SELECT * FROM "a" AS "x" LEFT JOIN "b" AS "y" ON ("y"."deleted_at" IS NULL) AND (y.id=x.id)`)
+		sqlWithHolder, _ = model.getFormattedSqlAndArgs(ctx, SelectTypeCount, false)
+		t.Assert(sqlWithHolder,
+			`SELECT COUNT(1) FROM "a" AS "x" LEFT JOIN "b" AS "y" ON ("y"."deleted_at" IS NULL) AND (y.id=x.id)`)
+
+		// The main table is looked up once per statement only as the base table of the joins,
+		// without a second lookup as the table of a single-table Model.
+		db = newTableColumnsFakeDB(map[string][]string{
+			"a": {"id"},
+			"b": {"id", "deleted_at"},
+		})
+		_, _ = db.Model("a", "x").LeftJoin("b", "y", "y.id=x.id").getFormattedSqlAndArgs(ctx, SelectTypeDefault, false)
+		t.Assert(db.fieldCalls["a"], 1)
+		t.Assert(db.fieldCalls["b"], 1)
+	})
+}
+
+// Test_Model_SoftDelete_LeftJoin_Partition asserts that the partition clause follows the soft
+// delete rewrite of the table expression: it stays right after the first table name, and the alias
+// of the main table is not affected by it.
+func Test_Model_SoftDelete_LeftJoin_Partition(t *testing.T) {
+	var ctx = context.Background()
+	gtest.C(t, func(t *gtest.T) {
+		db := newTableColumnsFakeDB(map[string][]string{
+			"a": {"id", "deleted_at"},
+			"b": {"id", "deleted_at"},
+		})
+		model := db.Model("a", "x").Partition("p0").LeftJoin("b", "y", "y.id=x.id")
+		sqlWithHolder, _ := model.getFormattedSqlAndArgs(ctx, SelectTypeDefault, false)
+		t.Assert(sqlWithHolder,
+			`SELECT * FROM "a" PARTITION (p0) AS "x" LEFT JOIN "b" AS "y" `+
+				`ON ("y"."deleted_at" IS NULL) AND (y.id=x.id) WHERE "x"."deleted_at" IS NULL`)
+		sqlWithHolder, _ = model.getFormattedSqlAndArgs(ctx, SelectTypeCount, false)
+		t.Assert(sqlWithHolder,
+			`SELECT COUNT(1) FROM "a" PARTITION (p0) AS "x" LEFT JOIN "b" AS "y" `+
+				`ON ("y"."deleted_at" IS NULL) AND (y.id=x.id) WHERE "x"."deleted_at" IS NULL`)
+
+		// The soft delete condition and the table expression are computed once per statement,
+		// and the partition clause is formatted once.
+		db = newTableColumnsFakeDB(map[string][]string{
+			"a": {"id", "deleted_at"},
+			"b": {"id", "deleted_at"},
+		})
+		_, _ = db.Model("a", "x").Partition("p0").LeftJoin("b", "y", "y.id=x.id").
+			getFormattedSqlAndArgs(ctx, SelectTypeDefault, false)
+		t.Assert(db.fieldCalls["a"], 1)
+		t.Assert(db.fieldCalls["b"], 1)
+		t.Assert(len(db.calls), 1)
+
+		// Building the conditions quotes identifiers a fixed number of times per computation, so a
+		// second computation of them, as before, raises the count from 12 to 16.
+		before := db.quoteCalls
+		_, _ = db.Model("a", "x").LeftJoin("b", "y", "y.id=x.id").getFormattedSqlAndArgs(ctx, SelectTypeDefault, false)
+		t.Assert(db.quoteCalls-before, 12)
+	})
+}
+
+// Test_Model_SoftDelete_Join_RawTables asserts the tables strings: a bare JOIN resolves its base
+// table like the other join types, and an ON condition not wrapped as a whole by one parenthesis
+// group keeps the soft delete condition of the LEFT JOIN table in the WHERE clause.
+func Test_Model_SoftDelete_Join_RawTables(t *testing.T) {
+	var ctx = context.Background()
+	gtest.C(t, func(t *gtest.T) {
+		for _, c := range []struct {
+			tables string
+			expect string
+		}{
+			{
+				`a x JOIN b y ON (y.id=x.id)`,
+				`SELECT * FROM "a" x JOIN b y ON (y.id=x.id) WHERE "x"."deleted_at" IS NULL AND "y"."deleted_at" IS NULL`,
+			},
+			{
+				`a x LEFT JOIN b y ON (y.id=x.id) OR (y.parent_id=x.id)`,
+				`SELECT * FROM "a" x LEFT JOIN b y ON (y.id=x.id) OR (y.parent_id=x.id) ` +
+					`WHERE "x"."deleted_at" IS NULL AND "y"."deleted_at" IS NULL`,
+			},
+			{
+				`a x LEFT JOIN b y ON (y.id=x.id /* ) JOIN */) OR (y.parent_id=x.id)`,
+				`SELECT * FROM "a" x LEFT JOIN b y ON (y.id=x.id /* ) JOIN */) OR (y.parent_id=x.id) ` +
+					`WHERE "x"."deleted_at" IS NULL AND "y"."deleted_at" IS NULL`,
+			},
+			{
+				"a x LEFT JOIN b y ON (y.id=x.id -- ) JOIN\n) OR (y.parent_id=x.id)",
+				"SELECT * FROM \"a\" x LEFT JOIN b y ON (y.id=x.id -- ) JOIN\n) OR (y.parent_id=x.id) " +
+					`WHERE "x"."deleted_at" IS NULL AND "y"."deleted_at" IS NULL`,
+			},
+			{
+				`a x LEFT JOIN b y ON (y.id=x.id /* ) */ AND y.t='/*')`,
+				`SELECT * FROM "a" x LEFT JOIN b y ON ("y"."deleted_at" IS NULL) AND (y.id=x.id /* ) */ AND y.t='/*') ` +
+					`WHERE "x"."deleted_at" IS NULL`,
+			},
+			{
+				`a x LEFT JOIN b y ON (y.id=x.id AND (y.t=')')) LEFT JOIN c z ON (z.id=x.id)`,
+				`SELECT * FROM "a" x LEFT JOIN b y ON ("y"."deleted_at" IS NULL) AND (y.id=x.id AND (y.t=')')) ` +
+					`LEFT JOIN c z ON ("z"."deleted_at" IS NULL) AND (z.id=x.id) WHERE "x"."deleted_at" IS NULL`,
+			},
+		} {
+			db := newDialectFakeDB("id", "deleted_at")
+			sqlWithHolder, _ := db.Model(c.tables).getFormattedSqlAndArgs(ctx, SelectTypeDefault, false)
+			t.Assert(sqlWithHolder, c.expect)
+		}
+	})
+}
