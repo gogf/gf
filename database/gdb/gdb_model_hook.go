@@ -193,7 +193,8 @@ func (h *HookInsertInput) Next(ctx context.Context) (result sql.Result, err erro
 			return
 		}
 	}
-	return h.Model.writeDB(ctx, h.Schema).DoInsert(ctx, h.link, h.Table, h.Data, h.Option)
+	db := h.Model.writeDB(ctx, h.Schema, h.originalSchemaName.String())
+	return db.DoInsert(ctx, h.link, h.Table, h.Data, h.Option)
 }
 
 // Next calls the next hook handler.
@@ -233,13 +234,25 @@ func (h *HookUpdateInput) Next(ctx context.Context) (result sql.Result, err erro
 			return
 		}
 	}
-	return h.Model.writeDB(ctx, h.Schema).DoUpdate(ctx, h.link, h.Table, h.Data, h.Condition, h.Args...)
+	db := h.Model.writeDB(ctx, h.Schema, h.originalSchemaName.String())
+	return db.DoUpdate(ctx, h.link, h.Table, h.Data, h.Condition, h.Args...)
 }
 
-// writeDB keeps metadata on the write schema without changing the model's shared Core.
-func (m *Model) writeDB(ctx context.Context, schema string) DB {
+// writeDB follows schema changes made by hooks or sharding. An explicit Model.Schema
+// traditionally changes only the link unless the driver also needs target metadata.
+func (m *Model) writeDB(ctx context.Context, schema, originalSchema string) DB {
 	if schema == "" || schema == m.db.GetSchema() {
 		return m.db
+	}
+	if schema == originalSchema {
+		writeDB := m.db.GetCore().db
+		if wrapper, ok := writeDB.(*DriverWrapperDB); ok {
+			writeDB = wrapper.DB
+		}
+		dialect, ok := writeDB.(interface{ UseWriteSchemaForMetadata() bool })
+		if !ok || !dialect.UseWriteSchemaForMetadata() {
+			return m.db
+		}
 	}
 	db := m.db.Ctx(ctx)
 	db.GetCore().schema = schema

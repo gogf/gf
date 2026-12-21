@@ -43,6 +43,11 @@ func (d *Driver) GetChars() (string, string) {
 	return "`", "`"
 }
 
+// UseWriteSchemaForMetadata keeps catalog lookups on the database selected by Model.Schema.
+func (d *Driver) UseWriteSchemaForMetadata() bool {
+	return true
+}
+
 // FoldIdentifier matches the lowercase names stored in the native catalog.
 func (d *Driver) FoldIdentifier(name string) string {
 	return strings.ToLower(name)
