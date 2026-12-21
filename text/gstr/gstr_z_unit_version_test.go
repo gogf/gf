@@ -81,6 +81,11 @@ func Test_CompareVersionGo(t *testing.T) {
 		t.AssertEQ(gstr.CompareVersionGo("v1.2.3-beta.10", "v1.2.3-beta.2"), 1)
 		t.AssertEQ(gstr.CompareVersionGo("v1.2.3", "v1.2.3-rc.1"), 1)
 		t.AssertEQ(gstr.CompareVersionGo("v1.2.3-rc.1", "v1.2.3-rc.1"), 0)
+		t.AssertEQ(gstr.CompareVersionGo("v1.2.3-alpha", "v1.2.3-alpha.1"), -1)
+		t.AssertEQ(gstr.CompareVersionGo("v1.2.3-alpha.1", "v1.2.3-alpha"), 1)
+		t.AssertEQ(gstr.CompareVersionGo("v1.2.3-1", "v1.2.3-alpha"), -1)
+		t.AssertEQ(gstr.CompareVersionGo("v1.2.3-alpha", "v1.2.3-1"), 1)
+		t.AssertEQ(gstr.CompareVersionGo("v1.2.3-beta.2", "v1.2.3-beta.10"), -1)
 
 	})
 }
