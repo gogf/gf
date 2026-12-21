@@ -559,3 +559,16 @@ func Test_Soundex(t *testing.T) {
 		t.Assert(gstr.Soundex("Hello"), "H400")
 	})
 }
+
+// H and W do not separate letters that share a code, so the second one is dropped.
+func Test_Soundex_HW(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		t.Assert(gstr.Soundex("Ashcraft"), "A261")
+		t.Assert(gstr.Soundex("Ashcroft"), "A261")
+		t.Assert(gstr.Soundex("Tymczak"), "T522")
+		t.Assert(gstr.Soundex("Pfister"), "P236")
+		t.Assert(gstr.Soundex("Lashwell"), "L240")
+		t.Assert(gstr.Soundex("Bwhz"), "B200")
+		t.Assert(gstr.Soundex("Honeyman"), "H555")
+	})
+}
