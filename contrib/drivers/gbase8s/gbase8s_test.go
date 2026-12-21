@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/gogf/gf/v2/database/gdb"
+	"github.com/gogf/gf/v2/errors/gcode"
+	"github.com/gogf/gf/v2/errors/gerror"
 	"github.com/gogf/gf/v2/test/gtest"
 )
 
@@ -85,6 +87,29 @@ func TestRegistrationAndBinding(t *testing.T) {
 		t.AssertNil(err)
 		t.Assert(query, "SELECT :1, :2 LIMIT 2,3")
 		t.Assert(actualArgs, args)
+	})
+}
+
+// Prepared and direct SQL must reject mixed placeholder styles before reaching the link.
+func TestMixedBindings(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		const query = "SELECT :1, ?"
+		d := new(Driver)
+		_, _, err := d.DoFilter(t.Context(), nil, query, []any{1, 2})
+		t.Assert(gerror.Code(err), gcode.CodeInvalidParameter)
+		stmt, err := d.DoPrepare(t.Context(), nil, query)
+		t.AssertNil(stmt)
+		t.Assert(gerror.Code(err), gcode.CodeInvalidParameter)
+	})
+}
+
+// Diagnostic SQL must not consume arguments for identifier suffixes or partially render malformed SQL.
+func TestFormatSqlWithArgs(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		d := new(Driver)
+		t.Assert(d.FormatSqlWithArgs("SELECT :12abc, :10", []any{42}), "SELECT :12abc, 42")
+		const malformed = "SELECT :1, 'unfinished"
+		t.Assert(d.FormatSqlWithArgs(malformed, []any{1, 2}), malformed)
 	})
 }
 

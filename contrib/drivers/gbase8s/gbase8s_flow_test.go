@@ -190,8 +190,12 @@ func TestAlternateDatabaseCatalogInTransaction(t *testing.T) {
 		other := db.Schema("other")
 		defaultMock.ExpectBegin()
 		defaultMock.ExpectCommit()
-		err := db.Transaction(ctx, func(ctx context.Context, _ gdb.TX) error {
-			_, err := other.TableFields(ctx, "items")
+		err := db.TransactionWithOptions(ctx, gdb.DefaultTxOptions(), func(ctx context.Context, tx gdb.TX) error {
+			d := &Driver{Core: other.GetCore()}
+			result, err := d.DoInsert(ctx, tx, "items", gdb.List{{"note": "other"}}, gdb.DoInsertOption{})
+			t.Assert(gerror.Code(err), gcode.CodeNotSupported)
+			t.AssertNil(result)
+			_, err = other.TableFields(ctx, "items")
 			t.Assert(gerror.Code(err), gcode.CodeNotSupported)
 			_, err = other.Tables(ctx)
 			t.Assert(gerror.Code(err), gcode.CodeNotSupported)
@@ -296,6 +300,11 @@ func TestPreparedQueryRow(t *testing.T) {
 		t.Assert(errors.Is(stmt.QueryRowContext(ctx, 9).Scan(&note), sentinel), true)
 		t.Assert(strings.Contains(log.String(), "Error: "+sentinel.Error()), true)
 
+		mock.ExpectQuery(query).WithArgs(9).WillReturnError(sentinel)
+		failedRows, err := stmt.QueryContext(ctx, 9)
+		t.Assert(errors.Is(err, sentinel), true)
+		t.AssertNil(failedRows)
+
 		mock.ExpectQuery(query).WithArgs(10).WillReturnRows(sqlmock.NewRows([]string{"note"}).AddRow("streamed"))
 		rows, err := stmt.QueryContext(ctx, 10)
 		t.AssertNil(err)
@@ -392,6 +401,31 @@ func TestSingleRowBatches(t *testing.T) {
 			t.Assert(errors.Is(err, duplicate), true)
 		})
 	})
+}
+
+// Equal-width rows with different columns require separate writes, even when the second one fails.
+func TestMixedBatchFailure(t *testing.T) {
+	for _, failure := range []string{"execution", "affected rows"} {
+		t.Run(failure, func(t *testing.T) {
+			db, mock := newRecordedDB(t)
+			gtest.C(t, func(t *gtest.T) {
+				sentinel := errors.New("second insert failed")
+				mock.ExpectQuery(fieldsQuery).WithArgs("items").WillReturnRows(sampleFields())
+				mock.ExpectExec("INSERT INTO `items`(`tenant`) VALUES(:1)").WithArgs(2).WillReturnResult(sqlmock.NewResult(0, 1))
+				second := mock.ExpectExec("INSERT INTO `items`(`note`) VALUES(:1)").WithArgs("second")
+				if failure == "execution" {
+					second.WillReturnError(sentinel)
+				} else {
+					second.WillReturnResult(sqlmock.NewErrorResult(sentinel))
+				}
+				result, err := db.Model("items").Batch(2).Insert(gdb.List{{"tenant": 2}, {"note": "second"}})
+				t.Assert(errors.Is(err, sentinel), true)
+				n, err := result.RowsAffected()
+				t.AssertNil(err)
+				t.Assert(n, int64(1))
+			})
+		})
+	}
 }
 
 // TestMultiValueBatches verifies batch boundaries and aggregate affected rows.
@@ -581,6 +615,38 @@ func TestGeneratedID(t *testing.T) {
 			[]string{"table_owner", "column_name", "is_primary"}).AddRow("app", "id", 1))
 		_, err = db.Model("items").InsertAndGetId(struct{ Id, Tenant any }{42, 2})
 		t.Assert(gerror.Code(err), gcode.CodeNotSupported)
+	})
+}
+
+// Only reserving a dedicated connection returns this error; pooled queries use the recorded link.
+type unavailablePool struct {
+	gdb.Link
+	err error
+}
+
+func (p unavailablePool) Conn(context.Context) (*sql.Conn, error) {
+	return nil, p.err
+}
+
+// Generated IDs require exclusive use of the write connection, with no fallback to pooled queries.
+func TestGeneratedIDConnectionErrors(t *testing.T) {
+	db, _ := newRecordedDB(t)
+	gtest.C(t, func(t *gtest.T) {
+		link, err := db.GetCore().MasterLink()
+		t.AssertNil(err)
+		var (
+			d      = &Driver{Core: db.GetCore()}
+			row    = gdb.List{{"note": "one"}}
+			option = gdb.DoInsertOption{ReturnGeneratedID: true}
+		)
+		result, err := d.DoInsert(t.Context(), struct{ gdb.Link }{link}, "items", row, option)
+		t.Assert(gerror.Code(err), gcode.CodeNotSupported)
+		t.AssertNil(result)
+
+		sentinel := errors.New("connection reservation failed")
+		result, err = d.DoInsert(t.Context(), unavailablePool{link, sentinel}, "items", row, option)
+		t.Assert(errors.Is(err, sentinel), true)
+		t.AssertNil(result)
 	})
 }
 
