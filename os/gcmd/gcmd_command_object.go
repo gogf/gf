@@ -342,6 +342,22 @@ func newCommandFromMethod(
 	return
 }
 
+// argumentTypeOfKind maps a struct field kind to the supported argument type.
+// Unsupported kinds fall back to string because command line values are parsed from text.
+func argumentTypeOfKind(kind reflect.Kind) ArgumentType {
+	switch kind {
+	case reflect.Bool:
+		return ArgumentTypeBool
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return ArgumentTypeInt
+	case reflect.Float32, reflect.Float64:
+		return ArgumentTypeFloat
+	default:
+		return ArgumentTypeString
+	}
+}
+
 func newArgumentsFromInput(object any) (args []Argument, err error) {
 	var (
 		fields   []gstructs.Field
@@ -384,6 +400,7 @@ func newArgumentsFromInput(object any) (args []Argument, err error) {
 		if v, ok := metaData[gtag.Arg]; ok {
 			arg.IsArg = gconv.Bool(v)
 		}
+		arg.Type = argumentTypeOfKind(field.Kind())
 		if nameSet.Contains(arg.Name) {
 			return nil, gerror.Newf(
 				`argument name "%s" defined in "%s.%s" is already token by other argument`,

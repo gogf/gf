@@ -44,14 +44,25 @@ type Function func(ctx context.Context, parser *Parser) (err error)
 // FuncWithValue is similar like Func but with output parameters that can interact with command caller.
 type FuncWithValue func(ctx context.Context, parser *Parser) (out any, err error)
 
+// ArgumentType is the basic value type inferred from a command input field.
+type ArgumentType string
+
+const (
+	ArgumentTypeString ArgumentType = "string" // ArgumentTypeString represents a string argument.
+	ArgumentTypeBool   ArgumentType = "bool"   // ArgumentTypeBool represents a boolean argument.
+	ArgumentTypeInt    ArgumentType = "int"    // ArgumentTypeInt represents an integer argument.
+	ArgumentTypeFloat  ArgumentType = "float"  // ArgumentTypeFloat represents a floating-point argument.
+)
+
 // Argument is the command value that are used by certain command.
 type Argument struct {
-	Name    string // Option name.
-	Short   string // Option short.
-	Default string // Option default value.
-	Brief   string // Brief info about this Option, which is used in help info.
-	IsArg   bool   // IsArg marks this argument taking value from command line argument instead of option.
-	Orphan  bool   // Whether this Option having or having no value bound to it.
+	Name    string       // Option name.
+	Short   string       // Option short.
+	Default string       // Option default value.
+	Brief   string       // Brief info about this Option, which is used in help info.
+	Type    ArgumentType // Basic Go type inferred from the input field, empty for manually created arguments.
+	IsArg   bool         // IsArg marks this argument taking value from command line argument instead of option.
+	Orphan  bool         // Whether this Option having or having no value bound to it.
 }
 
 var (
@@ -72,6 +83,23 @@ func CommandFromCtx(ctx context.Context) *Command {
 		}
 	}
 	return nil
+}
+
+// Root returns the top-level command of the current command tree.
+func (c *Command) Root() *Command {
+	root := c
+	for root.parent != nil {
+		root = root.parent
+	}
+	return root
+}
+
+// Commands returns a copy of the sub-commands of current command.
+// Modifying the returned slice does not affect the command tree.
+func (c *Command) Commands() []*Command {
+	commands := make([]*Command, len(c.commands))
+	copy(commands, c.commands)
+	return commands
 }
 
 // AddCommand adds one or more sub-commands to current command.

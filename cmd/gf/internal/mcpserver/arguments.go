@@ -1,0 +1,164 @@
+// Copyright GoFrame gf Author(https://goframe.org). All Rights Reserved.
+//
+// This Source Code Form is subject to the terms of the MIT License.
+// If a copy of the MIT was not distributed with this file,
+// You can obtain one at https://github.com/gogf/gf.
+
+package mcpserver
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"strconv"
+
+	"github.com/gogf/gf/v2/os/gcmd"
+)
+
+// parsedArguments holds the validated command line produced from tool arguments.
+type parsedArguments struct {
+	WorkingDirectory string   // WorkingDirectory is the requested working directory, empty for the default.
+	Args             []string // Args is the complete gf argv excluding the executable name.
+}
+
+// decodedArgument is a validated tool argument value ready for command line formatting.
+type decodedArgument struct {
+	Text      string // Text is the command line representation of the value.
+	BoolValue bool   // BoolValue is populated when the argument type is boolean.
+}
+
+// buildCommandArguments validates raw MCP arguments and converts them to gf command line arguments.
+func buildCommandArguments(t tool, rawArguments json.RawMessage) (parsedArguments, error) {
+	rawObject, err := decodeArgumentObject(rawArguments)
+	if err != nil {
+		return parsedArguments{}, err
+	}
+	argumentByName := make(map[string]toolArgument, len(t.Arguments))
+	for _, argument := range t.Arguments {
+		argumentByName[argument.Name] = argument
+	}
+	for name := range rawObject {
+		if name == workingDirectoryArgument {
+			continue
+		}
+		if _, ok := argumentByName[name]; !ok {
+			return parsedArguments{}, fmt.Errorf("unknown argument %q", name)
+		}
+	}
+
+	parsed := parsedArguments{}
+	if rawWorkingDirectory, ok := rawObject[workingDirectoryArgument]; ok {
+		if isJSONNull(rawWorkingDirectory) {
+			return parsedArguments{}, fmt.Errorf("argument %q must be a string", workingDirectoryArgument)
+		}
+		if err := json.Unmarshal(rawWorkingDirectory, &parsed.WorkingDirectory); err != nil {
+			return parsedArguments{}, fmt.Errorf("argument %q must be a string", workingDirectoryArgument)
+		}
+	}
+
+	flags := make([]string, 0, len(t.Arguments))
+	positional := make([]string, 0)
+	for _, argument := range t.Arguments {
+		rawValue, exists := rawObject[argument.Name]
+		if !exists || isJSONNull(rawValue) {
+			if argument.Required {
+				return parsedArguments{}, fmt.Errorf("missing required argument %q", argument.Name)
+			}
+			continue
+		}
+		decoded, decodeErr := decodeArgumentValue(argument, rawValue)
+		if decodeErr != nil {
+			return parsedArguments{}, decodeErr
+		}
+		if argument.IsArg {
+			positional = append(positional, decoded.Text)
+			continue
+		}
+		if argument.Orphan && argument.Type == gcmd.ArgumentTypeBool {
+			if decoded.BoolValue {
+				flags = append(flags, "-"+argument.Name)
+			} else if defaultBool, ok := argument.Default.(bool); ok && defaultBool {
+				// An enabled-by-default orphan flag needs an explicit false value to be disabled.
+				flags = append(flags, "-"+argument.Name+"=false")
+			}
+			continue
+		}
+		flags = append(flags, "-"+argument.Name+"="+decoded.Text)
+	}
+
+	parsed.Args = make([]string, 0, len(t.Command)+len(flags)+len(positional))
+	parsed.Args = append(parsed.Args, t.Command...)
+	parsed.Args = append(parsed.Args, flags...)
+	parsed.Args = append(parsed.Args, positional...)
+	return parsed, nil
+}
+
+// decodeArgumentObject decodes raw tool arguments into a JSON object map.
+func decodeArgumentObject(rawArguments json.RawMessage) (map[string]json.RawMessage, error) {
+	trimmed := bytes.TrimSpace(rawArguments)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return map[string]json.RawMessage{}, nil
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(trimmed, &object); err != nil {
+		return nil, fmt.Errorf("arguments must be a JSON object: %w", err)
+	}
+	return object, nil
+}
+
+// isJSONNull reports whether raw JSON represents null.
+func isJSONNull(raw json.RawMessage) bool {
+	return bytes.Equal(bytes.TrimSpace(raw), []byte("null"))
+}
+
+// decodeArgumentValue validates a raw JSON value against the declared argument type.
+func decodeArgumentValue(argument toolArgument, rawValue json.RawMessage) (decodedArgument, error) {
+	decoder := json.NewDecoder(bytes.NewReader(rawValue))
+	decoder.UseNumber()
+	var value any
+	if err := decoder.Decode(&value); err != nil {
+		return decodedArgument{}, fmt.Errorf("invalid value for argument %q: %w", argument.Name, err)
+	}
+	switch argument.Type {
+	case gcmd.ArgumentTypeBool:
+		boolean, ok := value.(bool)
+		if !ok {
+			return decodedArgument{}, argumentTypeError(argument, "a boolean")
+		}
+		return decodedArgument{
+			Text:      strconv.FormatBool(boolean),
+			BoolValue: boolean,
+		}, nil
+	case gcmd.ArgumentTypeInt:
+		number, ok := value.(json.Number)
+		if !ok {
+			return decodedArgument{}, argumentTypeError(argument, "an integer")
+		}
+		integer, err := strconv.ParseInt(number.String(), 10, 64)
+		if err != nil {
+			return decodedArgument{}, argumentTypeError(argument, "an integer")
+		}
+		return decodedArgument{Text: strconv.FormatInt(integer, 10)}, nil
+	case gcmd.ArgumentTypeFloat:
+		number, ok := value.(json.Number)
+		if !ok {
+			return decodedArgument{}, argumentTypeError(argument, "a number")
+		}
+		float, err := strconv.ParseFloat(number.String(), 64)
+		if err != nil {
+			return decodedArgument{}, argumentTypeError(argument, "a number")
+		}
+		return decodedArgument{Text: strconv.FormatFloat(float, 'g', -1, 64)}, nil
+	default:
+		text, ok := value.(string)
+		if !ok {
+			return decodedArgument{}, argumentTypeError(argument, "a string")
+		}
+		return decodedArgument{Text: text}, nil
+	}
+}
+
+// argumentTypeError builds a consistent type validation error.
+func argumentTypeError(argument toolArgument, expected string) error {
+	return fmt.Errorf("argument %q must be %s", argument.Name, expected)
+}

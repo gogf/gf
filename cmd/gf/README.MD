@@ -80,8 +80,37 @@ The `gf` commands are grouped into three categories: project and runtime, code g
 | `gf install` | Install the `gf` binary to the system (may require admin permission) |
 | `gf version` | Show version information of the current binary |
 | `gf agents` | Link local AI coding-agent paths to `.agents` and `AGENTS.md` |
+| `gf mcp` | Start an MCP server over stdio for AI coding agents |
 
-### 2.4 Full help output
+### 2.4 MCP server
+
+`gf mcp` starts a local [MCP](https://modelcontextprotocol.io) server over stdio. It exposes a reviewed allowlist of commands with schemas generated from the CLI command tree. The initial allowlist contains `gf_version`, `gf_env`, `gf_gen_dao` and `gf_gen_enums`. Interactive and long-running commands are not exposed.
+
+```shell
+gf mcp --root /path/to/your/project --timeout 2m
+```
+
+- `--root` sets the directory boundary for tool working directories. It defaults to the startup directory.
+- `--timeout` sets the maximum duration for one tool call. It defaults to `2m`.
+- Each tool accepts an optional `cwd` argument. Relative paths resolve against `--root`, and directories outside the root are rejected.
+- Tool results are JSON text containing `exitCode`, `stdout`, `stderr`, `timedOut` and an optional `error`.
+
+Example `.mcp.json` for an MCP client:
+
+```json
+{
+  "mcpServers": {
+    "goframe": {
+      "command": "gf",
+      "args": ["mcp", "--root", "/path/to/your/project", "--timeout", "2m"]
+    }
+  }
+}
+```
+
+The directory check limits where commands run. Generated files still follow the project's own configuration, so it is not a write sandbox. Tool execution must remain serialized because one process serves the stdio connection.
+
+### 2.5 Full help output
 
 ```shell
 $ gf -h
@@ -103,6 +132,7 @@ COMMAND
     version    show version information of current binary
     doc        download GoFrame docs interactively and run locally
     agents     link local AI coding-agent paths to .agents and AGENTS.md
+    mcp        start an MCP server over stdio
 
 OPTION
     -y, --yes       all yes for all command without prompt ask

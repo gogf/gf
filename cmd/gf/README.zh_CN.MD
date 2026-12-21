@@ -80,8 +80,37 @@ go install github.com/gogf/gf/cmd/gf/v2@v2.5.5 # 特定版本(应该 >= v2.5.5)
 | `gf install` | 安装`gf`二进制到系统（可能需要管理员权限） |
 | `gf version` | 查看当前二进制版本信息 |
 | `gf agents` | 将本地 AI 编码助手路径链接到`.agents`与`AGENTS.md` |
+| `gf mcp` | 通过 stdio 为 AI 编码助手启动 MCP 服务器 |
 
-### 2.4 完整帮助输出
+### 2.4 MCP 服务器
+
+`gf mcp`通过 stdio 启动本地 [MCP](https://modelcontextprotocol.io) 服务器。工具来自经过核对的命令白名单，参数结构从 CLI 命令树生成。首批开放`gf_version`、`gf_env`、`gf_gen_dao`和`gf_gen_enums`；交互式和长时运行命令不开放。
+
+```shell
+gf mcp --root /path/to/your/project --timeout 2m
+```
+
+- `--root`限制工具工作目录的范围，默认使用启动目录。
+- `--timeout`限制单次工具调用的最长时间，默认`2m`。
+- 每个工具都支持可选的`cwd`参数，相对路径基于`--root`解析，越出根目录的路径会被拒绝。
+- 工具结果为 JSON 文本，包含`exitCode`、`stdout`、`stderr`、`timedOut`和可选的`error`。
+
+MCP 客户端配置示例`.mcp.json`：
+
+```json
+{
+  "mcpServers": {
+    "goframe": {
+      "command": "gf",
+      "args": ["mcp", "--root", "/path/to/your/project", "--timeout", "2m"]
+    }
+  }
+}
+```
+
+目录检查只约束命令在哪个目录执行。生成文件仍遵循项目自身配置，因此它不构成写入沙箱。一个进程服务一条 stdio 连接，工具调用需要串行执行。
+
+### 2.5 完整帮助输出
 
 ```shell
 $ gf -h
@@ -103,6 +132,7 @@ $ gf -h
     version    显示当前二进制文件的版本信息
     doc        交互式下载 GoFrame 文档并在本地运行
     agents     将本地 AI 编码助手路径软链到`.agents`和`AGENTS.md`
+    mcp        通过 stdio 启动 MCP 服务器
 
 选项
     -y, --yes       对所有命令都使用 yes，不再提示
