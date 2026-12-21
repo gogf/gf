@@ -128,6 +128,8 @@ func Test_PosRI(t *testing.T) {
 		t.Assert(gstr.PosRI(s1, "AB"), 7)
 		t.Assert(gstr.PosRI(s2, "AB", -2), 12)
 		t.Assert(gstr.PosRI("Hello World", "wo", -5), 6)
+		// strings.ToLower grows Ⱥ (2 bytes) to ⱥ (3 bytes).
+		t.Assert(gstr.PosRI("Hello ȺWorld", "Ⱥ", -5), 6)
 		t.Assert(gstr.PosRI(s1, "EF"), 11)
 		t.Assert(gstr.PosRI(s1, "abd", 0), -1)
 		t.Assert(gstr.PosRI(s1, "e", -5), 4)
