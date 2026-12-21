@@ -12,6 +12,8 @@ package gdb
 
 import (
 	"context"
+	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/gogf/gf/v2/test/gtest"
@@ -194,9 +196,12 @@ type tableColumnsFakeDB struct {
 	tableColumns map[string][]string
 	// fieldCalls counts the TableFields calls of each table.
 	fieldCalls map[string]int
-	// quoteCalls counts the GetChars calls, made once per identifier quoted, so the soft delete
-	// conditions built by a statement are observable through it.
-	quoteCalls int
+	// deleteQuoteCalls counts the GetChars calls made while buildDeleteCondition quotes the
+	// identifiers of a soft delete condition, so the number of times a statement computes its
+	// soft delete conditions is observable through it. GetChars calls made by any other code,
+	// such as the lookup of the soft delete column, are not counted, so the count does not
+	// change when that code does.
+	deleteQuoteCalls int
 }
 
 // newTableColumnsFakeDB returns a tableColumnsFakeDB with the given columns of each table.
@@ -210,10 +215,27 @@ func newTableColumnsFakeDB(tableColumns map[string][]string) *tableColumnsFakeDB
 	return db
 }
 
-// GetChars counts the quoting of identifiers.
+// GetChars counts the quoting of identifiers made by buildDeleteCondition.
 func (d *tableColumnsFakeDB) GetChars() (string, string) {
-	d.quoteCalls++
+	if d.calledByBuildDeleteCondition() {
+		d.deleteQuoteCalls++
+	}
 	return d.partitionFakeDB.GetChars()
+}
+
+// calledByBuildDeleteCondition returns whether buildDeleteCondition is in the current call stack.
+func (d *tableColumnsFakeDB) calledByBuildDeleteCondition() bool {
+	pcs := make([]uintptr, 16)
+	frames := runtime.CallersFrames(pcs[:runtime.Callers(2, pcs)])
+	for {
+		frame, more := frames.Next()
+		if strings.HasSuffix(frame.Function, ".buildDeleteCondition") {
+			return true
+		}
+		if !more {
+			return false
+		}
+	}
 }
 
 // TableFields returns the datetime columns of the table, none for an unknown table.
@@ -288,11 +310,12 @@ func Test_Model_SoftDelete_LeftJoin_Partition(t *testing.T) {
 		t.Assert(db.fieldCalls["b"], 1)
 		t.Assert(len(db.calls), 1)
 
-		// Building the conditions quotes identifiers a fixed number of times per computation, so a
-		// second computation of them, as before, raises the count from 12 to 16.
-		before := db.quoteCalls
+		// Building the conditions of the two tables quotes the column and the table prefix of each,
+		// 4 identifiers per computation, so a second computation of them, as before, raises the
+		// count from 4 to 8.
+		before := db.deleteQuoteCalls
 		_, _ = db.Model("a", "x").LeftJoin("b", "y", "y.id=x.id").getFormattedSqlAndArgs(ctx, SelectTypeDefault, false)
-		t.Assert(db.quoteCalls-before, 12)
+		t.Assert(db.deleteQuoteCalls-before, 4)
 	})
 }
 
