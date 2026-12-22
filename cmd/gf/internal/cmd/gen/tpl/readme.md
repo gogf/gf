@@ -94,7 +94,7 @@ CONFIGURATION SUPPORT
 
 ### 1. `fileNameCase`
 
-对输出表名进行命名转换，支持 `Camel`、`CamelLower`、`Snake`、`SnakeScreaming`、`SnakeFirstUpper`、`Kebab`、`KebabScreaming`。
+对输出表名进行命名转换，支持 `Camel`、`CamelLower`、`Snake`、`SnakeScreaming`、`SnakeFirstUpper`、`Kebab`、`KebabScreaming`；未配置时保持经 `prefix`/`removePrefix` 调整后的原始表名不变。
 
 ```yaml
 gfcli:

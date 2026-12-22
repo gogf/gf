@@ -50,10 +50,10 @@ gf gen tpl -fp "{{.table.OutputName}}_{{.tpl.Name}}.go"
 CONFIGURATION SUPPORT
     Options are also supported by configuration file.
     It's suggested using configuration file instead of command line arguments making producing.
-    The configuration node name is "gfcli.gen.dao", which also supports multiple databases, for example(config.yaml):
+    The configuration node name is "gfcli.gen.tpl", which also supports multiple databases, for example(config.yaml):
 	gfcli:
 	  gen:
-		dao:
+		tpl:
 		- link:     "mysql:root:12345678@tcp(127.0.0.1:3306)/test"
 		  tables:   "order,products"
 		  jsonCase: "CamelLower"
@@ -127,11 +127,12 @@ generated file name case for table, cases are as follows:
 |---------------- |--------------------|
 | Camel           | AnyKindOfString    |
 | CamelLower      | anyKindOfString    |
-| Snake           | any_kind_of_string | default
+| Snake           | any_kind_of_string |
 | SnakeScreaming  | ANY_KIND_OF_STRING |
 | SnakeFirstUpper | RGB_CODE_MD5       |
 | Kebab           | any-kind-of-string |
 | KebabScreaming  | ANY-KIND-OF-STRING |
+By default, the table output name is used unchanged.
 `
 	CGenTplBriefFileNamePattern = `
 custom output file name pattern rendered as a Go template, e.g. "{{.table.OutputName}}_{{.tpl.Name}}.go".

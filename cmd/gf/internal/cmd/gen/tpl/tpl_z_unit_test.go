@@ -578,6 +578,15 @@ func TestTableField_GetLocalTypeName_DefaultMappingError(t *testing.T) {
 	})
 }
 
+func TestCGenTplHelpConstants(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		t.Assert(strings.Contains(CGenTplAd, `"gfcli.gen.tpl"`), true)
+		t.Assert(strings.Contains(CGenTplAd, "gfcli.gen.dao"), false)
+		t.Assert(strings.Contains(CGenTplBriefFileNameCase, "used unchanged"), true)
+		t.Assert(strings.Contains(CGenTplBriefFileNamePattern, "tpl.Name"), true)
+	})
+}
+
 func TestTableField_NilCustomTags(t *testing.T) {
 	gtest.C(t, func(t *gtest.T) {
 		var field TableField
