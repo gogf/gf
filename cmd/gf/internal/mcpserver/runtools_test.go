@@ -669,17 +669,20 @@ func TestRunTools_DiscoveryValidation(t *testing.T) {
 		rootDir := server.workspace.root
 		manager := runstate.NewManager(rootDir)
 		manager.MarkProcessStarted(0, 8300)
+		stopCtx, cancel := context.WithCancel(context.Background())
+		defer cancel()
 		control, err := runstate.StartControl(runstate.ControlOptions{
 			Root:    rootDir,
 			Manager: manager,
-			Stop:    func(_ context.Context) error { return nil },
+			Stop: func(_ context.Context) error {
+				cancel()
+				return nil
+			},
 		})
 		t.AssertNil(err)
 		defer func() {
 			t.AssertNil(control.Close(context.Background()))
 		}()
-		stopCtx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
-		defer cancel()
 		response, isError := server.callRunTool(stopCtx, server.runTools[runStopTool], json.RawMessage(`{"cwd":"."}`))
 		t.Assert(isError, true)
 		t.Assert(strings.Contains(response.Error, "canceled"), true)
