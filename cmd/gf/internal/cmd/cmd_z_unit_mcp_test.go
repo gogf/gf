@@ -7,10 +7,12 @@
 package cmd
 
 import (
+	"bytes"
 	"context"
 	"strings"
 	"testing"
 
+	"github.com/gogf/gf/v2/os/gcmd"
 	"github.com/gogf/gf/v2/test/gtest"
 )
 
@@ -27,5 +29,21 @@ func Test_Mcp_Index_InvalidArguments(t *testing.T) {
 		_, err = Mcp.Index(context.Background(), cMcpInput{Timeout: "1s"})
 		t.AssertNE(err, nil)
 		t.Assert(strings.Contains(err.Error(), "root command"), true)
+	})
+}
+
+func Test_Mcp_HelpContainsExamples(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		command, err := gcmd.NewFromObject(Mcp)
+		t.AssertNil(err)
+
+		help := bytes.NewBuffer(nil)
+		command.PrintTo(help)
+		output := help.String()
+
+		t.Assert(strings.Contains(output, "EXAMPLE"), true)
+		t.Assert(strings.Contains(output, "gf mcp --root /path/to/your/project"), true)
+		t.Assert(strings.Contains(output, "mcpServers"), true)
+		t.Assert(strings.Contains(output, `"command": "gf"`), true)
 	})
 }

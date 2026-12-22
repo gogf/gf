@@ -16,6 +16,7 @@ import (
 	"github.com/gogf/gf/v2/errors/gerror"
 	"github.com/gogf/gf/v2/frame/g"
 	"github.com/gogf/gf/v2/os/gcmd"
+	"github.com/gogf/gf/v2/util/gtag"
 
 	"github.com/gogf/gf/cmd/gf/v2/internal/mcpserver"
 )
@@ -25,7 +26,40 @@ var Mcp = cMcp{}
 
 // cMcp defines the command metadata for starting the stdio MCP server.
 type cMcp struct {
-	g.Meta `name:"mcp" brief:"start an MCP server over stdio"`
+	g.Meta `name:"mcp" usage:"{cMcpUsage}" brief:"{cMcpBrief}" eg:"{cMcpEg}" dc:"{cMcpDc}"`
+}
+
+const (
+	cMcpUsage = `gf mcp [OPTION]`
+	cMcpBrief = `start an MCP server over stdio`
+	cMcpEg    = `
+gf mcp
+gf mcp --root /path/to/your/project
+gf mcp --root /path/to/your/project --timeout 5m
+`
+	cMcpDc = `
+The "mcp" command starts a local Model Context Protocol (MCP) server over stdio for AI coding assistants.
+MCP clients normally launch it from their configuration, for example:
+{
+"mcpServers": {
+"goframe": {
+"type": "stdio",
+"command": "gf",
+"args": ["mcp", "--root", "/path/to/your/project", "--timeout", "2m"]
+}
+}
+}
+Keep stdout reserved for MCP protocol messages; diagnostics are written to stderr.
+`
+)
+
+func init() {
+	gtag.Sets(g.MapStrStr{
+		`cMcpUsage`: cMcpUsage,
+		`cMcpBrief`: cMcpBrief,
+		`cMcpEg`:    cMcpEg,
+		`cMcpDc`:    cMcpDc,
+	})
 }
 
 // cMcpInput defines command line options for the MCP server.
