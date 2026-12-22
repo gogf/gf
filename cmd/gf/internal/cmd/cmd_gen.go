@@ -8,22 +8,36 @@ package cmd
 
 import (
 	"github.com/gogf/gf/v2/frame/g"
+	"github.com/gogf/gf/v2/os/gcmd"
 	"github.com/gogf/gf/v2/util/gtag"
 )
 
 var (
-	Gen = cGen{}
+	Gen = newGenCommand()
 )
 
 type cGen struct {
-	g.Meta `name:"gen" brief:"{cGenBrief}" dc:"{cGenDc}"`
+	g.Meta `name:"gen"`
 	cGenDao
 	cGenEnums
 	cGenCtrl
 	cGenPb
 	cGenPbEntity
 	cGenService
-	cGenTpl
+}
+
+// newGenCommand builds the `gf gen` command and attaches nested subcommands.
+func newGenCommand() *gcmd.Command {
+	command, err := gcmd.NewFromObject(cGen{})
+	if err != nil {
+		panic(err)
+	}
+	command.Brief = cGenBrief
+	command.Description = cGenDc
+	if err = command.AddCommand(newGenTplCommand()); err != nil {
+		panic(err)
+	}
+	return command
 }
 
 const (

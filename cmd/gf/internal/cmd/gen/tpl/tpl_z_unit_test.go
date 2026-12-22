@@ -503,6 +503,70 @@ func TestTplObj_RenderFileName(t *testing.T) {
 		_, err = tplObj.renderFileName(ctx, view, table, tplData, tplInfo)
 		t.AssertNE(err, nil)
 		t.Assert(strings.Contains(err.Error(), "invalid generated file name"), true)
+
+		// Template file name expressions generate custom output suffixes.
+		tplObj.in.FileNamePattern = ""
+		tplInfo.Name = "{{.table.OutputName}}.gen"
+		tplInfo.FileName = "{{.table.OutputName}}.gen.tpl"
+		tplData["tpl"] = tplInfo
+		fileName, err = tplObj.renderFileName(ctx, view, table, tplData, tplInfo)
+		t.AssertNil(err)
+		t.Assert(fileName, "table_user.gen.go")
+
+		// fileNamePattern takes precedence over template file name expression.
+		tplObj.in.FileNamePattern = "{{.table.OutputName}}.custom"
+		fileName, err = tplObj.renderFileName(ctx, view, table, tplData, tplInfo)
+		t.AssertNil(err)
+		t.Assert(fileName, "table_user.custom.go")
+
+		// Invalid results rendered from template file names return errors.
+		tplObj.in.FileNamePattern = ""
+		for _, c := range []struct {
+			name    string
+			errText string
+		}{
+			{name: "{{if false}}x{{end}}", errText: "generated file name is empty"},
+			{name: "{{.table.OutputName", errText: "parse template file name failed"},
+			{name: `{{printf "%s" ".."}}`, errText: "invalid generated file name"},
+			{name: `{{printf "%c" 47}}x`, errText: "invalid generated file name"},
+		} {
+			tplInfo.Name = c.name
+			tplInfo.FileName = c.name + ".tpl"
+			tplData["tpl"] = tplInfo
+			_, err = tplObj.renderFileName(ctx, view, table, tplData, tplInfo)
+			t.AssertNE(err, nil)
+			t.Assert(strings.Contains(err.Error(), c.errText), true)
+		}
+	})
+}
+
+func TestIsFileNameTemplate(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		t.Assert(isFileNameTemplate("entity"), false)
+		t.Assert(isFileNameTemplate("entity.gen"), false)
+		t.Assert(isFileNameTemplate("{{.table.OutputName}}.gen"), true)
+		t.Assert(isFileNameTemplate("broken{{.table.OutputName"), true)
+	})
+}
+
+func TestLoadBuiltinTemplates(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		templates, err := loadBuiltinTemplates()
+		t.AssertNil(err)
+		var paths []string
+		for _, template := range templates {
+			paths = append(paths, template.Path)
+			t.Assert(template.Content != "", true)
+		}
+		t.Assert(len(paths), 6)
+		t.Assert(paths, []string{
+			"controller/controller.tpl",
+			"dao/dao.tpl",
+			"dao/internal/dao_internal.tpl",
+			"model/do/do.tpl",
+			"model/entity/entity.tpl",
+			"service/service.tpl",
+		})
 	})
 }
 
@@ -582,8 +646,13 @@ func TestCGenTplHelpConstants(t *testing.T) {
 	gtest.C(t, func(t *gtest.T) {
 		t.Assert(strings.Contains(CGenTplAd, `"gfcli.gen.tpl"`), true)
 		t.Assert(strings.Contains(CGenTplAd, "gfcli.gen.dao"), false)
+		t.Assert(strings.Contains(CGenTplAd, "{{.table.OutputName}}.gen.tpl"), true)
+		t.Assert(strings.Contains(CGenTplEg, "gf gen tpl init"), true)
 		t.Assert(strings.Contains(CGenTplBriefFileNameCase, "used unchanged"), true)
 		t.Assert(strings.Contains(CGenTplBriefFileNamePattern, "tpl.Name"), true)
+		t.Assert(strings.Contains(CGenTplBriefFileNamePattern, "takes precedence"), true)
+		t.Assert(strings.Contains(CGenTplInitConfig, "gfcli.gen.tpl.init"), true)
+		t.Assert(strings.Contains(CGenTplInitEg, "gf gen tpl init"), true)
 	})
 }
 

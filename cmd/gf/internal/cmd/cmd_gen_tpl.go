@@ -4,9 +4,21 @@
 // If a copy of the MIT was not distributed with this file,
 // You can obtain one at https://github.com/gogf/gf.
 
+// This file registers the `gf gen tpl` command and its subcommands.
+
 package cmd
 
-import "github.com/gogf/gf/cmd/gf/v2/internal/cmd/gen/tpl"
+import (
+	"github.com/gogf/gf/v2/os/gcmd"
 
-// cGenTpl registers the `gf gen tpl` subcommand.
-type cGenTpl = tpl.CGenTpl
+	"github.com/gogf/gf/cmd/gf/v2/internal/cmd/gen/tpl"
+)
+
+// newGenTplCommand builds the `gf gen tpl` command with its `init` subcommand.
+func newGenTplCommand() *gcmd.Command {
+	command, err := gcmd.NewFromObject(tpl.CGenTpl{})
+	if err != nil {
+		panic(err)
+	}
+	return command
+}

@@ -258,6 +258,9 @@ gfcli:
 ## 命令行使用
 
 ```bash
+# 一键生成内置模板（基础模板 + CRUD 示例模板）
+gf gen tpl init -tp ./templates
+
 # 使用配置文件
 gf gen tpl
 
@@ -268,6 +271,9 @@ gf gen tpl -tp ./templates -p ./output -ja -wo
 
 # 组合使用
 gf gen tpl -l "mysql:root:pass@tcp(127.0.0.1:3306)/db" -tp ./tpl -ja -c -wo
+
+# 模板文件名表达式生成自定义后缀，例如 {{.table.OutputName}}.gen.tpl -> table_user.gen.go
+gf gen tpl -tp ./templates -p ./output -l "mysql:root:pass@tcp(127.0.0.1:3306)/db"
 ```
 
 ---

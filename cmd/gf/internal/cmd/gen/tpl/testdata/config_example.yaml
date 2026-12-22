@@ -9,7 +9,7 @@ gfcli:
       # 输出路径
       path: "./output"
 
-      # 模板路径
+      # 模板路径，可使用 `gf gen tpl init -tp ./templates` 一键生成内置模板
       tplPath: "./testdata"
 
       # JSON 命名规则
@@ -25,13 +25,17 @@ gfcli:
       fileNameCase: "CamelLower"
 
       # 自定义文件名模板 (优先生效)，可用变量: table/tables/tagInput/tpl
-      # 同目录多个模板可借助 tpl.Name 避免覆盖，例如:
+      # 同目录多个模板可借助 tpl.Name 避免生成相同输出路径，例如:
       #   templates/controller/controller.tpl -> controller/table_user_controller.go
       #   templates/controller/service.tpl    -> controller/table_user_service.go
       # 未以 .go 结尾时自动补齐 .go
       fileNamePattern: "{{.table.OutputName}}_{{.tpl.Name}}.go"
       # 生成 table_user.gen.go 的示例:
       # fileNamePattern: "{{.table.OutputName}}.gen.go"
+
+      # 模板文件名本身也可作为命名模板，普通模板仍使用默认 <输出表名>.go:
+      #   templates/model/entity/{{.table.OutputName}}.gen.tpl -> table_user.gen.go
+      # 文件名优先级: fileNamePattern > 模板文件名表达式 > fileNameCase/默认表名
 
       # ===== 标签配置选项 =====
 
