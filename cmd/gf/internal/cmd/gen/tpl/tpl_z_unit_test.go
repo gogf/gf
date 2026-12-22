@@ -479,6 +479,11 @@ func TestTplObj_RenderFileName(t *testing.T) {
 		t.AssertNil(err)
 		t.Assert(fileName, "controller.go")
 
+		tplObj.in.FileNamePattern = "{{.table.OutputName}}.gen.go"
+		fileName, err = tplObj.renderFileName(ctx, view, table, tplData, tplInfo)
+		t.AssertNil(err)
+		t.Assert(fileName, "table_user.gen.go")
+
 		tplObj.in.FileNamePattern = "  {{.table.OutputName}}  "
 		fileName, err = tplObj.renderFileName(ctx, view, table, tplData, tplInfo)
 		t.AssertNil(err)

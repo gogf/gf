@@ -143,13 +143,15 @@ output/controller/table_user_controller.go
 output/controller/table_user_service.go
 ```
 
-也可以按常见 CRUD 命名约定定义：
+也可以按常见 CRUD 命名约定定义，或生成 `table_user.gen.go` 这种文件名：
 
 ```yaml
 gfcli:
   gen:
     tpl:
       fileNamePattern: "{{.table.OutputName}}_{{.tpl.Name}}_generated.go"
+      # 生成 table_user.gen.go
+      # fileNamePattern: "{{.table.OutputName}}.gen.go"
 ```
 
 命令行示例：

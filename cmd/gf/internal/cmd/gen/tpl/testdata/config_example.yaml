@@ -30,6 +30,8 @@ gfcli:
       #   templates/controller/service.tpl    -> controller/table_user_service.go
       # 未以 .go 结尾时自动补齐 .go
       fileNamePattern: "{{.table.OutputName}}_{{.tpl.Name}}.go"
+      # 生成 table_user.gen.go 的示例:
+      # fileNamePattern: "{{.table.OutputName}}.gen.go"
 
       # ===== 标签配置选项 =====
 
