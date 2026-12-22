@@ -729,6 +729,133 @@
     }
   },
   {
+    "name": "gf_run_logs",
+    "description": "Return an incremental page of gf run logs using a cursor, including a next cursor and truncation marker.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "default": 0,
+          "description": "Return log entries with cursors greater than this value.",
+          "type": "integer"
+        },
+        "cwd": {
+          "description": "Working directory for the command. Relative paths resolve against the server root and must stay inside it.",
+          "type": "string"
+        },
+        "limit": {
+          "default": 200,
+          "description": "Maximum number of log entries to return (1-1000).",
+          "type": "integer"
+        },
+        "taskId": {
+          "description": "Task identifier returned by gf_run_start or discovered by gf_run_status. When omitted the active session for the working directory is used.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "annotations": {
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    }
+  },
+  {
+    "name": "gf_run_start",
+    "description": "Start a gf run hot-reload session with a local control endpoint and return its task identifier and initial status without waiting for the long-running process.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "FILE": {
+          "description": "Go source file to build and run. It must stay within the allowed workspace root.",
+          "type": "string"
+        },
+        "args": {
+          "description": "Custom arguments passed to the running application.",
+          "type": "string"
+        },
+        "cwd": {
+          "description": "Working directory for the command. Relative paths resolve against the server root and must stay inside it.",
+          "type": "string"
+        },
+        "extra": {
+          "description": "Extra options passed to go build, for example -mod=vendor.",
+          "type": "string"
+        },
+        "ignorePatterns": {
+          "description": "Comma-separated custom watcher ignore patterns.",
+          "type": "string"
+        },
+        "path": {
+          "description": "Directory for the built binary. Relative paths resolve against the working directory.",
+          "type": "string"
+        },
+        "watchPaths": {
+          "description": "Comma-separated additional watch directories inside the workspace root.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "FILE"
+      ],
+      "type": "object"
+    },
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true,
+      "readOnlyHint": false
+    }
+  },
+  {
+    "name": "gf_run_status",
+    "description": "Return structured status for an active gf run session, including phase, process information, restart count, latest build result and compiler errors.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "cwd": {
+          "description": "Working directory for the command. Relative paths resolve against the server root and must stay inside it.",
+          "type": "string"
+        },
+        "taskId": {
+          "description": "Task identifier returned by gf_run_start or discovered by gf_run_status. When omitted the active session for the working directory is used.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "annotations": {
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    }
+  },
+  {
+    "name": "gf_run_stop",
+    "description": "Stop an active gf run session, clean up its process tree and discovery state, and confirm the stopped status.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "cwd": {
+          "description": "Working directory for the command. Relative paths resolve against the server root and must stay inside it.",
+          "type": "string"
+        },
+        "taskId": {
+          "description": "Task identifier returned by gf_run_start or discovered by gf_run_status. When omitted the active session for the working directory is used.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    }
+  },
+  {
     "name": "gf_tpl_parse",
     "description": "parse either template file or folder with multiple types of values",
     "inputSchema": {

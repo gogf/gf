@@ -22,6 +22,7 @@ import (
 
 	"github.com/gogf/gf/v2/os/gcmd"
 
+	"github.com/gogf/gf/cmd/gf/v2/internal/runstate"
 	"github.com/gogf/gf/cmd/gf/v2/internal/utility/pathguard"
 )
 
@@ -38,14 +39,15 @@ const (
 
 // Config configures the MCP server and its command execution boundary.
 type Config struct {
-	Command        *gcmd.Command // Command is the root gf command tree used to build tools.
-	Root           string        // Root is the directory boundary for tool working directories.
-	Version        string        // Version is reported to MCP clients as the server version.
-	Timeout        time.Duration // Timeout limits each tool call; non-positive values use the default.
-	MaxOutputBytes int           // MaxOutputBytes limits each captured output stream; non-positive values use the default.
-	Logger         *slog.Logger  // Logger receives structured diagnostics; nil writes stderr at GF_MCP_LOG_LEVEL.
-	runner         commandRunner // runner overrides subprocess execution in tests.
-	allowlist      []allowEntry  // allowlist overrides the default exposed commands in tests.
+	Command        *gcmd.Command     // Command is the root gf command tree used to build tools.
+	Root           string            // Root is the directory boundary for tool working directories.
+	Version        string            // Version is reported to MCP clients as the server version.
+	Timeout        time.Duration     // Timeout limits each tool call; non-positive values use the default.
+	MaxOutputBytes int               // MaxOutputBytes limits each captured output stream; non-positive values use the default.
+	Logger         *slog.Logger      // Logger receives structured diagnostics; nil writes stderr at GF_MCP_LOG_LEVEL.
+	runner         commandRunner     // runner overrides subprocess execution in tests.
+	allowlist      []allowEntry      // allowlist overrides the default exposed commands in tests.
+	runStarter     runProcessStarter // runStarter overrides gf run process startup in tests.
 }
 
 // Server serves MCP tool requests using allowlisted gf commands.
@@ -57,8 +59,13 @@ type Server struct {
 	maxOutputBytes int                      // maxOutputBytes limits each captured output stream.
 	tools          map[string]tool          // tools indexes definitions by MCP tool name.
 	composites     map[string]compositeTool // composites indexes workflow tools by MCP tool name.
+	runTools       map[string]runTool       // runTools indexes hot-reload control tools.
+	runTasks       map[string]*runTask      // runTasks indexes active or discovered gf run sessions.
+	executable     string                   // executable is the gf binary used for command and run processes.
+	runStarter     runProcessStarter        // runStarter starts long-running gf run processes.
 	logger         *slog.Logger             // logger records structured diagnostics on stderr.
 	callMu         sync.Mutex               // callMu serializes command execution across concurrent requests.
+	runMu          sync.Mutex               // runMu protects runTasks.
 }
 
 // NewServer builds an MCP server with allowlisted commands from the gf command tree.
@@ -78,13 +85,23 @@ func NewServer(config Config) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	runner := config.runner
-	if runner == nil {
-		executable, err := os.Executable()
+	executable := ""
+	if config.runner == nil || config.runStarter == nil {
+		resolved, err := os.Executable()
 		if err != nil {
 			return nil, fmt.Errorf("resolve gf executable: %w", err)
 		}
+		executable = resolved
+	}
+	runner := config.runner
+	if runner == nil {
 		runner = &osCommandRunner{executable: executable}
+	}
+	runStarter := config.runStarter
+	if runStarter == nil {
+		runStarter = func(ctx context.Context, binary string, args []string, dir string, callbacks runstate.ProcessCallbacks) (runProcessHandle, error) {
+			return runstate.StartProcessInDir(ctx, dir, binary, args, callbacks)
+		}
 	}
 	timeout := config.Timeout
 	if timeout <= 0 {
@@ -101,10 +118,14 @@ func NewServer(config Config) (*Server, error) {
 	server := &Server{
 		workspace:      workspace,
 		runner:         runner,
+		runStarter:     runStarter,
+		executable:     executable,
 		timeout:        timeout,
 		maxOutputBytes: maxOutputBytes,
 		tools:          make(map[string]tool, len(definitions)),
 		composites:     make(map[string]compositeTool),
+		runTools:       make(map[string]runTool),
+		runTasks:       make(map[string]*runTask),
 		logger:         config.Logger,
 	}
 	if server.logger == nil {
@@ -137,6 +158,10 @@ func NewServer(config Config) (*Server, error) {
 		server.composites[composite.Name] = composite
 		server.sdkServer.AddTool(composite.sdkTool(), server.compositeHandler(composite))
 	}
+	for _, runToolDefinition := range server.buildRunTools() {
+		server.runTools[runToolDefinition.Name] = runToolDefinition
+		server.sdkServer.AddTool(runToolDefinition.sdkTool(), server.runToolHandler(runToolDefinition))
+	}
 	return server, nil
 }
 
@@ -150,23 +175,21 @@ type ToolContract struct {
 
 // ToolContracts returns deterministic tool contracts sorted by tool name.
 func (s *Server) ToolContracts() []ToolContract {
-	type namedTool struct {
-		name string
-		tool tool
+	all := make([]*sdkmcp.Tool, 0, len(s.tools)+len(s.composites)+len(s.runTools))
+	for _, definition := range s.tools {
+		all = append(all, definition.sdkTool())
 	}
-	all := make([]namedTool, 0, len(s.tools)+len(s.composites))
-	for name, definition := range s.tools {
-		all = append(all, namedTool{name: name, tool: definition})
+	for _, composite := range s.composites {
+		all = append(all, composite.sdkTool())
 	}
-	for name, composite := range s.composites {
-		all = append(all, namedTool{name: name, tool: composite.tool})
+	for _, runToolDefinition := range s.runTools {
+		all = append(all, runToolDefinition.sdkTool())
 	}
 	sort.Slice(all, func(i, j int) bool {
-		return all[i].name < all[j].name
+		return all[i].Name < all[j].Name
 	})
 	contracts := make([]ToolContract, 0, len(all))
-	for _, item := range all {
-		sdkTool := item.tool.sdkTool()
+	for _, sdkTool := range all {
 		schema, ok := sdkTool.InputSchema.(map[string]any)
 		if !ok {
 			schema = nil
@@ -181,9 +204,34 @@ func (s *Server) ToolContracts() []ToolContract {
 	return contracts
 }
 
-// Run serves MCP requests until the context ends or the transport closes.
+// Run serves MCP requests until the context ends or the transport closes,
+// then stops any gf run processes started by this server.
 func (s *Server) Run(ctx context.Context, transport sdkmcp.Transport) error {
-	return s.sdkServer.Run(ctx, transport)
+	runErr := s.sdkServer.Run(ctx, transport)
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), runShutdownTimeout)
+	defer cancel()
+	s.Close(shutdownCtx)
+	return runErr
+}
+
+// Close stops run processes started by this server without touching external sessions.
+func (s *Server) Close(ctx context.Context) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	s.runMu.Lock()
+	tasks := make([]*runTask, 0, len(s.runTasks))
+	for _, task := range s.runTasks {
+		if task.managed {
+			tasks = append(tasks, task)
+		}
+	}
+	s.runMu.Unlock()
+	for _, task := range tasks {
+		if _, err := s.stopRunTask(ctx, task); err != nil {
+			s.logRunWarning("stop managed gf run task failed", "taskId", task.id, "error", err)
+		}
+	}
 }
 
 // handler creates an SDK tool handler bound to one command definition.
@@ -215,6 +263,10 @@ type toolResponse struct {
 	Steps              []toolStep            `json:"steps,omitempty"`              // Steps describes each executed command in a machine-readable form.
 	NextSteps          []string              `json:"nextSteps,omitempty"`          // NextSteps suggests follow-up actions for composite workflows.
 	PlannedChanges     []pathguard.PlanEntry `json:"plannedChanges,omitempty"`     // PlannedChanges lists dry-run write operations.
+	TaskID             string                `json:"taskId,omitempty"`             // TaskID identifies a gf run task for stateful run tools.
+	Run                *runstate.Status      `json:"run,omitempty"`                // Run is the structured status of a gf run session.
+	Logs               *runstate.LogPage     `json:"logs,omitempty"`               // Logs is an incremental page of gf run logs.
+	Stopped            bool                  `json:"stopped,omitempty"`            // Stopped reports whether a stop request completed.
 }
 
 // toolStep describes one executed step of a generation command or composite workflow.

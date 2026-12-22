@@ -36,9 +36,10 @@ func gracefulStopProcess(pid int) error {
 // forceStopProcess sends SIGKILL to the process group, falling back to the process itself.
 func forceStopProcess(pid int) error {
 	err := syscall.Kill(-pid, syscall.SIGKILL)
-	if err == nil || errors.Is(err, syscall.ESRCH) {
+	if err == nil {
 		return nil
 	}
+	// The PID may not be a process-group leader; in that case kill only the process.
 	process, findErr := os.FindProcess(pid)
 	if findErr != nil {
 		return findErr

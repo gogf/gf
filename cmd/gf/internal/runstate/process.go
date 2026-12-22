@@ -46,10 +46,18 @@ type ManagedProcess struct {
 
 // StartProcess starts a child process and streams its stdout and stderr lines.
 func StartProcess(ctx context.Context, binary string, args []string, callbacks ProcessCallbacks) (*ManagedProcess, error) {
+	return StartProcessInDir(ctx, "", binary, args, callbacks)
+}
+
+// StartProcessInDir starts a child process in dir and streams its stdout and stderr lines.
+func StartProcessInDir(ctx context.Context, dir, binary string, args []string, callbacks ProcessCallbacks) (*ManagedProcess, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	command := exec.CommandContext(ctx, binary, args...)
+	if dir != "" {
+		command.Dir = dir
+	}
 	configureProcess(command)
 	command.WaitDelay = processWaitDelay
 	command.Cancel = func() error {
@@ -206,4 +214,13 @@ func (p *ManagedProcess) Kill() error {
 	default:
 	}
 	return forceStopProcess(p.pid)
+}
+
+// ForceKillProcess force-stops a PID that is the leader of a managed process group.
+// When the PID is not a group leader it is killed individually.
+func ForceKillProcess(pid int) error {
+	if pid <= 0 {
+		return nil
+	}
+	return forceStopProcess(pid)
 }

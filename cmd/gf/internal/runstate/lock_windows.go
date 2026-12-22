@@ -25,3 +25,8 @@ func processAlive(pid int) bool {
 	}
 	return true
 }
+
+// ProcessAlive reports whether a process with the given PID currently exists.
+func ProcessAlive(pid int) bool {
+	return processAlive(pid)
+}

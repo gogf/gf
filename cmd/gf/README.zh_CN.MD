@@ -96,6 +96,7 @@ gf mcp --root /path/to/your/project --timeout 2m
 - 生成工具支持`dryRun`，只返回`plannedChanges`而不写文件；支持`overwrite`显式允许覆盖已有生成文件。写入前会拒绝越出`--root`的路径（包括符号链接逃逸）。直接使用`gf`命令行时保持原有覆盖行为。
 - 工具结果为 JSON 文本，包含`exitCode`、`stdout`、`stderr`、`timedOut`和可选的`error`；生成工具还会返回`artifacts`、`steps`以及可选的`plannedChanges`/`nextSteps`。
 - 设置`GF_MCP_LOG_LEVEL=info`（或`debug`）可在 stderr 输出结构化诊断日志，记录工具名称、耗时、退出码和错误；协议 stdout 不会写入日志。
+- `gf_run_start`、`gf_run_status`、`gf_run_logs`、`gf_run_stop`提供`gf run`运行态控制，不占用一次工具调用持续等待日志流。`gf_run_start`会先发现已存在的`gf run --control`会话，否则为当前工作目录启动受管的`gf run -control=true`子进程；同一工作区的重复会话会被拒绝，启动后立即返回`taskId`和初始`run`状态。`gf_run_status`返回`phase`、`build`（包含编译`errors`）、`pid`、`port`和`restartCount`；`gf_run_logs`接受`cursor`/`limit`并返回带`nextCursor`和`truncated`的`logs`；`gf_run_stop`请求停止、清理受管进程树并返回`stopped: true`和最终`run`状态。`gf mcp`退出时会停止自己启动的受管会话；其他终端手动启动的会话通过本机发现信息识别，不会重复启动。`gf run`本身仍不进入常规命令白名单。
 
 `gf run --control`可启用可选的本地控制接口，默认关闭。接口只监听`127.0.0.1`，每个请求都必须携带随机令牌和工作区根目录，并在系统临时目录发布发现信息。接口提供结构化运行态（`building`、`running`、`crashed`、`stopped`、最近构建结果与编译错误、PID、检测到的端口、重启次数）、基于游标的增量日志以及停止请求。`gf run`还会保证同一工作区单实例，监听文件时忽略临时目录、隐藏的 Agent 工作目录和输出二进制，停止时清理完整应用进程树。
 
@@ -112,7 +113,7 @@ MCP 客户端配置示例`.mcp.json`：
 }
 ```
 
-目录和输出检查只约束命令执行目录以及已知生成输出路径，不提供操作系统级隔离或跨平台沙箱；命令调用的外部工具（例如`protoc`）仍作为普通宿主机进程执行。如果后续发现命令层无法覆盖的输出路径，再评估引入更强隔离。一个进程服务一条 stdio 连接，工具调用需要串行执行。
+目录和输出检查只约束命令执行目录以及已知生成输出路径，不提供操作系统级隔离或跨平台沙箱；命令调用的外部工具（例如`protoc`）仍作为普通宿主机进程执行。如果后续发现命令层无法覆盖的输出路径，再评估引入更强隔离。一个进程服务一条 stdio 连接，命令工具调用仍需串行执行；运行态短调用通过本机控制接口访问。
 
 ### 2.5 完整帮助输出
 
