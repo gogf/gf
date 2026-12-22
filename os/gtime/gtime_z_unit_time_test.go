@@ -156,6 +156,35 @@ func Test_NewFromStrLayout(t *testing.T) {
 	})
 }
 
+// Test_NewFromTimeStamp_Units checks that a timestamp in each unit gives the same instant,
+// also before 2001-09-09, where it has one digit less than the timestamps of today.
+func Test_NewFromTimeStamp_Units(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		for _, date := range []string{
+			"1970-04-27T00:00:00Z",
+			"1973-03-03T09:46:39Z",
+			"1988-07-01T12:00:00Z",
+			"2000-01-01T00:00:00Z",
+			"2001-09-09T01:46:39Z",
+			"2001-09-09T01:46:40Z",
+			"2024-02-29T23:59:59Z",
+			"2262-01-01T00:00:00Z",
+		} {
+			want, err := time.Parse(time.RFC3339, date)
+			t.AssertNil(err)
+			for _, timestamp := range []int64{
+				want.Unix(),
+				want.UnixMilli(),
+				want.UnixMicro(),
+				want.UnixNano(),
+			} {
+				got := gtime.NewFromTimeStamp(timestamp)
+				t.Assert(got.Time.UTC().Format(time.RFC3339Nano), date)
+			}
+		}
+	})
+}
+
 func Test_NewFromTimeStamp(t *testing.T) {
 	gtest.C(t, func(t *gtest.T) {
 		timeTemp := gtime.NewFromTimeStamp(1554459846000)
