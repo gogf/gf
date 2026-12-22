@@ -26,6 +26,11 @@ type TableField struct {
 	CustomTags map[string]string // 自定义标签
 }
 
+// IsPrimaryKey reports whether the field is part of the primary key.
+func (f *TableField) IsPrimaryKey() bool {
+	return strings.EqualFold(f.Key, "PRI")
+}
+
 type TableFields []*TableField
 
 // Len returns the length of TableFields slice

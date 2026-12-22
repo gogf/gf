@@ -384,6 +384,47 @@ func TestTable_MetadataHelpers(t *testing.T) {
 
 		tagInput := table.GetTagInput(CGenTplInput{WithOrmTag: true})
 		t.Assert(tagInput.in.WithOrmTag, true)
+
+		pkTable := &Table{
+			Fields: TableFields{
+				{TableField: gdb.TableField{Name: "id", Key: "pri"}},
+				{TableField: gdb.TableField{Name: "tenant_id", Key: "PRI"}},
+				{TableField: gdb.TableField{Name: "name"}},
+			},
+		}
+		t.Assert(pkTable.Fields[0].IsPrimaryKey(), true)
+		t.Assert(pkTable.Fields[1].IsPrimaryKey(), true)
+		t.Assert(pkTable.Fields[2].IsPrimaryKey(), false)
+		t.Assert(len(pkTable.PrimaryKeyFields()), 2)
+		t.Assert(pkTable.PrimaryKeyFields()[0].Name, "id")
+		t.Assert(pkTable.PrimaryKeyFields()[1].Name, "tenant_id")
+	})
+}
+
+func TestBuiltinControllerTemplate_NoPrimaryKey(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		content, err := builtinTemplatesFS.ReadFile(
+			"templates/controller/{{.table.OutputName}}.gen.tpl",
+		)
+		t.AssertNil(err)
+		table := &Table{
+			Name:           "table_log",
+			OutputName:     "table_log",
+			ImportPrefix:   "github.com/example/project/internal",
+			OutputNameCase: "Snake",
+			Fields: TableFields{
+				{TableField: gdb.TableField{Name: "message"}, LocalType: "string"},
+			},
+		}
+		view := gview.New()
+		rendered, err := view.ParseContent(context.Background(), string(content), map[string]any{
+			"table": table,
+		})
+		t.AssertNil(err)
+		t.Assert(strings.Contains(rendered, `where := r.Get("where").Map()`), true)
+		t.Assert(strings.Contains(rendered, `r.Get("where").Map()`), true)
+		t.Assert(strings.Contains(rendered, "primary key field"), false)
+		t.Assert(strings.Contains(rendered, "OrderDesc("), false)
 	})
 }
 

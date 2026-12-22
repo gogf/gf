@@ -578,5 +578,13 @@ func TestTplInit_GenerateWithBuiltinTemplates(t *testing.T) {
 		t.Assert(gstr.Contains(controllerContent, "dao.TableUser.Ctx(ctx)"), true)
 		t.Assert(gstr.Contains(controllerContent, "g.DB("), false)
 		t.Assert(gstr.Contains(controllerContent, `"github.com/example/project/internal/service"`), false)
+		t.Assert(gstr.Contains(controllerContent, "func getTableUserWhere"), true)
+		t.Assert(gstr.Contains(controllerContent, `where["id"] = r.Get("id").String()`), true)
+		t.Assert(gstr.Contains(controllerContent, `delete(data, "id")`), true)
+		t.Assert(gstr.Contains(controllerContent, `"passport"`), true)
+		t.Assert(gstr.Contains(controllerContent, `r.GetQuery("page", 1).Int()`), true)
+		t.Assert(gstr.Contains(controllerContent, `r.GetQuery("size", 10).Int()`), true)
+		t.Assert(gstr.Contains(controllerContent, "query.Page(page, size).ScanAndCount(&records, &total, true)"), true)
+		t.Assert(gstr.Contains(controllerContent, "query.OrderDesc(dao.TableUser.Columns().Id)"), true)
 	})
 }

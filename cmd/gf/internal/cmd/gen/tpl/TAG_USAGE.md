@@ -317,4 +317,4 @@ type {{.table.NameCaseCamel}} struct { {{range $i,$v := .table.Fields}}
 
 6. **默认值**: `withOrmTag` 默认为 `true`,如果不需要 orm 标签,需要显式设置为 `false`
 
-7. **内置 CRUD 模板分层**: 内置模板不使用 `service` 层，`controller` 直接通过 `dao` 访问数据库，只有 DAO 内部使用 `g.DB()`。`gf gen service` 命令已废弃，内置 CRUD 模板不依赖该命令。
+7. **内置 CRUD 模板**: 内置模板不使用 `service` 层，`controller` 直接通过 `dao` 访问数据库，只有 DAO 内部使用 `g.DB()`。`Get`/`Update`/`Delete` 按主键操作（支持联合主键，无主键表回退 `where` 参数）；`List` 支持 `page`/`size` 分页与表字段筛选，并返回 `list`、`total`、`page`、`size`。`gf gen service` 命令已废弃，内置 CRUD 模板不依赖该命令。

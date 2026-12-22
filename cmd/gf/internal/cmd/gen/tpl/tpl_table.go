@@ -96,6 +96,17 @@ func (t *Table) FileName() string {
 	return gstr.CaseConvert(t.OutputName, gstr.CaseTypeMatch(t.OutputNameCase)) + ".go"
 }
 
+// PrimaryKeyFields returns the primary key fields of the table.
+func (t *Table) PrimaryKeyFields() TableFields {
+	fields := make(TableFields, 0)
+	for _, field := range t.Fields {
+		if field.IsPrimaryKey() {
+			fields = append(fields, field)
+		}
+	}
+	return fields
+}
+
 // toTableFields description
 //
 // createTime: 2023-10-23 17:22:40

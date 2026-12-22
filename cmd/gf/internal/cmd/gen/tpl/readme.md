@@ -218,7 +218,14 @@ templates/
 - `dao` / `dao/internal`：封装表名、字段与 `g.DB()` 访问，是唯一直接获取数据库对象的层。
 - `model/do` 与 `model/entity`：分别用于写入数据与查询结果映射。
 
-内置 `controller` 模板通过 `{{.table.ImportPrefix}}` 拼接 `dao`、`model/entity` 的导入路径，因此使用内置 CRUD 模板时需传入 `importPrefix`。初始化后可按需调整模板内容，再执行：
+内置 `controller` 模板通过 `{{.table.ImportPrefix}}` 拼接 `dao`、`model/entity` 的导入路径，因此使用内置 CRUD 模板时需传入 `importPrefix`。
+
+内置 `controller` 模板同时提供服务端分页与查询能力：
+
+- `Get` / `Update` / `Delete`：从请求参数读取表主键作为查询条件，支持联合主键；无主键表回退读取 `where` 请求参数。`Update` 会自动从更新数据中移除主键字段。
+- `List`：支持 `page`（默认 `1`）、`size`（默认 `10`，最大 `100`）分页参数，并可将表中字段作为请求参数进行等值筛选；返回 `data.list`、`data.total`、`data.page`、`data.size`，默认按主键倒序排列。
+
+初始化后可按需调整模板内容，再执行：
 
 ```bash
 gf gen tpl -tp ./templates -p ./internal -l "mysql:root:12345678@tcp(127.0.0.1:3306)/test" -t table_user -i github.com/example/project/internal
