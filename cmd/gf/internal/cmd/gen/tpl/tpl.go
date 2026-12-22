@@ -1,8 +1,16 @@
+// Copyright GoFrame gf Author(https://goframe.org). All Rights Reserved.
+//
+// This Source Code Form is subject to the terms of the MIT License.
+// If a copy of the MIT was not distributed with this file,
+// You can obtain one at https://github.com/gogf/gf.
+
+// Package tpl implements the `gf gen tpl` command for rendering Go source files
+// from database table metadata and user-provided templates.
 package tpl
 
 import (
 	"context"
-	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -61,6 +69,9 @@ CONFIGURATION SUPPORT
 			table_name.field_name:
 			  type:   decimal.Decimal
 			  import: github.com/shopspring/decimal
+			  tags:
+			    json: "field_name,omitempty"
+			    validate: "required"
 `
 	CGenTplBriefPath              = `directory path for generated files`
 	CGenTplBriefLink              = `database configuration, the same as the ORM configuration of GoFrame`
@@ -105,6 +116,9 @@ generated json tag case for model struct, cases are as follows:
 	CGenTplBriefTplDaoInternalPath = `template file path for dao internal file`
 	CGenTplBriefTplDaoDoPathPath   = `template file path for dao do file`
 	CGenTplBriefTplDaoEntityPath   = `template file path for dao entity file`
+	CGenTplBriefJsonOmitempty      = `add omitempty to all json tags`
+	CGenTplBriefJsonOmitemptyAuto  = `automatically add omitempty to json tags for nullable fields`
+	CGenTplBriefWithOrmTag         = `add orm tag for entity fields`
 )
 
 func init() {
@@ -143,6 +157,9 @@ func init() {
 		`CGenTplBriefTplDaoInternalPath`: CGenTplBriefTplDaoInternalPath,
 		`CGenTplBriefTplDaoDoPathPath`:   CGenTplBriefTplDaoDoPathPath,
 		`CGenTplBriefTplDaoEntityPath`:   CGenTplBriefTplDaoEntityPath,
+		`CGenTplBriefJsonOmitempty`:      CGenTplBriefJsonOmitempty,
+		`CGenTplBriefJsonOmitemptyAuto`:  CGenTplBriefJsonOmitemptyAuto,
+		`CGenTplBriefWithOrmTag`:         CGenTplBriefWithOrmTag,
 	})
 }
 
@@ -151,7 +168,7 @@ type (
 	CGenTplInput struct {
 		g.Meta            `name:"tpl" config:"{CGenTplConfig}" usage:"{CGenTplUsage}" brief:"{CGenTplBrief}" eg:"{CGenTplEg}" ad:"{CGenTplAd}"`
 		Path              string `name:"path"                short:"p"  brief:"{CGenTplBriefPath}" d:"./output"`
-		TplPath           string `name:"tplPath"             short:"tp" brief:"模板目录路径"`
+		TplPath           string `name:"tplPath"             short:"tp" brief:"directory path for template files"`
 		Link              string `name:"link"                short:"l"  brief:"{CGenTplBriefLink}"`
 		Tables            string `name:"tables"              short:"t"  brief:"{CGenTplBriefTables}"`
 		TablesEx          string `name:"tablesEx"            short:"x"  brief:"{CGenTplBriefTablesEx}"`
@@ -161,8 +178,8 @@ type (
 		RemoveFieldPrefix string `name:"removeFieldPrefix"   short:"rf" brief:"{CGenTplBriefRemoveFieldPrefix}"`
 		JsonCase          string `name:"jsonCase"            short:"j"  brief:"{CGenTplBriefJsonCase}" d:"CamelLower"`
 		ImportPrefix      string `name:"importPrefix"        short:"i"  brief:"{CGenTplBriefImportPrefix}"`
-		// 新增过滤参数
-		TableNamePattern string `name:"tableNamePattern"    short:"tn" brief:"表名匹配模式，支持通配符"`
+		// TableNamePattern filters table names by regular expression.
+		TableNamePattern string `name:"tableNamePattern"    short:"tn" brief:"regular expression pattern for filtering table names"`
 		// DaoPath            string                         `name:"daoPath"             short:"d"  brief:"{CGenTplBriefDaoPath}" d:"dao"`
 		// DoPath             string                         `name:"doPath"              short:"o"  brief:"{CGenTplBriefDoPath}" d:"model/do"`
 		// EntityPath         string                         `name:"entityPath"          short:"e"  brief:"{CGenTplBriefEntityPath}" d:"model/entity"`
@@ -170,24 +187,43 @@ type (
 		// TplDaoInternalPath string                         `name:"tplDaoInternalPath"  short:"t2" brief:"{CGenTplBriefTplDaoInternalPath}"`
 		// TplDaoDoPath       string                         `name:"tplDaoDoPath"        short:"t3" brief:"{CGenTplBriefTplDaoDoPathPath}"`
 		// TplDaoEntityPath   string                         `name:"tplDaoEntityPath"    short:"t4" brief:"{CGenTplBriefTplDaoEntityPath}"`
-		StdTime        bool                           `name:"stdTime"             short:"s"  brief:"{CGenTplBriefStdTime}" orphan:"true"`
-		WithTime       bool                           `name:"withTime"            short:"w"  brief:"{CGenTplBriefWithTime}" orphan:"true"`
-		GJsonSupport   bool                           `name:"gJsonSupport"        short:"n"  brief:"{CGenTplBriefGJsonSupport}" orphan:"true"`
-		OverwriteDao   bool                           `name:"overwriteDao"        short:"v"  brief:"{CGenTplBriefOverwriteDao}" orphan:"true"`
-		DescriptionTag bool                           `name:"descriptionTag"      short:"c"  brief:"{CGenTplBriefDescriptionTag}" orphan:"true"`
-		NoJsonTag      bool                           `name:"noJsonTag"           short:"k"  brief:"{CGenTplBriefNoJsonTag}" orphan:"true"`
-		NoModelComment bool                           `name:"noModelComment"      short:"m"  brief:"{CGenTplBriefNoModelComment}" orphan:"true"`
-		Clear          bool                           `name:"clear"               short:"a"  brief:"{CGenTplBriefClear}" orphan:"true"`
-		TypeMapping    map[string]CustomAttributeType `name:"typeMapping"         short:"y"  brief:"{CGenTplBriefTypeMapping}"  orphan:"true"`
-		FieldMapping   map[string]CustomAttributeType `name:"fieldMapping"        short:"fm" brief:"{CGenTplBriefFieldMapping}" orphan:"true"`
+		StdTime           bool                           `name:"stdTime"             short:"s"  brief:"{CGenTplBriefStdTime}" orphan:"true"`
+		WithTime          bool                           `name:"withTime"            short:"w"  brief:"{CGenTplBriefWithTime}" orphan:"true"`
+		GJsonSupport      bool                           `name:"gJsonSupport"        short:"n"  brief:"{CGenTplBriefGJsonSupport}" orphan:"true"`
+		OverwriteDao      bool                           `name:"overwriteDao"        short:"v"  brief:"{CGenTplBriefOverwriteDao}" orphan:"true"`
+		DescriptionTag    bool                           `name:"descriptionTag"      short:"c"  brief:"{CGenTplBriefDescriptionTag}" orphan:"true"`
+		NoJsonTag         bool                           `name:"noJsonTag"           short:"k"  brief:"{CGenTplBriefNoJsonTag}" orphan:"true"`
+		NoModelComment    bool                           `name:"noModelComment"      short:"m"  brief:"{CGenTplBriefNoModelComment}" orphan:"true"`
+		Clear             bool                           `name:"clear"               short:"a"  brief:"{CGenTplBriefClear}" orphan:"true"`
+		JsonOmitempty     bool                           `name:"jsonOmitempty"       short:"jo" brief:"{CGenTplBriefJsonOmitempty}" orphan:"true"`
+		JsonOmitemptyAuto bool                           `name:"jsonOmitemptyAuto"   short:"ja" brief:"{CGenTplBriefJsonOmitemptyAuto}" orphan:"true"`
+		WithOrmTag        bool                           `name:"withOrmTag"          short:"wo" brief:"{CGenTplBriefWithOrmTag}" orphan:"true" d:"true"`
+		TypeMapping       map[string]CustomAttributeType `name:"typeMapping"         short:"y"  brief:"{CGenTplBriefTypeMapping}"  orphan:"true"`
+		FieldMapping      map[string]CustomAttributeType `name:"fieldMapping"        short:"fm" brief:"{CGenTplBriefFieldMapping}" orphan:"true"`
 	}
 	CGenTplOutput struct{}
 
 	CustomAttributeType struct {
-		Type   string `brief:"custom attribute type name"`
-		Import string `brief:"custom import for this type"`
+		Type   string            `brief:"custom attribute type name"`
+		Import string            `brief:"custom import for this type"`
+		Tags   map[string]string `brief:"custom tags for this field, e.g. json, validate, binding"`
 	}
 )
+
+// mergeTypeMapping merges user-provided type mapping with defaults into a new map
+// without mutating the caller-provided map.
+func mergeTypeMapping(custom map[string]CustomAttributeType) map[string]CustomAttributeType {
+	merged := make(map[string]CustomAttributeType, len(defaultTypeMapping)+len(custom))
+	for key, typeMapping := range custom {
+		merged[key] = typeMapping
+	}
+	for key, typeMapping := range defaultTypeMapping {
+		if _, ok := merged[key]; !ok {
+			merged[key] = typeMapping
+		}
+	}
+	return merged
+}
 
 var (
 	defaultTypeMapping = map[string]CustomAttributeType{
@@ -258,16 +294,7 @@ func (c CGenTpl) Tpl(ctx context.Context, in CGenTplInput) (out *CGenTplOutput, 
 		return nil, gerror.New("tplPath is required")
 	}
 
-	// Merge default typeMapping to input typeMapping
-	if in.TypeMapping == nil {
-		in.TypeMapping = defaultTypeMapping
-	} else {
-		for key, typeMapping := range defaultTypeMapping {
-			if _, ok := in.TypeMapping[key]; !ok {
-				in.TypeMapping[key] = typeMapping
-			}
-		}
-	}
+	in.TypeMapping = mergeTypeMapping(in.TypeMapping)
 
 	// Clear old files
 	if in.Clear {
@@ -290,12 +317,8 @@ func (c CGenTpl) Tpl(ctx context.Context, in CGenTplInput) (out *CGenTplOutput, 
 
 	tplList, err := tplObj.GetTplFileList()
 	if err != nil {
-		panic(err)
+		return nil, gerror.Wrapf(err, "scan template files failed")
 	}
-	fmt.Println(tplList)
-
-	fmt.Printf("%#v\n", Table{})
-	fmt.Printf("%#v\n", TableField{})
 
 	tables, err := tplObj.GetTables()
 	if err != nil {
@@ -304,33 +327,38 @@ func (c CGenTpl) Tpl(ctx context.Context, in CGenTplInput) (out *CGenTplOutput, 
 	view := gview.New()
 
 	for _, table := range tables {
+		// Create tag input for this table
+		tagInput := TagBuildInput{
+			NoJsonTag:         in.NoJsonTag,
+			JsonOmitempty:     in.JsonOmitempty,
+			JsonOmitemptyAuto: in.JsonOmitemptyAuto,
+			WithOrmTag:        in.WithOrmTag,
+			DescriptionTag:    in.DescriptionTag,
+		}
 
 		tplData := g.Map{
-			"table":  table,
-			"tables": tables,
+			"table":    table,
+			"tables":   tables,
+			"tagInput": tagInput,
 		}
-		fmt.Println(table.FieldsJsonStr(in.JsonCase))
 		for _, tpl := range tplList {
 			mlog.Print("generating template file:", tpl)
-			// 相对路径
 			relativePath := strings.TrimPrefix(gfile.Dir(tpl), tplObj.TplPathAbs)
-			mlog.Print("relativePath:", relativePath)
+			relativePath = strings.TrimPrefix(relativePath, string(os.PathSeparator))
 			table.PackageName = filepath.ToSlash(filepath.Join(in.ImportPrefix, relativePath))
 			filePath := filepath.Join(relativePath, table.FileName())
 			mlog.Print("generating table filePath:", filePath)
 
 			res, err := view.Parse(ctx, tpl, tplData)
 			if err != nil {
-				mlog.Fatal(err)
+				return nil, gerror.Wrapf(err, "parse template file %s failed", tpl)
 			}
-			fmt.Println(len(res), err)
 
 			err = tplObj.SaveFile(ctx, filePath, res)
 			if err != nil {
-				panic(err)
+				return nil, gerror.Wrapf(err, "save generated file %s failed", filePath)
 			}
 		}
-
 	}
 
 	// Format generated files
@@ -346,9 +374,7 @@ func (c CGenTpl) Tpl(ctx context.Context, in CGenTplInput) (out *CGenTplOutput, 
 func (t *TplObj) SaveFile(ctx context.Context, path, content string) error {
 	mlog.Print("saving file:", path)
 	path = filepath.Join(t.in.Path, path)
-	mlog.Print("saving file:", path)
 	path = filepath.FromSlash(path)
-	mlog.Print("saving file:", path)
 	if err := gfile.PutContents(path, content); err != nil {
 		return err
 	}
@@ -362,17 +388,19 @@ func (in CGenTplInput) GetDB() (db gdb.DB, err error) {
 	// It uses user passed database configuration.
 	if in.Link != "" {
 		var tempGroup = gtime.TimestampNanoStr()
-		gdb.AddConfigNode(tempGroup, gdb.ConfigNode{
+		if err = gdb.AddConfigNode(tempGroup, gdb.ConfigNode{
 			Link: in.Link,
-		})
+		}); err != nil {
+			return nil, gerror.Wrapf(err, `add database config node failed`)
+		}
 		if db, err = gdb.Instance(tempGroup); err != nil {
-			mlog.Fatalf(`database initialization failed: %+v`, err)
+			return nil, gerror.Wrapf(err, `database initialization failed`)
 		}
 	} else {
 		db = g.DB(in.Group)
 	}
 	if db == nil {
-		mlog.Fatal(`database initialization failed, may be invalid database configuration`)
+		return nil, gerror.New(`database initialization failed, may be invalid database configuration`)
 	}
 	return
 }

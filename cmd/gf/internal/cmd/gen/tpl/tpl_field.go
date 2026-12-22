@@ -1,7 +1,16 @@
+// Copyright GoFrame gf Author(https://goframe.org). All Rights Reserved.
+//
+// This Source Code Form is subject to the terms of the MIT License.
+// If a copy of the MIT was not distributed with this file,
+// You can obtain one at https://github.com/gogf/gf.
+
+// This file defines table field metadata, local type resolution and struct tag generation.
 package tpl
 
 import (
 	"context"
+	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/gogf/gf/v2/database/gdb"
@@ -12,8 +21,9 @@ import (
 // TableField description
 type TableField struct {
 	gdb.TableField
-	LocalType string
-	JsonCase  string
+	LocalType  string
+	JsonCase   string
+	CustomTags map[string]string // 自定义标签
 }
 
 type TableFields []*TableField
@@ -29,12 +39,30 @@ func (s TableFields) Less(i, j int) bool {
 	return strings.Compare(s[i].Name, s[j].Name) < 0
 }
 
-// Input description
+// Input holds options used when resolving table field metadata.
 type Input struct {
+	TableName    string
 	StdTime      bool
 	GJsonSupport bool
 	TypeMapping  map[string]CustomAttributeType
 	FieldMapping map[string]CustomAttributeType
+}
+
+// findFieldMapping looks up field mapping by "<table>.<field>" first, then falls back
+// to the legacy "<field>" key for backward compatibility.
+func findFieldMapping(
+	mapping map[string]CustomAttributeType, tableName, fieldName string,
+) (CustomAttributeType, bool) {
+	if len(mapping) == 0 {
+		return CustomAttributeType{}, false
+	}
+	if tableName != "" {
+		if item, ok := mapping[tableName+"."+fieldName]; ok {
+			return item, true
+		}
+	}
+	item, ok := mapping[fieldName]
+	return item, ok
 }
 
 // GetLocalTypeName description
@@ -42,7 +70,7 @@ type Input struct {
 // createTime: 2023-10-25 15:43:06
 //
 // author: hailaz
-func (field *TableField) GetLocalTypeName(ctx context.Context, db gdb.DB, in Input) (appendImport string) {
+func (f *TableField) GetLocalTypeName(ctx context.Context, db gdb.DB, in Input) (appendImport string) {
 	var (
 		err              error
 		localTypeName    gdb.LocalType
@@ -52,11 +80,11 @@ func (field *TableField) GetLocalTypeName(ctx context.Context, db gdb.DB, in Inp
 		var (
 			tryTypeName string
 		)
-		tryTypeMatch, _ := gregex.MatchString(`(.+?)\((.+)\)`, field.Type)
+		tryTypeMatch, _ := gregex.MatchString(`(.+?)\((.+)\)`, f.Type)
 		if len(tryTypeMatch) == 3 {
 			tryTypeName = gstr.Trim(tryTypeMatch[1])
 		} else {
-			tryTypeName = gstr.Split(field.Type, " ")[0]
+			tryTypeName = gstr.Split(f.Type, " ")[0]
 		}
 		if tryTypeName != "" {
 			if typeMapping, ok := in.TypeMapping[strings.ToLower(tryTypeName)]; ok {
@@ -67,7 +95,7 @@ func (field *TableField) GetLocalTypeName(ctx context.Context, db gdb.DB, in Inp
 	}
 
 	if localTypeNameStr == "" {
-		localTypeName, err = db.CheckLocalTypeForField(ctx, field.Type, nil)
+		localTypeName, err = db.CheckLocalTypeForField(ctx, f.Type, nil)
 		if err != nil {
 			panic(err)
 		}
@@ -98,18 +126,15 @@ func (field *TableField) GetLocalTypeName(ctx context.Context, db gdb.DB, in Inp
 		}
 	}
 
-	// Check field-specific mapping (overrides type mapping)
-	if len(in.FieldMapping) > 0 {
-		fieldKey := field.Name
-		if typeMapping, ok := in.FieldMapping[fieldKey]; ok {
+	// Check field-specific mapping (overrides type mapping).
+	if typeMapping, ok := findFieldMapping(in.FieldMapping, in.TableName, f.Name); ok {
+		if typeMapping.Type != "" {
 			localTypeNameStr = typeMapping.Type
-			if typeMapping.Import != "" {
-				appendImport = typeMapping.Import
-			}
+			appendImport = typeMapping.Import
 		}
 	}
 
-	field.LocalType = localTypeNameStr
+	f.LocalType = localTypeNameStr
 	return
 }
 
@@ -143,4 +168,111 @@ func (f *TableField) NameCaseSnake() string {
 // NameCaseKebabScreaming returns the field name in screaming kebab case format
 func (f *TableField) NameCaseKebabScreaming() string {
 	return gstr.CaseKebabScreaming(f.Name)
+}
+
+// IsNullable returns whether the field is nullable
+func (f *TableField) IsNullable() bool {
+	return f.Null
+}
+
+// JsonTag generates json tag for the field
+func (f *TableField) JsonTag(omitempty bool, omitemptyAuto bool) string {
+	if f.CustomTags != nil {
+		if jsonTag, ok := f.CustomTags["json"]; ok {
+			return jsonTag
+		}
+	}
+
+	name := f.NameJsonCase()
+	if omitempty || (omitemptyAuto && f.IsNullable()) {
+		return name + ",omitempty"
+	}
+	return name
+}
+
+// OrmTag generates orm tag for the field
+func (f *TableField) OrmTag() string {
+	if f.CustomTags != nil {
+		if ormTag, ok := f.CustomTags["orm"]; ok {
+			return ormTag
+		}
+	}
+	return f.Name
+}
+
+// DescriptionTag generates description tag for the field
+func (f *TableField) DescriptionTag() string {
+	if f.CustomTags != nil {
+		if descTag, ok := f.CustomTags["description"]; ok {
+			return descTag
+		}
+	}
+	// 转义双引号
+	comment := strings.ReplaceAll(f.Comment, `"`, `\"`)
+	return comment
+}
+
+// CustomTag returns custom tag value by name
+func (f *TableField) CustomTag(name string) string {
+	if f.CustomTags == nil {
+		return ""
+	}
+	return f.CustomTags[name]
+}
+
+// BuildTags builds all tags for the field
+func (f *TableField) BuildTags(in TagBuildInput) string {
+	var tags []string
+
+	// JSON tag
+	if !in.NoJsonTag {
+		jsonValue := f.JsonTag(in.JsonOmitempty, in.JsonOmitemptyAuto)
+		tags = append(tags, fmt.Sprintf(`json:"%s"`, jsonValue))
+	}
+
+	// ORM tag
+	if in.WithOrmTag {
+		ormValue := f.OrmTag()
+		tags = append(tags, fmt.Sprintf(`orm:"%s"`, ormValue))
+	}
+
+	// Description tag
+	if in.DescriptionTag {
+		descValue := f.DescriptionTag()
+		tags = append(tags, fmt.Sprintf(`description:"%s"`, descValue))
+	}
+
+	// Custom tags from CustomTags map
+	if f.CustomTags != nil {
+		// 按字母顺序遍历,确保输出稳定
+		var keys []string
+		for k := range f.CustomTags {
+			// 跳过已处理的标准标签
+			if k == "json" || k == "orm" || k == "description" {
+				continue
+			}
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+
+		for _, k := range keys {
+			v := f.CustomTags[k]
+			tags = append(tags, fmt.Sprintf(`%s:"%s"`, k, v))
+		}
+	}
+
+	if len(tags) == 0 {
+		return ""
+	}
+
+	return "`" + strings.Join(tags, " ") + "`"
+}
+
+// TagBuildInput for building tags
+type TagBuildInput struct {
+	NoJsonTag         bool
+	JsonOmitempty     bool
+	JsonOmitemptyAuto bool
+	WithOrmTag        bool
+	DescriptionTag    bool
 }

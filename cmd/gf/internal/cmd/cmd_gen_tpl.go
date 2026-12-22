@@ -8,6 +8,5 @@ package cmd
 
 import "github.com/gogf/gf/cmd/gf/v2/internal/cmd/gen/tpl"
 
-type (
-	cGenTpl = tpl.CGenTpl
-)
+// cGenTpl registers the `gf gen tpl` subcommand.
+type cGenTpl = tpl.CGenTpl

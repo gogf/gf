@@ -1,3 +1,10 @@
+// Copyright GoFrame gf Author(https://goframe.org). All Rights Reserved.
+//
+// This Source Code Form is subject to the terms of the MIT License.
+// If a copy of the MIT was not distributed with this file,
+// You can obtain one at https://github.com/gogf/gf.
+
+// This file defines table metadata collection, filtering and field generation helpers.
 package tpl
 
 import (
@@ -100,8 +107,11 @@ func (t *Table) toTableFields(in CGenTplInput) {
 		field := &TableField{
 			TableField: *v,
 			JsonCase:   in.JsonCase,
+			CustomTags: make(map[string]string),
 		}
+
 		appendImport := field.GetLocalTypeName(context.Background(), t.db, Input{
+			TableName:    t.Name,
 			TypeMapping:  in.TypeMapping,
 			FieldMapping: in.FieldMapping,
 			StdTime:      in.StdTime,
@@ -110,6 +120,14 @@ func (t *Table) toTableFields(in CGenTplInput) {
 		if appendImport != "" {
 			t.Imports[appendImport] = struct{}{}
 		}
+
+		// Extract custom tags from field mapping.
+		if fieldMapping, ok := findFieldMapping(in.FieldMapping, t.Name, v.Name); ok {
+			for tagName, tagValue := range fieldMapping.Tags {
+				field.CustomTags[tagName] = tagValue
+			}
+		}
+
 		t.Fields[v.Index] = field
 	}
 }
@@ -133,7 +151,7 @@ func (t *Table) SortFields(isReverse bool) {
 //
 // author: hailaz
 func (t *Table) FieldsJsonStr(caseName string) string {
-	mapStr := make(map[string]interface{}, len(t.Fields))
+	mapStr := make(map[string]any, len(t.Fields))
 	for _, v := range t.Fields {
 		mapStr[v.NameCaseConvert(caseName)] = v.Default
 	}
@@ -142,6 +160,16 @@ func (t *Table) FieldsJsonStr(caseName string) string {
 		return ""
 	}
 	return string(b)
+}
+
+// TagInput holds input for tag generation
+type TagInput struct {
+	in CGenTplInput
+}
+
+// GetTagInput returns TagInput for template usage
+func (t *Table) GetTagInput(in CGenTplInput) TagInput {
+	return TagInput{in: in}
 }
 
 // GetTables 获取数据库表结构信息
