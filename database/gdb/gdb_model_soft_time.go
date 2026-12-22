@@ -20,6 +20,7 @@ import (
 	"github.com/gogf/gf/v2/os/gtime"
 	"github.com/gogf/gf/v2/text/gregex"
 	"github.com/gogf/gf/v2/text/gstr"
+	"github.com/gogf/gf/v2/util/gutil"
 )
 
 // SoftTimeType custom defines the soft time field type.
@@ -116,7 +117,6 @@ func (m *softTimeMaintainer) GetFieldInfo(
 	if tableName == "" {
 		tableName = m.tablesInit
 	}
-
 	// Get config and field candidates
 	config := m.db.GetConfig()
 	var (
@@ -147,14 +147,30 @@ func (m *softTimeMaintainer) GetFieldInfo(
 func (m *softTimeMaintainer) getSoftFieldNameAndType(
 	ctx context.Context, schema, table string, candidateFields []string,
 ) (fieldName string, fieldType LocalType) {
-	// Build cache key
-	cacheKey := genSoftTimeFieldNameTypeCacheKey(schema, table, candidateFields)
+	metadataCtx := m.GetCtx()
+	parsedTable := m.db.GetTableNameForFields(table)
+	lookupTable, lookupSchema, err := m.tableFieldsTarget(metadataCtx, parsedTable, schema)
+	if err != nil {
+		return "", LocalTypeUndefined
+	}
+	cacheKeySchema := gutil.GetOrDefaultStr(m.db.GetSchema(), lookupSchema)
+	cacheKeyTable, normalized, err := m.db.GetCore().normalizeTableFieldsName(metadataCtx, parsedTable, cacheKeySchema)
+	if err != nil {
+		return "", LocalTypeUndefined
+	}
+	if !normalized {
+		charL, charR := m.db.GetChars()
+		cacheKeyTable = gstr.Trim(cacheKeyTable, charL+charR)
+	}
+	cacheKey := genSoftTimeFieldNameTypeCacheKey(cacheKeySchema, cacheKeyTable, candidateFields)
+	if lookupTable != parsedTable {
+		// Keep the logical table prefix for eviction without sharing metadata across shards.
+		cacheKey += "#" + lookupTable
+	}
 
-	// Try to get from cache
 	cache := m.db.GetCore().GetInnerMemCache()
 	result, err := cache.GetOrSetFunc(ctx, cacheKey, func(ctx context.Context) (any, error) {
-		// Get table fields
-		fieldsMap, err := m.TableFields(table, schema)
+		fieldsMap, err := m.db.TableFields(metadataCtx, lookupTable, lookupSchema)
 		if err != nil || len(fieldsMap) == 0 {
 			return nil, err
 		}

@@ -154,35 +154,64 @@ func (c *Core) normalizeTableFieldsName(ctx context.Context, table, schema strin
 	return table, false, nil
 }
 
-// ClearTableFields removes certain cached table fields of current configuration group.
+// ClearTableFields removes the cached table fields of the table in every schema of current
+// configuration group, including the soft time metadata derived from them.
+// The optional schema is used only to validate and normalize the table name for dialects that require it.
 func (c *Core) ClearTableFields(ctx context.Context, table string, schema ...string) (err error) {
 	database := gutil.GetOrDefaultStr(c.db.GetSchema(), schema...)
 	name, _, err := c.normalizeTableFieldsName(ctx, table, database)
 	if err != nil {
 		return err
 	}
-	tableFieldsCacheKey := genTableFieldsCacheKey(c.db.GetGroup(), database, name)
-	_, err = c.innerMemCache.Remove(ctx, tableFieldsCacheKey)
-	return
-}
-
-// ClearTableFieldsAll removes all cached table fields of current configuration group.
-func (c *Core) ClearTableFieldsAll(ctx context.Context) (err error) {
 	var (
-		keys, _     = c.innerMemCache.KeyStrings(ctx)
-		cachePrefix = cachePrefixTableFields
-		removedKeys = make([]any, 0)
+		softTimePrefix = genSoftTimeFieldNameTypeCacheKeyPrefix(name)
+		groupPrefix    = fmt.Sprintf(`%s%s@`, cachePrefixTableFields, c.db.GetGroup())
+		tableSuffix    = `#` + name
+		removedKeys    = make([]any, 0)
 	)
+	keys, err := c.innerMemCache.KeyStrings(ctx)
+	if err != nil {
+		return err
+	}
 	for _, key := range keys {
-		if gstr.HasPrefix(key, cachePrefix) {
+		if gstr.HasPrefix(key, softTimePrefix) ||
+			gstr.HasPrefix(key, groupPrefix) && gstr.HasSuffix(key, tableSuffix) {
 			removedKeys = append(removedKeys, key)
 		}
 	}
-
-	if len(removedKeys) > 0 {
-		err = c.innerMemCache.Removes(ctx, removedKeys)
+	if len(removedKeys) == 0 {
+		return nil
 	}
-	return
+	return c.innerMemCache.Removes(ctx, removedKeys)
+}
+
+// ClearTableFieldsAll removes all cached table fields of current configuration group,
+// including the soft time metadata derived from them and the cached table names.
+func (c *Core) ClearTableFieldsAll(ctx context.Context) (err error) {
+	return c.removeInnerMemCacheKeys(
+		ctx, cachePrefixTableFields, cachePrefixSoftTimeField, cachePrefixTableNames,
+	)
+}
+
+// removeInnerMemCacheKeys removes all cache entries whose key has one of given prefixes.
+func (c *Core) removeInnerMemCacheKeys(ctx context.Context, prefixes ...string) (err error) {
+	keys, err := c.innerMemCache.KeyStrings(ctx)
+	if err != nil {
+		return err
+	}
+	removedKeys := make([]any, 0)
+	for _, key := range keys {
+		for _, prefix := range prefixes {
+			if gstr.HasPrefix(key, prefix) {
+				removedKeys = append(removedKeys, key)
+				break
+			}
+		}
+	}
+	if len(removedKeys) == 0 {
+		return nil
+	}
+	return c.innerMemCache.Removes(ctx, removedKeys)
 }
 
 // ClearCache removes cached sql result of certain table.
