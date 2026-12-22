@@ -106,9 +106,14 @@ func (c *controllerGenerator) doGenerateCtrlNewByModuleAndVersion(
 		}
 		mlog.Printf(`generated: %s`, gfile.RealPath(moduleFilePathNew))
 	}
-	filePaths, err := gfile.ScanDir(dstModuleFolderPath, "*.go", false)
-	if err != nil {
-		return err
+	// In dry-run mode no files are actually written, so a missing target folder
+	// has no existing controller files to scan and must not fail generation.
+	var filePaths []string
+	if !pathguard.DryRunActive() || gfile.Exists(dstModuleFolderPath) {
+		filePaths, err = gfile.ScanDir(dstModuleFolderPath, "*.go", false)
+		if err != nil {
+			return err
+		}
 	}
 	for _, filePath := range filePaths {
 		typeExists, funcExists := ctrlConstructorStatus(filePath, ctrlName, newFuncName)
