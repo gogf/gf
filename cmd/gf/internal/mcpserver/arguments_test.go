@@ -154,3 +154,31 @@ func TestBuildCommandArguments_FixedArgs(t *testing.T) {
 		t.AssertNE(err, nil)
 	})
 }
+
+// TestBuildCommandArguments_AllSourcesOrder verifies that command parts, flags,
+// positional arguments and fixed flags are concatenated in a stable order.
+func TestBuildCommandArguments_AllSourcesOrder(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		definition := tool{
+			Command: []string{"gen", "dao"},
+			Arguments: []toolArgument{
+				{Name: "path", Type: gcmd.ArgumentTypeString},
+				{Name: "target", Type: gcmd.ArgumentTypeString, IsArg: true},
+				{Name: "active", Type: gcmd.ArgumentTypeBool, Orphan: true},
+				{Name: "mode", Type: gcmd.ArgumentTypeString},
+			},
+			FixedArgs: map[string]any{"mode": "safe"},
+		}
+		parsed, err := buildCommandArguments(definition, json.RawMessage(
+			`{"path":"out","target":"serve","active":true}`,
+		))
+		t.AssertNil(err)
+		t.Assert(parsed.Args, []string{
+			"gen", "dao",
+			"-path=out",
+			"-active",
+			"serve",
+			"-mode=safe",
+		})
+	})
+}

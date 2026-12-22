@@ -104,7 +104,7 @@ func buildCommandArguments(t tool, rawArguments json.RawMessage) (parsedArgument
 	if err != nil {
 		return parsedArguments{}, err
 	}
-	parsed.Args = make([]string, 0, len(t.Command)+len(flags)+len(positional)+len(fixedFlags))
+	parsed.Args = make([]string, 0)
 	parsed.Args = append(parsed.Args, t.Command...)
 	parsed.Args = append(parsed.Args, flags...)
 	parsed.Args = append(parsed.Args, positional...)
