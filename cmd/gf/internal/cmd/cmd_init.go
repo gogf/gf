@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/gogf/gf/v2/errors/gerror"
 	"github.com/gogf/gf/v2/frame/g"
 	"github.com/gogf/gf/v2/os/gcmd"
 	"github.com/gogf/gf/v2/os/gfile"
@@ -93,11 +94,16 @@ type cInitInput struct {
 	Repo        string `name:"repo" short:"r" brief:"remote repository URL for template download"`
 	SelectVer   bool   `name:"select" short:"s" brief:"enable interactive version selection for remote template" orphan:"true"`
 	Interactive bool   `name:"interactive" short:"i" brief:"enable interactive mode to select template" orphan:"true"`
+	NoInput     bool   `name:"no-input" brief:"disable interactive prompts and fail when input is required" orphan:"true"`
 }
 
 type cInitOutput struct{}
 
 func (c cInit) Index(ctx context.Context, in cInitInput) (out *cInitOutput, err error) {
+	// Non-interactive mode rejects prompts instead of waiting for stdin.
+	if in.NoInput && in.Interactive {
+		return nil, gerror.New(`option "interactive" cannot be used with "no-input"`)
+	}
 	// Check if using remote template mode
 	if in.Repo != "" || in.Interactive {
 		return c.initFromRemote(ctx, in)
@@ -105,6 +111,9 @@ func (c cInit) Index(ctx context.Context, in cInitInput) (out *cInitOutput, err 
 
 	// If no name provided and no remote mode, enter interactive mode
 	if in.Name == "" {
+		if in.NoInput {
+			return nil, gerror.New(`project name is required when "no-input" is set`)
+		}
 		return c.initInteractive(ctx, in)
 	}
 
@@ -166,6 +175,9 @@ func (c cInit) initFromRemote(ctx context.Context, in cInitInput) (out *cInitOut
 func (c cInit) initFromBuiltin(ctx context.Context, in cInitInput) (out *cInitOutput, err error) {
 	var overwrote = false
 	if !gfile.IsEmpty(in.Name) && !allyes.Check() {
+		if in.NoInput {
+			return nil, gerror.Newf(`folder "%s" is not empty; use "yes" to overwrite or choose another name`, in.Name)
+		}
 		s := gcmd.Scanf(`the folder "%s" is not empty, files might be overwrote, continue? [y/n]: `, in.Name)
 		if strings.EqualFold(s, "n") {
 			return

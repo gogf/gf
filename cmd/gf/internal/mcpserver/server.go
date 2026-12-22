@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"sort"
 	"sync"
 	"time"
 
@@ -38,6 +39,7 @@ type Config struct {
 	Timeout        time.Duration // Timeout limits each tool call; non-positive values use the default.
 	MaxOutputBytes int           // MaxOutputBytes limits each captured output stream; non-positive values use the default.
 	runner         commandRunner // runner overrides subprocess execution in tests.
+	allowlist      []allowEntry  // allowlist overrides the default exposed commands in tests.
 }
 
 // Server serves MCP tool requests using allowlisted gf commands.
@@ -60,7 +62,11 @@ func NewServer(config Config) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	definitions, err := buildTools(config.Command, defaultAllowlist)
+	allowlist := config.allowlist
+	if allowlist == nil {
+		allowlist = defaultAllowlist
+	}
+	definitions, err := buildTools(config.Command, allowlist)
 	if err != nil {
 		return nil, err
 	}
@@ -109,6 +115,38 @@ func NewServer(config Config) (*Server, error) {
 		server.sdkServer.AddTool(definition.sdkTool(), server.handler(definition))
 	}
 	return server, nil
+}
+
+// ToolContract describes one exposed MCP tool for snapshot and schema contract checks.
+type ToolContract struct {
+	Name        string                  `json:"name"`        // Name is the exposed MCP tool name.
+	Description string                  `json:"description"` // Description is the tool description.
+	InputSchema map[string]any          `json:"inputSchema"` // InputSchema is the generated JSON schema.
+	Annotations *sdkmcp.ToolAnnotations `json:"annotations"` // Annotations maps command risks to MCP hints.
+}
+
+// ToolContracts returns deterministic tool contracts sorted by tool name.
+func (s *Server) ToolContracts() []ToolContract {
+	names := make([]string, 0, len(s.tools))
+	for name := range s.tools {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	contracts := make([]ToolContract, 0, len(names))
+	for _, name := range names {
+		sdkTool := s.tools[name].sdkTool()
+		schema, ok := sdkTool.InputSchema.(map[string]any)
+		if !ok {
+			schema = nil
+		}
+		contracts = append(contracts, ToolContract{
+			Name:        sdkTool.Name,
+			Description: sdkTool.Description,
+			InputSchema: schema,
+			Annotations: sdkTool.Annotations,
+		})
+	}
+	return contracts
 }
 
 // Run serves MCP requests until the context ends or the transport closes.

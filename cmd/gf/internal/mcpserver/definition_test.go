@@ -19,8 +19,8 @@ func TestBuildTools_AllowlistAndSchema(t *testing.T) {
 	gtest.C(t, func(t *gtest.T) {
 		root := newTestCommandTree(t)
 		tools, err := buildTools(root, []allowEntry{
-			{Command: []string{"gen", "dao"}, Required: []string{"path"}},
-			{Command: []string{"version"}},
+			{Command: []string{"gen", "dao"}, Required: []string{"path"}, Risks: []commandRisk{riskModifiesProject}},
+			{Command: []string{"version"}, Risks: []commandRisk{riskReadOnly}},
 		})
 		t.AssertNil(err)
 		t.Assert(len(tools), 2)
@@ -69,16 +69,47 @@ func TestBuildTools_Errors(t *testing.T) {
 	gtest.C(t, func(t *gtest.T) {
 		root := newTestCommandTree(t)
 
-		_, err := buildTools(root, []allowEntry{{Command: []string{"missing"}}})
+		_, err := buildTools(root, []allowEntry{{Command: []string{"missing"}, Risks: []commandRisk{riskReadOnly}}})
 		t.AssertNE(err, nil)
 		t.Assert(strings.Contains(err.Error(), "not found"), true)
 
 		_, err = buildTools(root, []allowEntry{{
 			Command:  []string{"gen", "dao"},
 			Required: []string{"missing"},
+			Risks:    []commandRisk{riskModifiesProject},
 		}})
 		t.AssertNE(err, nil)
 		t.Assert(strings.Contains(err.Error(), "required argument"), true)
+
+		_, err = buildTools(root, []allowEntry{
+			{Command: []string{"version"}},
+		})
+		t.AssertNE(err, nil)
+		t.Assert(strings.Contains(err.Error(), "must declare at least one risk"), true)
+
+		_, err = buildTools(root, []allowEntry{
+			{Command: []string{"version"}, Risks: []commandRisk{riskReadOnly, riskDependsExternal}},
+		})
+		t.AssertNE(err, nil)
+		t.Assert(strings.Contains(err.Error(), "cannot combine read-only"), true)
+
+		_, err = buildTools(root, []allowEntry{
+			{Command: []string{"version"}, Risks: []commandRisk{"unknown"}},
+		})
+		t.AssertNE(err, nil)
+		t.Assert(strings.Contains(err.Error(), "unknown risk"), true)
+
+		_, err = buildTools(root, []allowEntry{
+			{Command: []string{"version"}, Risks: []commandRisk{riskReadOnly, riskReadOnly}},
+		})
+		t.AssertNE(err, nil)
+		t.Assert(strings.Contains(err.Error(), "repeats risk"), true)
+
+		_, err = buildTools(root, []allowEntry{
+			{Command: []string{"version"}, Risks: []commandRisk{riskReadOnly}, FixedArgs: map[string]any{"missing": true}},
+		})
+		t.AssertNE(err, nil)
+		t.Assert(strings.Contains(err.Error(), "fixed argument"), true)
 	})
 }
 
@@ -120,5 +151,23 @@ func TestJSONSchemaType(t *testing.T) {
 		t.Assert(jsonSchemaType(gcmd.ArgumentTypeFloat), "number")
 		t.Assert(jsonSchemaType(gcmd.ArgumentTypeString), "string")
 		t.Assert(jsonSchemaType(""), "string")
+	})
+}
+
+func TestToolAnnotations(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		readOnly := tool{Risks: []commandRisk{riskReadOnly}}.annotations()
+		t.Assert(readOnly.ReadOnlyHint, true)
+		t.Assert(readOnly.OpenWorldHint != nil && !*readOnly.OpenWorldHint, true)
+		t.Assert(readOnly.DestructiveHint, (*bool)(nil))
+
+		modifying := tool{Risks: []commandRisk{riskModifiesProject}}.annotations()
+		t.Assert(modifying.ReadOnlyHint, false)
+		t.Assert(modifying.OpenWorldHint != nil && !*modifying.OpenWorldHint, true)
+		t.Assert(modifying.DestructiveHint != nil && *modifying.DestructiveHint, true)
+
+		external := tool{Risks: []commandRisk{riskModifiesProject, riskDependsExternal}}.annotations()
+		t.Assert(external.OpenWorldHint != nil && *external.OpenWorldHint, true)
+		t.Assert(external.DestructiveHint != nil && *external.DestructiveHint, true)
 	})
 }

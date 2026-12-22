@@ -21,6 +21,7 @@ func testDaoTool(t *gtest.T, required ...string) tool {
 	tools, err := buildTools(root, []allowEntry{{
 		Command:  []string{"gen", "dao"},
 		Required: required,
+		Risks:    []commandRisk{riskModifiesProject},
 	}})
 	t.AssertNil(err)
 	t.Assert(len(tools), 1)
@@ -126,5 +127,30 @@ func TestBuildCommandArguments_ValidationErrors(t *testing.T) {
 		_, err = buildCommandArguments(dao, json.RawMessage(`{"path":"out","cwd":null}`))
 		t.AssertNE(err, nil)
 		t.Assert(strings.Contains(err.Error(), `argument "cwd" must be a string`), true)
+	})
+}
+
+func TestBuildCommandArguments_FixedArgs(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		root := newTestCommandTree(t)
+		tools, err := buildTools(root, []allowEntry{{
+			Command:   []string{"gen", "dao"},
+			Risks:     []commandRisk{riskModifiesProject},
+			FixedArgs: map[string]any{"active": true},
+		}})
+		t.AssertNil(err)
+		parsed, err := buildCommandArguments(tools[0], json.RawMessage(`{"path":"out"}`))
+		t.AssertNil(err)
+		t.Assert(parsed.Args, []string{"gen", "dao", "-path=out", "-active"})
+
+		invalid := tools[0]
+		invalid.FixedArgs = map[string]any{"missing": true}
+		_, err = buildCommandArguments(invalid, json.RawMessage(`{"path":"out"}`))
+		t.AssertNE(err, nil)
+		t.Assert(strings.Contains(err.Error(), "is not declared"), true)
+
+		invalid.FixedArgs = map[string]any{"path": 1}
+		_, err = buildCommandArguments(invalid, json.RawMessage(`{}`))
+		t.AssertNE(err, nil)
 	})
 }

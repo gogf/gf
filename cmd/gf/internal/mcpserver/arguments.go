@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strconv"
 
 	"github.com/gogf/gf/v2/os/gcmd"
@@ -86,11 +87,55 @@ func buildCommandArguments(t tool, rawArguments json.RawMessage) (parsedArgument
 		flags = append(flags, "-"+argument.Name+"="+decoded.Text)
 	}
 
-	parsed.Args = make([]string, 0, len(t.Command)+len(flags)+len(positional))
+	fixedFlags, err := buildFixedArgumentFlags(t)
+	if err != nil {
+		return parsedArguments{}, err
+	}
+	parsed.Args = make([]string, 0, len(t.Command)+len(flags)+len(positional)+len(fixedFlags))
 	parsed.Args = append(parsed.Args, t.Command...)
 	parsed.Args = append(parsed.Args, flags...)
 	parsed.Args = append(parsed.Args, positional...)
+	parsed.Args = append(parsed.Args, fixedFlags...)
 	return parsed, nil
+}
+
+// buildFixedArgumentFlags converts hidden fixed arguments into command line flags.
+func buildFixedArgumentFlags(t tool) ([]string, error) {
+	if len(t.FixedArgs) == 0 {
+		return nil, nil
+	}
+	argumentByName := make(map[string]toolArgument, len(t.Arguments))
+	for _, argument := range t.Arguments {
+		argumentByName[argument.Name] = argument
+	}
+	names := make([]string, 0, len(t.FixedArgs))
+	for name := range t.FixedArgs {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	flags := make([]string, 0, len(names))
+	for _, name := range names {
+		argument, ok := argumentByName[name]
+		if !ok {
+			return nil, fmt.Errorf("fixed argument %q is not declared", name)
+		}
+		rawValue, err := json.Marshal(t.FixedArgs[name])
+		if err != nil {
+			return nil, fmt.Errorf("encode fixed argument %q: %w", name, err)
+		}
+		decoded, err := decodeArgumentValue(argument, rawValue)
+		if err != nil {
+			return nil, err
+		}
+		if argument.Orphan && argument.Type == gcmd.ArgumentTypeBool {
+			if decoded.BoolValue {
+				flags = append(flags, "-"+argument.Name)
+			}
+			continue
+		}
+		flags = append(flags, "-"+argument.Name+"="+decoded.Text)
+	}
+	return flags, nil
 }
 
 // decodeArgumentObject decodes raw tool arguments into a JSON object map.

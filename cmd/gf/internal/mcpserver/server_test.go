@@ -30,6 +30,12 @@ func newTestServer(t *gtest.T, runner commandRunner, timeout time.Duration) (*Se
 		Timeout:        timeout,
 		MaxOutputBytes: 256,
 		runner:         runner,
+		allowlist: []allowEntry{
+			{Command: []string{"version"}, Risks: []commandRisk{riskReadOnly}},
+			{Command: []string{"env"}, Risks: []commandRisk{riskReadOnly}},
+			{Command: []string{"gen", "dao"}, Risks: []commandRisk{riskModifiesProject}},
+			{Command: []string{"gen", "enums"}, Risks: []commandRisk{riskModifiesProject}},
+		},
 	})
 	t.AssertNil(err)
 	return server, rootDir

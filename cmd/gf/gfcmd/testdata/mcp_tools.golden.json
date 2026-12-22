@@ -1,0 +1,765 @@
+[
+  {
+    "name": "gf_agents",
+    "description": "link local AI coding-agent paths to .agents and AGENTS.md",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "description": "link or unlink, default link",
+          "type": "string"
+        },
+        "agent": {
+          "description": "single agent name, for example claude",
+          "type": "string"
+        },
+        "cwd": {
+          "description": "Working directory for the command. Relative paths resolve against the server root and must stay inside it.",
+          "type": "string"
+        },
+        "force": {
+          "description": "rebuild mismatched links and git symlink stubs",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    }
+  },
+  {
+    "name": "gf_build",
+    "description": "cross-building go project for lots of platforms\n\nThe \"build\" command is most commonly used command, which is designed as a powerful wrapper for \n\"go build\" command for convenience cross-compiling usage. \nIt provides much more features for building binary:\n1. Cross-Compiling for many platforms and architectures.\n2. Configuration file support for compiling.\n3. Built-in Variables.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "FILE": {
+          "description": "building file path",
+          "type": "string"
+        },
+        "arch": {
+          "description": "output binary architecture, multiple arch separated with ','",
+          "type": "string"
+        },
+        "cgo": {
+          "description": "enable or disable cgo feature, it's disabled in default",
+          "type": "boolean"
+        },
+        "cwd": {
+          "description": "Working directory for the command. Relative paths resolve against the server root and must stay inside it.",
+          "type": "string"
+        },
+        "dumpEnv": {
+          "description": "dump current go build environment before building binary",
+          "type": "boolean"
+        },
+        "exitWhenError": {
+          "description": "exit building when any error occurs, specially for multiple arch and system buildings. default is false",
+          "type": "boolean"
+        },
+        "extra": {
+          "description": "extra custom \"go build\" options",
+          "type": "string"
+        },
+        "mod": {
+          "description": "like \"-mod\" option of \"go build\", use \"-m none\" to disable go module",
+          "type": "string"
+        },
+        "name": {
+          "description": "output binary name",
+          "type": "string"
+        },
+        "output": {
+          "description": "output binary path, used when building single binary file",
+          "type": "string"
+        },
+        "packDst": {
+          "default": "internal/packed/build_pack_data.go",
+          "description": "temporary go file path for pack, this go file will be automatically removed after built",
+          "type": "string"
+        },
+        "packSrc": {
+          "description": "pack one or more folders into one go file before building",
+          "type": "string"
+        },
+        "path": {
+          "default": ".",
+          "description": "output binary directory path, default is '.'",
+          "type": "string"
+        },
+        "system": {
+          "description": "output binary system, multiple os separated with ','",
+          "type": "string"
+        },
+        "varMap": {
+          "description": "custom built embedded variable into binary",
+          "type": "string"
+        },
+        "version": {
+          "description": "output binary version",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    }
+  },
+  {
+    "name": "gf_env",
+    "description": "show current Golang environment variables",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "cwd": {
+          "description": "Working directory for the command. Relative paths resolve against the server root and must stay inside it.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "annotations": {
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    }
+  },
+  {
+    "name": "gf_fix",
+    "description": "auto fixing codes after upgrading to new GoFrame version",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "cwd": {
+          "description": "Working directory for the command. Relative paths resolve against the server root and must stay inside it.",
+          "type": "string"
+        },
+        "path": {
+          "description": "directory path, it uses current working directory in default",
+          "type": "string"
+        },
+        "version": {
+          "description": "custom specified version to fix, leave it empty to auto detect",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    }
+  },
+  {
+    "name": "gf_gen_ctrl",
+    "description": "parse api definitions to generate controller/sdk go files",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "clear": {
+          "description": "auto delete generated and unimplemented controller go files if api definitions are missing",
+          "type": "boolean"
+        },
+        "cwd": {
+          "description": "Working directory for the command. Relative paths resolve against the server root and must stay inside it.",
+          "type": "string"
+        },
+        "dstFolder": {
+          "default": "internal/controller",
+          "description": "destination folder path storing automatically generated go files. default: internal/controller",
+          "type": "string"
+        },
+        "merge": {
+          "description": "generate all controller files into one go file by name of api definition source go file",
+          "type": "boolean"
+        },
+        "sdkNoV1": {
+          "description": "do not add version suffix for interface module name if version is v1",
+          "type": "boolean"
+        },
+        "sdkPath": {
+          "description": "also generate SDK go files for api definitions to specified directory",
+          "type": "string"
+        },
+        "sdkStdVersion": {
+          "description": "use standard version prefix for generated sdk request path",
+          "type": "boolean"
+        },
+        "srcFolder": {
+          "default": "api",
+          "description": "source folder path to be parsed. default: api",
+          "type": "string"
+        },
+        "watchFile": {
+          "description": "used in file watcher, it re-generates go files only if given file is under srcFolder",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    }
+  },
+  {
+    "name": "gf_gen_dao",
+    "description": "automatically generate go files for dao/do/entity",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "clear": {
+          "description": "delete all generated go files that do not exist in database",
+          "type": "boolean"
+        },
+        "cwd": {
+          "description": "Working directory for the command. Relative paths resolve against the server root and must stay inside it.",
+          "type": "string"
+        },
+        "daoPath": {
+          "default": "dao",
+          "description": "directory path for storing generated dao files under path",
+          "type": "string"
+        },
+        "descriptionTag": {
+          "description": "add comment to description tag for each field",
+          "type": "boolean"
+        },
+        "doPath": {
+          "default": "model/do",
+          "description": "directory path for storing generated do files under path",
+          "type": "string"
+        },
+        "entityPath": {
+          "default": "model/entity",
+          "description": "directory path for storing generated entity files under path",
+          "type": "string"
+        },
+        "fieldMapping": {
+          "description": "custom local type mapping for generated struct attributes relevant to specific fields of table",
+          "type": "string"
+        },
+        "fileNameCase": {
+          "default": "Snake",
+          "description": "\ngenerated go file name case for dao/table/do/entity files, cases are as follows:\n| Case            | Example            |\n|---------------- |--------------------|\n| Snake           | any_kind_of_string | default\n| SnakeFirstUpper | rgb_code_md5       |\n",
+          "type": "string"
+        },
+        "gJsonSupport": {
+          "description": "use gJsonSupport to use *gjson.Json instead of string for generated json fields of tables",
+          "type": "boolean"
+        },
+        "genItems": {
+          "type": "string"
+        },
+        "genTable": {
+          "description": "generate table files",
+          "type": "boolean"
+        },
+        "group": {
+          "default": "default",
+          "description": "\nspecifying the configuration group name of database for generated ORM instance,\nit's not necessary and the default value is \"default\"\n",
+          "type": "string"
+        },
+        "importPrefix": {
+          "description": "custom import prefix for generated go files",
+          "type": "string"
+        },
+        "jsonCase": {
+          "default": "CamelLower",
+          "description": "\ngenerated json tag case for model struct, cases are as follows:\n| Case            | Example            |\n|---------------- |--------------------|\n| Camel           | AnyKindOfString    |\n| CamelLower      | anyKindOfString    | default\n| Snake           | any_kind_of_string |\n| SnakeScreaming  | ANY_KIND_OF_STRING |\n| SnakeFirstUpper | rgb_code_md5       |\n| Kebab           | any-kind-of-string |\n| KebabScreaming  | ANY-KIND-OF-STRING |\n",
+          "type": "string"
+        },
+        "link": {
+          "description": "database configuration, the same as the ORM configuration of GoFrame",
+          "type": "string"
+        },
+        "noJsonTag": {
+          "description": "no json tag will be added for each field",
+          "type": "boolean"
+        },
+        "noModelComment": {
+          "description": "no model comment will be added for each field",
+          "type": "boolean"
+        },
+        "overwriteDao": {
+          "description": "overwrite all dao files both inside/outside internal folder",
+          "type": "boolean"
+        },
+        "path": {
+          "default": "internal",
+          "description": "directory path for generated files",
+          "type": "string"
+        },
+        "prefix": {
+          "description": "add prefix for all table of specified link/database tables",
+          "type": "string"
+        },
+        "removeFieldPrefix": {
+          "description": "remove specified prefix of the field, multiple prefix separated with ','",
+          "type": "string"
+        },
+        "removePrefix": {
+          "description": "remove specified prefix of the table, multiple prefix separated with ','",
+          "type": "string"
+        },
+        "shardingPattern": {
+          "description": "sharding pattern for table name, e.g. \"users_?\" will be replace tables \"users_001,users_002,...\" to \"users\" dao",
+          "type": "string"
+        },
+        "stdTime": {
+          "description": "use time.Time from stdlib instead of gtime.Time for generated time/date fields of tables",
+          "type": "boolean"
+        },
+        "tablePath": {
+          "default": "table",
+          "description": "directory path for storing generated table files under path",
+          "type": "string"
+        },
+        "tables": {
+          "description": "generate models only for given tables, multiple table names separated with ','",
+          "type": "string"
+        },
+        "tablesEx": {
+          "description": "generate models excluding given tables, multiple table names separated with ','",
+          "type": "string"
+        },
+        "tplDaoDoPath": {
+          "description": "template file path for dao do file",
+          "type": "string"
+        },
+        "tplDaoEntityPath": {
+          "description": "template file path for dao entity file",
+          "type": "string"
+        },
+        "tplDaoIndexPath": {
+          "description": "template file path for dao index file",
+          "type": "string"
+        },
+        "tplDaoInternalPath": {
+          "description": "template file path for dao internal file",
+          "type": "string"
+        },
+        "tplDaoTablePath": {
+          "description": "{CGenDaoBriefTplDaoTablePath}",
+          "type": "string"
+        },
+        "typeMapping": {
+          "description": "custom local type mapping for generated struct attributes relevant to fields of table",
+          "type": "string"
+        },
+        "withTime": {
+          "description": "add created time for auto produced go files",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true,
+      "readOnlyHint": false
+    }
+  },
+  {
+    "name": "gf_gen_enums",
+    "description": "parse go files in current project and generate enums go file",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "cwd": {
+          "description": "Working directory for the command. Relative paths resolve against the server root and must stay inside it.",
+          "type": "string"
+        },
+        "path": {
+          "default": "internal/packed/packed_enums.go",
+          "description": "output go file path storing enums content",
+          "type": "string"
+        },
+        "prefixes": {
+          "description": "only exports packages that starts with specified prefixes",
+          "type": "string"
+        },
+        "src": {
+          "default": "api",
+          "description": "source folder path to be parsed",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    }
+  },
+  {
+    "name": "gf_gen_pb",
+    "description": "parse proto files and generate protobuf go files",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "api": {
+          "default": "api",
+          "description": "output folder path storing generated go files of api",
+          "type": "string"
+        },
+        "ctrl": {
+          "default": "internal/controller",
+          "description": "output folder path storing generated go files of controller",
+          "type": "string"
+        },
+        "cwd": {
+          "description": "Working directory for the command. Relative paths resolve against the server root and must stay inside it.",
+          "type": "string"
+        },
+        "path": {
+          "default": "manifest/protobuf",
+          "description": "protobuf file folder path",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true,
+      "readOnlyHint": false
+    }
+  },
+  {
+    "name": "gf_gen_pbentity",
+    "description": "generate entity message files in protobuf3 format",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "cwd": {
+          "description": "Working directory for the command. Relative paths resolve against the server root and must stay inside it.",
+          "type": "string"
+        },
+        "fieldMapping": {
+          "description": "custom local type mapping for generated struct attributes relevant to specific fields of table",
+          "type": "string"
+        },
+        "goPackage": {
+          "description": "go package path for all entity proto files",
+          "type": "string"
+        },
+        "jsonCase": {
+          "default": "none",
+          "description": "\ncase for message json tag, cases are the same as \"nameCase\", default \"CamelLower\".\nset it to \"none\" to ignore json tag generating.\n",
+          "type": "string"
+        },
+        "link": {
+          "description": "database configuration, the same as the ORM configuration of GoFrame",
+          "type": "string"
+        },
+        "nameCase": {
+          "default": "Camel",
+          "description": "\ncase for message attribute names, default is \"Camel\":\n| Case            | Example            |\n|---------------- |--------------------|\n| Camel           | AnyKindOfString    |\n| CamelLower      | anyKindOfString    | default\n| Snake           | any_kind_of_string |\n| SnakeScreaming  | ANY_KIND_OF_STRING |\n| SnakeFirstUpper | rgb_code_md5       |\n| Kebab           | any-kind-of-string |\n| KebabScreaming  | ANY-KIND-OF-STRING |\n",
+          "type": "string"
+        },
+        "option": {
+          "description": "extra protobuf options",
+          "type": "string"
+        },
+        "package": {
+          "description": "package path for all entity proto files",
+          "type": "string"
+        },
+        "path": {
+          "default": "manifest/protobuf/pbentity",
+          "description": "directory path for generated files storing",
+          "type": "string"
+        },
+        "prefix": {
+          "description": "add specified prefix for all entity names and entity proto files",
+          "type": "string"
+        },
+        "removeFieldPrefix": {
+          "description": "remove specified prefix of the field, multiple prefix separated with ','",
+          "type": "string"
+        },
+        "removePrefix": {
+          "description": "remove specified prefix of the table, multiple prefix separated with ','",
+          "type": "string"
+        },
+        "shardingPattern": {
+          "description": "sharding pattern for table name, e.g. \"users_?\" will be replace tables \"users_001,users_002,...\" to \"users\" dao",
+          "type": "string"
+        },
+        "tables": {
+          "description": "generate models only for given tables, multiple table names separated with ','",
+          "type": "string"
+        },
+        "tablesEx": {
+          "description": "generate models excluding given tables, multiple table names separated with ','",
+          "type": "string"
+        },
+        "typeMapping": {
+          "description": "custom local type mapping for generated struct attributes relevant to fields of table",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true,
+      "readOnlyHint": false
+    }
+  },
+  {
+    "name": "gf_gen_service",
+    "description": "deprecated: parse struct and associated functions from packages to generate service go file\n\nDEPRECATED: gf gen service is deprecated and is kept only for compatibility.\nMaintain business components as module packages directly under the service directory, for example internal/service/user.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "clear": {
+          "description": "delete all generated go files that are not used any further",
+          "type": "boolean"
+        },
+        "cwd": {
+          "description": "Working directory for the command. Relative paths resolve against the server root and must stay inside it.",
+          "type": "string"
+        },
+        "dstFileNameCase": {
+          "default": "Snake",
+          "description": "\ndestination file name storing automatically generated go files, cases are as follows:\n| Case            | Example            |\n|---------------- |--------------------|\n| Lower           | anykindofstring    |\n| Camel           | AnyKindOfString    |\n| CamelLower      | anyKindOfString    |\n| Snake           | any_kind_of_string | default\n| SnakeScreaming  | ANY_KIND_OF_STRING |\n| SnakeFirstUpper | rgb_code_md5       |\n| Kebab           | any-kind-of-string |\n| KebabScreaming  | ANY-KIND-OF-STRING |\n",
+          "type": "string"
+        },
+        "dstFolder": {
+          "default": "internal/service",
+          "description": "destination folder path storing automatically generated go files. default: internal/service",
+          "type": "string"
+        },
+        "importPrefix": {
+          "description": "custom import prefix to calculate import path for generated importing go file of logic",
+          "type": "string"
+        },
+        "packages": {
+          "description": "produce go files only for given source packages(source folders)",
+          "type": "string"
+        },
+        "srcFolder": {
+          "default": "internal/logic",
+          "description": "source folder path to be parsed. default: internal/logic",
+          "type": "string"
+        },
+        "stPattern": {
+          "default": "^s([A-Z]\\w+)$",
+          "description": "regular expression matching struct name for generating service. default: ^s([A-Z]\\\\w+)$",
+          "type": "string"
+        },
+        "watchFile": {
+          "description": "used in file watcher, it re-generates all service go files only if given file is under srcFolder",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    }
+  },
+  {
+    "name": "gf_init",
+    "description": "create and initialize an empty GoFrame project",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "NAME": {
+          "description": "\nname for the project. It will create a folder with NAME in current directory.\nThe NAME will also be the module name for the project.\n",
+          "type": "string"
+        },
+        "cwd": {
+          "description": "Working directory for the command. Relative paths resolve against the server root and must stay inside it.",
+          "type": "string"
+        },
+        "interactive": {
+          "description": "enable interactive mode to select template",
+          "type": "boolean"
+        },
+        "module": {
+          "description": "custom go module",
+          "type": "string"
+        },
+        "mono": {
+          "description": "initialize a mono-repo instead a single-repo",
+          "type": "boolean"
+        },
+        "monoApp": {
+          "description": "initialize a mono-repo-app instead a single-repo",
+          "type": "boolean"
+        },
+        "no-input": {
+          "description": "disable interactive prompts and fail when input is required",
+          "type": "boolean"
+        },
+        "repo": {
+          "description": "remote repository URL for template download",
+          "type": "string"
+        },
+        "select": {
+          "description": "enable interactive version selection for remote template",
+          "type": "boolean"
+        },
+        "update": {
+          "description": "update to the latest goframe version",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "NAME"
+      ],
+      "type": "object"
+    },
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true,
+      "readOnlyHint": false
+    }
+  },
+  {
+    "name": "gf_pack",
+    "description": "packing any file/directory to a resource file, or a go file",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "DST": {
+          "description": "\ndestination file path for packed file. if extension of the filename is \".go\" and \"-n\" option is given, \nit enables packing SRC to go file, or else it packs SRC into a binary file.\n",
+          "type": "string"
+        },
+        "SRC": {
+          "description": "source path for packing, which can be multiple source paths.",
+          "type": "string"
+        },
+        "cwd": {
+          "description": "Working directory for the command. Relative paths resolve against the server root and must stay inside it.",
+          "type": "string"
+        },
+        "keepPath": {
+          "description": "keep the source path from system to resource file, usually for relative path",
+          "type": "boolean"
+        },
+        "name": {
+          "description": "package name for output go file, it's set as its directory name if no name passed",
+          "type": "string"
+        },
+        "no-input": {
+          "description": "disable interactive prompts and fail when overwrite confirmation is required",
+          "type": "boolean"
+        },
+        "prefix": {
+          "description": "prefix for each file packed into the resource file",
+          "type": "string"
+        }
+      },
+      "required": [
+        "SRC",
+        "DST"
+      ],
+      "type": "object"
+    },
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    }
+  },
+  {
+    "name": "gf_tpl_parse",
+    "description": "parse either template file or folder with multiple types of values",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "cwd": {
+          "description": "Working directory for the command. Relative paths resolve against the server root and must stay inside it.",
+          "type": "string"
+        },
+        "delimiters": {
+          "default": "{{,}}",
+          "description": "delimiters for template content parsing, default is:{{,}}",
+          "type": "string"
+        },
+        "output": {
+          "description": "output file/folder path",
+          "type": "string"
+        },
+        "path": {
+          "description": "template file or folder path",
+          "type": "string"
+        },
+        "pattern": {
+          "default": "*",
+          "description": "template file pattern when path is a folder, default is:*",
+          "type": "string"
+        },
+        "recursive": {
+          "default": true,
+          "description": "recursively parsing files if path is folder, default is:true",
+          "type": "boolean"
+        },
+        "replace": {
+          "description": "replace original files",
+          "type": "boolean"
+        },
+        "values": {
+          "description": "template values file/folder, support file types like: json/xml/yaml/toml/ini",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "values"
+      ],
+      "type": "object"
+    },
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    }
+  },
+  {
+    "name": "gf_version",
+    "description": "show version information of current binary",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "cwd": {
+          "description": "Working directory for the command. Relative paths resolve against the server root and must stay inside it.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "annotations": {
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    }
+  }
+]

@@ -26,19 +26,45 @@ const (
 	maxToolNameLength = 128
 )
 
+// commandRisk classifies the side effects of an exposed CLI command.
+type commandRisk string
+
+const (
+	// riskReadOnly marks commands that do not modify files or external state.
+	riskReadOnly commandRisk = "read_only"
+	// riskModifiesProject marks commands that may create or overwrite project files.
+	riskModifiesProject commandRisk = "modifies_project"
+	// riskDependsExternal marks commands that depend on external tools, databases or network services.
+	riskDependsExternal commandRisk = "depends_external"
+)
+
 // allowEntry describes a command that is allowed to be exposed as an MCP tool.
 type allowEntry struct {
-	Command  []string // Command  holds the command path below the gf root command.
-	Required []string // Required  holds tool arguments that must be provided by the caller.
+	Command   []string       // Command  holds the command path below the gf root command.
+	Required  []string       // Required  holds tool arguments that must be provided by the caller.
+	Risks     []commandRisk  // Risks lists the side-effect classes of the command.
+	FixedArgs map[string]any // FixedArgs holds hidden argument values appended to every invocation.
 }
 
 // defaultAllowlist is the denylist-by-default set of commands exposed to MCP clients.
 // Interactive, long-running and self-management commands stay out of this list.
+// Every entry declares its side effects so exposure policies and clients can distinguish
+// read-only queries from commands that write project files or depend on external services.
 var defaultAllowlist = []allowEntry{
-	{Command: []string{"version"}},
-	{Command: []string{"env"}},
-	{Command: []string{"gen", "dao"}},
-	{Command: []string{"gen", "enums"}},
+	{Command: []string{"version"}, Risks: []commandRisk{riskReadOnly}},
+	{Command: []string{"env"}, Risks: []commandRisk{riskReadOnly}},
+	{Command: []string{"build"}, Risks: []commandRisk{riskModifiesProject}},
+	{Command: []string{"fix"}, Risks: []commandRisk{riskModifiesProject}},
+	{Command: []string{"agents"}, Risks: []commandRisk{riskModifiesProject}},
+	{Command: []string{"pack"}, Required: []string{"SRC", "DST"}, Risks: []commandRisk{riskModifiesProject}, FixedArgs: map[string]any{"no-input": true}},
+	{Command: []string{"init"}, Required: []string{"NAME"}, Risks: []commandRisk{riskModifiesProject, riskDependsExternal}, FixedArgs: map[string]any{"no-input": true}},
+	{Command: []string{"tpl", "parse"}, Required: []string{"path", "values"}, Risks: []commandRisk{riskModifiesProject}},
+	{Command: []string{"gen", "dao"}, Risks: []commandRisk{riskModifiesProject, riskDependsExternal}},
+	{Command: []string{"gen", "enums"}, Risks: []commandRisk{riskModifiesProject}},
+	{Command: []string{"gen", "ctrl"}, Risks: []commandRisk{riskModifiesProject}},
+	{Command: []string{"gen", "service"}, Risks: []commandRisk{riskModifiesProject}},
+	{Command: []string{"gen", "pb"}, Risks: []commandRisk{riskModifiesProject, riskDependsExternal}},
+	{Command: []string{"gen", "pbentity"}, Risks: []commandRisk{riskModifiesProject, riskDependsExternal}},
 }
 
 // toolArgument describes one command argument exposed in a tool schema.
@@ -59,6 +85,8 @@ type tool struct {
 	Description string         // Description is shown to MCP clients.
 	Command     []string       // Command is the gf subcommand path executed by the tool.
 	Arguments   []toolArgument // Arguments lists supported arguments in command declaration order.
+	Risks       []commandRisk  // Risks lists the side-effect classes of the command.
+	FixedArgs   map[string]any // FixedArgs holds hidden argument values appended to every invocation.
 }
 
 // buildTools builds tool definitions for allowlisted commands found in the command tree.
@@ -100,10 +128,27 @@ func indexCommands(command *gcmd.Command, path []string, index map[string]*gcmd.
 
 // buildTool converts one command into a tool definition.
 func buildTool(command *gcmd.Command, entry allowEntry) (tool, error) {
+	if err := validateRisks(entry); err != nil {
+		return tool{}, err
+	}
+	if len(entry.FixedArgs) > 0 && len(entry.Required) > 0 {
+		for name := range entry.FixedArgs {
+			for _, required := range entry.Required {
+				if name == required {
+					return tool{}, fmt.Errorf(`command "%s" fixed argument "%s" cannot also be required`, strings.Join(entry.Command, " "), name)
+				}
+			}
+		}
+	}
 	definition := tool{
 		Name:        toolName(entry.Command),
 		Description: commandDescription(command),
 		Command:     append([]string{}, entry.Command...),
+		Risks:       append([]commandRisk{}, entry.Risks...),
+		FixedArgs:   make(map[string]any, len(entry.FixedArgs)),
+	}
+	for name, value := range entry.FixedArgs {
+		definition.FixedArgs[name] = value
 	}
 	required := make(map[string]struct{}, len(entry.Required))
 	for _, name := range entry.Required {
@@ -141,6 +186,11 @@ func buildTool(command *gcmd.Command, entry allowEntry) (tool, error) {
 	for _, name := range entry.Required {
 		if _, ok := argumentNames[name]; !ok {
 			return tool{}, fmt.Errorf(`command "%s" required argument "%s" not found`, strings.Join(entry.Command, " "), name)
+		}
+	}
+	for name := range entry.FixedArgs {
+		if _, ok := argumentNames[name]; !ok {
+			return tool{}, fmt.Errorf(`command "%s" fixed argument "%s" not found`, strings.Join(entry.Command, " "), name)
 		}
 	}
 	return definition, nil
@@ -244,13 +294,59 @@ func (t tool) inputSchema() map[string]any {
 	return schema
 }
 
+// validateRisks validates that every allowlisted command declares a valid, coherent risk set.
+func validateRisks(entry allowEntry) error {
+	if len(entry.Risks) == 0 {
+		return fmt.Errorf(`command "%s" must declare at least one risk`, strings.Join(entry.Command, " "))
+	}
+	seen := make(map[commandRisk]struct{}, len(entry.Risks))
+	for _, risk := range entry.Risks {
+		switch risk {
+		case riskReadOnly, riskModifiesProject, riskDependsExternal:
+		default:
+			return fmt.Errorf(`command "%s" has unknown risk %q`, strings.Join(entry.Command, " "), risk)
+		}
+		if _, exists := seen[risk]; exists {
+			return fmt.Errorf(`command "%s" repeats risk %q`, strings.Join(entry.Command, " "), risk)
+		}
+		seen[risk] = struct{}{}
+	}
+	if _, readOnly := seen[riskReadOnly]; readOnly && len(seen) > 1 {
+		return fmt.Errorf(`command "%s" cannot combine read-only with other risks`, strings.Join(entry.Command, " "))
+	}
+	return nil
+}
+
 // sdkTool converts a tool definition to the SDK tool type.
 func (t tool) sdkTool() *sdkmcp.Tool {
 	return &sdkmcp.Tool{
 		Name:        t.Name,
 		Description: t.Description,
 		InputSchema: t.inputSchema(),
+		Annotations: t.annotations(),
 	}
+}
+
+// annotations maps command risk classes to MCP tool annotations.
+func (t tool) annotations() *sdkmcp.ToolAnnotations {
+	annotations := &sdkmcp.ToolAnnotations{}
+	openWorld := false
+	destructive := false
+	for _, risk := range t.Risks {
+		switch risk {
+		case riskReadOnly:
+			annotations.ReadOnlyHint = true
+		case riskModifiesProject:
+			destructive = true
+		case riskDependsExternal:
+			openWorld = true
+		}
+	}
+	annotations.OpenWorldHint = &openWorld
+	if !annotations.ReadOnlyHint {
+		annotations.DestructiveHint = &destructive
+	}
+	return annotations
 }
 
 // jsonSchemaType maps a gcmd argument type to a JSON Schema type.
