@@ -97,6 +97,8 @@ gf mcp --root /path/to/your/project --timeout 2m
 - Tool results are JSON text containing `exitCode`, `stdout`, `stderr`, `timedOut` and an optional `error`. Generation tools also return `artifacts`, `steps` and optional `plannedChanges`/`nextSteps`.
 - Set `GF_MCP_LOG_LEVEL=info` (or `debug`) to emit structured diagnostic logs with tool name, duration, exit code and error on stderr. Protocol stdout is never used for logs.
 
+`gf run --control` enables an optional local control endpoint that remains disabled by default. It binds only to `127.0.0.1`, requires a random bearer token and the workspace root on every request, and publishes discovery metadata in the system temporary directory. The endpoint exposes structured runtime state (`building`, `running`, `crashed`, `stopped`, latest build result and compiler errors, PID, detected port, restart count), incremental logs with a cursor, and stop requests. `gf run` also enforces a single instance per workspace, ignores temporary and hidden agent directories plus output binaries when watching files, and terminates the complete application process tree on stop.
+
 Example `.mcp.json` for an MCP client:
 
 ```json

@@ -97,6 +97,8 @@ gf mcp --root /path/to/your/project --timeout 2m
 - 工具结果为 JSON 文本，包含`exitCode`、`stdout`、`stderr`、`timedOut`和可选的`error`；生成工具还会返回`artifacts`、`steps`以及可选的`plannedChanges`/`nextSteps`。
 - 设置`GF_MCP_LOG_LEVEL=info`（或`debug`）可在 stderr 输出结构化诊断日志，记录工具名称、耗时、退出码和错误；协议 stdout 不会写入日志。
 
+`gf run --control`可启用可选的本地控制接口，默认关闭。接口只监听`127.0.0.1`，每个请求都必须携带随机令牌和工作区根目录，并在系统临时目录发布发现信息。接口提供结构化运行态（`building`、`running`、`crashed`、`stopped`、最近构建结果与编译错误、PID、检测到的端口、重启次数）、基于游标的增量日志以及停止请求。`gf run`还会保证同一工作区单实例，监听文件时忽略临时目录、隐藏的 Agent 工作目录和输出二进制，停止时清理完整应用进程树。
+
 MCP 客户端配置示例`.mcp.json`：
 
 ```json
