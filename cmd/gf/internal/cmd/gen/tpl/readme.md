@@ -214,13 +214,13 @@ templates/
 
 内置模板文件名均为 `{{.table.OutputName}}.gen.tpl`，因此默认生成 `table_user.gen.go` 这类文件。内置 CRUD 模板不使用 `service` 层，遵循 `controller -> dao -> model` 分层：
 
-- `controller`：只解析 HTTP 请求、通过 `dao` 执行 CRUD 并写回响应，不直接调用 `g.DB()`。
-- `dao` / `dao/internal`：封装表名、字段与 `g.DB()` 访问，是唯一直接获取数据库对象的层。
+- `controller`：只解析 HTTP 请求参数、校验主键/分页参数、调用 `dao` 并写回响应，不直接执行数据库查询。
+- `dao` / `dao/internal`：`dao` 模板提供 `Create`、`Update`、`Delete`、`Get`、`List` 数据访问方法，封装表名、字段与 `g.DB()` 访问，是唯一直接获取数据库对象的层。
 - `model/do` 与 `model/entity`：分别用于写入数据与查询结果映射。
 
-内置 `controller` 模板通过 `{{.table.ImportPrefix}}` 拼接 `dao`、`model/entity` 的导入路径，因此使用内置 CRUD 模板时需传入 `importPrefix`。
+内置 `controller` 与 `dao` 模板通过 `{{.table.ImportPrefix}}` 拼接 `dao`、`model/entity` 的导入路径，因此使用内置 CRUD 模板时需传入 `importPrefix`。
 
-内置 `controller` 模板同时提供服务端分页与查询能力：
+内置 CRUD 模板同时提供服务端分页与查询能力：
 
 - `Get` / `Update` / `Delete`：从请求参数读取表主键作为查询条件，支持联合主键；无主键表回退读取 `where` 请求参数。`Update` 会自动从更新数据中移除主键字段。
 - `List`：支持 `page`（默认 `1`）、`size`（默认 `10`，最大 `100`）分页参数，并可将表中字段作为请求参数进行等值筛选；返回 `data.list`、`data.total`、`data.page`、`data.size`，默认按主键倒序排列。

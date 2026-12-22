@@ -401,10 +401,14 @@ func TestTable_MetadataHelpers(t *testing.T) {
 	})
 }
 
-func TestBuiltinControllerTemplate_NoPrimaryKey(t *testing.T) {
+func TestBuiltinCRUDTemplates_NoPrimaryKey(t *testing.T) {
 	gtest.C(t, func(t *gtest.T) {
-		content, err := builtinTemplatesFS.ReadFile(
+		controllerTemplate, err := builtinTemplatesFS.ReadFile(
 			"templates/controller/{{.table.OutputName}}.gen.tpl",
+		)
+		t.AssertNil(err)
+		daoTemplate, err := builtinTemplatesFS.ReadFile(
+			"templates/dao/{{.table.OutputName}}.gen.tpl",
 		)
 		t.AssertNil(err)
 		table := &Table{
@@ -417,14 +421,23 @@ func TestBuiltinControllerTemplate_NoPrimaryKey(t *testing.T) {
 			},
 		}
 		view := gview.New()
-		rendered, err := view.ParseContent(context.Background(), string(content), map[string]any{
-			"table": table,
-		})
+		tplData := map[string]any{"table": table}
+
+		renderedController, err := view.ParseContent(
+			context.Background(), string(controllerTemplate), tplData,
+		)
 		t.AssertNil(err)
-		t.Assert(strings.Contains(rendered, `where := r.Get("where").Map()`), true)
-		t.Assert(strings.Contains(rendered, `r.Get("where").Map()`), true)
-		t.Assert(strings.Contains(rendered, "primary key field"), false)
-		t.Assert(strings.Contains(rendered, "OrderDesc("), false)
+		t.Assert(strings.Contains(renderedController, `where := r.Get("where").Map()`), true)
+		t.Assert(strings.Contains(renderedController, "dao.TableLog.List(ctx, where, page, size)"), true)
+		t.Assert(strings.Contains(renderedController, "primary key field"), false)
+
+		renderedDao, err := view.ParseContent(
+			context.Background(), string(daoTemplate), tplData,
+		)
+		t.AssertNil(err)
+		t.Assert(strings.Contains(renderedDao, "func (d tableLogDao) List("), true)
+		t.Assert(strings.Contains(renderedDao, "ScanAndCount(&records, &total, true)"), true)
+		t.Assert(strings.Contains(renderedDao, "OrderDesc("), false)
 	})
 }
 

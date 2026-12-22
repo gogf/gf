@@ -8,7 +8,6 @@ import (
 	"github.com/gogf/gf/v2/net/ghttp"
 
 	"{{.table.ImportPrefix}}/dao"
-	"{{.table.ImportPrefix}}/model/entity"
 )
 
 {{$primaryKeys := .table.PrimaryKeyFields}}
@@ -40,12 +39,7 @@ func get{{.table.NameCaseCamel}}Where(r *ghttp.Request) (g.Map, error) {
 {{end}}
 // Create handles creating a record in table {{.table.Name}}.
 func (c *{{.table.NameCaseCamel}}Controller) Create(ctx context.Context, r *ghttp.Request) {
-	result, err := dao.{{.table.NameCaseCamel}}.Ctx(ctx).Data(r.GetMap()).Insert()
-	if err != nil {
-		r.Response.WriteJson(g.Map{"code": -1, "message": err.Error()})
-		return
-	}
-	id, err := result.LastInsertId()
+	id, err := dao.{{.table.NameCaseCamel}}.Create(ctx, r.GetMap())
 	if err != nil {
 		r.Response.WriteJson(g.Map{"code": -1, "message": err.Error()})
 		return
@@ -62,12 +56,7 @@ func (c *{{.table.NameCaseCamel}}Controller) Update(ctx context.Context, r *ghtt
 	}
 	data := r.GetMap()
 	{{range $field := $primaryKeys}}delete(data, "{{$field.Name}}")
-	{{end}}result, err := dao.{{.table.NameCaseCamel}}.Ctx(ctx).Where(where).Data(data).Update()
-	if err != nil {
-		r.Response.WriteJson(g.Map{"code": -1, "message": err.Error()})
-		return
-	}
-	rows, err := result.RowsAffected()
+	{{end}}rows, err := dao.{{.table.NameCaseCamel}}.Update(ctx, where, data)
 	if err != nil {
 		r.Response.WriteJson(g.Map{"code": -1, "message": err.Error()})
 		return
@@ -82,12 +71,7 @@ func (c *{{.table.NameCaseCamel}}Controller) Delete(ctx context.Context, r *ghtt
 		r.Response.WriteJson(g.Map{"code": -1, "message": err.Error()})
 		return
 	}
-	result, err := dao.{{.table.NameCaseCamel}}.Ctx(ctx).Where(where).Delete()
-	if err != nil {
-		r.Response.WriteJson(g.Map{"code": -1, "message": err.Error()})
-		return
-	}
-	rows, err := result.RowsAffected()
+	rows, err := dao.{{.table.NameCaseCamel}}.Delete(ctx, where)
 	if err != nil {
 		r.Response.WriteJson(g.Map{"code": -1, "message": err.Error()})
 		return
@@ -102,8 +86,8 @@ func (c *{{.table.NameCaseCamel}}Controller) Get(ctx context.Context, r *ghttp.R
 		r.Response.WriteJson(g.Map{"code": -1, "message": err.Error()})
 		return
 	}
-	var record entity.{{.table.NameCaseCamel}}
-	if err := dao.{{.table.NameCaseCamel}}.Ctx(ctx).Where(where).Scan(&record); err != nil {
+	record, err := dao.{{.table.NameCaseCamel}}.Get(ctx, where)
+	if err != nil {
 		r.Response.WriteJson(g.Map{"code": -1, "message": err.Error()})
 		return
 	}
@@ -133,13 +117,8 @@ func (c *{{.table.NameCaseCamel}}Controller) List(ctx context.Context, r *ghttp.
 		}
 		where[field] = value.String()
 	}
-	query := dao.{{.table.NameCaseCamel}}.Ctx(ctx).Where(where)
-	{{range $field := $primaryKeys}}query = query.OrderDesc(dao.{{$.table.NameCaseCamel}}.Columns().{{$field.NameCaseCamel}})
-	{{end}}var (
-		records []*entity.{{.table.NameCaseCamel}}
-		total   int
-	)
-	if err := query.Page(page, size).ScanAndCount(&records, &total, true); err != nil {
+	records, total, err := dao.{{.table.NameCaseCamel}}.List(ctx, where, page, size)
+	if err != nil {
 		r.Response.WriteJson(g.Map{"code": -1, "message": err.Error()})
 		return
 	}
