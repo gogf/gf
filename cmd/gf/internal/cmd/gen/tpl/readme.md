@@ -182,7 +182,7 @@ output/model/entity/table_user.go
 output/model/entity/table_user.gen.go
 ```
 
-普通模板文件名（不含 `{{`/`}}` 的文件名）仍保持默认的 `<输出表名>.go` 命名。模板文件名表达式同样支持 `table`、`tables`、`tagInput`、`tpl` 数据，未以 `.go` 结尾时会自动补齐 `.go`。
+普通模板文件名（不含 `{{`/`}}` 的文件名）仍保持默认的 `<输出表名>.go` 命名。模板文件名表达式同样支持 `table`、`tables`、`tagInput`、`tpl` 数据，未以 `.go` 结尾时会自动补齐 `.go`。`gf gen tpl init` 生成的内置模板统一使用 `{{.table.OutputName}}.gen.tpl`，因此默认输出带 `.gen.go` 后缀。
 
 如果渲染结果为空、模板语法错误、包含 `/` 或 `\`，或者结果是 `.`、`..`，命令会直接返回错误并停止生成，不会写出非法文件名。同时配置 `fileNamePattern` 时，`fileNamePattern` 优先于模板文件名表达式。
 
@@ -205,19 +205,28 @@ gf gen tpl init -tp ./templates -f
 
 ```text
 templates/
-  controller/controller.tpl
-  dao/dao.tpl
-  dao/internal/dao_internal.tpl
-  model/do/do.tpl
-  model/entity/entity.tpl
-  service/service.tpl
+  controller/{{.table.OutputName}}.gen.tpl
+  dao/{{.table.OutputName}}.gen.tpl
+  dao/internal/{{.table.OutputName}}.gen.tpl
+  model/do/{{.table.OutputName}}.gen.tpl
+  model/entity/{{.table.OutputName}}.gen.tpl
+  service/{{.table.OutputName}}.gen.tpl
 ```
 
-初始化后可按需调整模板内容，再执行：
+内置模板文件名均为 `{{.table.OutputName}}.gen.tpl`，因此默认生成 `table_user.gen.go` 这类文件。内置 CRUD 模板遵循 `controller -> service -> dao -> model` 分层：
+
+- `controller`：只解析 HTTP 请求、调用 `service` 并写回响应，不直接访问数据库。
+- `service`：承载业务逻辑，通过 `dao` 执行 CRUD，并返回 `model/entity` 数据。
+- `dao` / `dao/internal`：封装表名、字段与 `g.DB()` 访问，是唯一直接获取数据库对象的层。
+- `model/do` 与 `model/entity`：分别用于写入数据与查询结果映射。
+
+内置 `controller` 与 `service` 模板通过 `{{.table.ImportPrefix}}` 拼接 `service`、`dao`、`model/entity` 的导入路径，因此使用内置 CRUD 模板时需传入 `importPrefix`。初始化后可按需调整模板内容，再执行：
 
 ```bash
-gf gen tpl -tp ./templates -p ./output -l "mysql:root:12345678@tcp(127.0.0.1:3306)/test" -t table_user
+gf gen tpl -tp ./templates -p ./internal -l "mysql:root:12345678@tcp(127.0.0.1:3306)/test" -t table_user -i github.com/example/project/internal
 ```
+
+注意：`gf gen service` 命令已标记废弃，废弃的是从 `logic` 包自动解析生成 `service` 文件的旧工作流；`service` 分层本身仍是推荐做法，可直接在 `internal/service/<module>` 下维护业务模块包，因此内置模板仍保留 `service` 层。
 
 
 

@@ -10,6 +10,8 @@ gfcli:
       path: "./output"
 
       # 模板路径，可使用 `gf gen tpl init -tp ./templates` 一键生成内置模板
+      # 内置模板默认命名为 {{.table.OutputName}}.gen.tpl，输出带 .gen.go 后缀的文件
+      # 内置 CRUD 模板遵循 controller -> service -> dao 分层，需配置 importPrefix
       tplPath: "./testdata"
 
       # JSON 命名规则

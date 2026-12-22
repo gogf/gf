@@ -483,7 +483,7 @@ func TestTplInit_SkipAndForceOverwrite(t *testing.T) {
 			ctx       = context.Background()
 			tempDir   = gfile.Temp(guid.S())
 			tplPath   = filepath.Join(tempDir, "templates")
-			entityTpl = filepath.Join(tplPath, "model", "entity", "entity.tpl")
+			entityTpl = filepath.Join(tplPath, "model", "entity", "{{.table.OutputName}}.gen.tpl")
 		)
 		t.AssertNil(gfile.Mkdir(tempDir))
 		defer func() {
@@ -493,12 +493,12 @@ func TestTplInit_SkipAndForceOverwrite(t *testing.T) {
 		_, err := tpl.CGenTpl{}.Init(ctx, tpl.CGenTplInitInput{TplPath: tplPath})
 		t.AssertNil(err)
 		for _, relativePath := range []string{
-			"controller/controller.tpl",
-			"dao/dao.tpl",
-			"dao/internal/dao_internal.tpl",
-			"model/do/do.tpl",
-			"model/entity/entity.tpl",
-			"service/service.tpl",
+			"controller/{{.table.OutputName}}.gen.tpl",
+			"dao/{{.table.OutputName}}.gen.tpl",
+			"dao/internal/{{.table.OutputName}}.gen.tpl",
+			"model/do/{{.table.OutputName}}.gen.tpl",
+			"model/entity/{{.table.OutputName}}.gen.tpl",
+			"service/{{.table.OutputName}}.gen.tpl",
 		} {
 			filePath := filepath.Join(tplPath, filepath.FromSlash(relativePath))
 			t.Assert(gfile.Exists(filePath), true)
@@ -553,12 +553,12 @@ func TestTplInit_GenerateWithBuiltinTemplates(t *testing.T) {
 		var (
 			fset    = token.NewFileSet()
 			goFiles = []string{
-				filepath.Join(outPath, "dao", "table_user.go"),
-				filepath.Join(outPath, "dao", "internal", "table_user.go"),
-				filepath.Join(outPath, "model", "do", "table_user.go"),
-				filepath.Join(outPath, "model", "entity", "table_user.go"),
-				filepath.Join(outPath, "controller", "table_user.go"),
-				filepath.Join(outPath, "service", "table_user.go"),
+				filepath.Join(outPath, "dao", "table_user.gen.go"),
+				filepath.Join(outPath, "dao", "internal", "table_user.gen.go"),
+				filepath.Join(outPath, "model", "do", "table_user.gen.go"),
+				filepath.Join(outPath, "model", "entity", "table_user.gen.go"),
+				filepath.Join(outPath, "controller", "table_user.gen.go"),
+				filepath.Join(outPath, "service", "table_user.gen.go"),
 			}
 		)
 		for _, filePath := range goFiles {
@@ -571,13 +571,18 @@ func TestTplInit_GenerateWithBuiltinTemplates(t *testing.T) {
 			gfile.GetContents(goFiles[3]),
 			"type TableUser struct",
 		), true)
-		t.Assert(gstr.Contains(
-			gfile.GetContents(goFiles[4]),
-			"func (c *TableUserController) Create",
-		), true)
-		t.Assert(gstr.Contains(
-			gfile.GetContents(goFiles[5]),
-			"func (s *TableUserService) Create",
-		), true)
+
+		var (
+			controllerContent = gfile.GetContents(goFiles[4])
+			serviceContent    = gfile.GetContents(goFiles[5])
+		)
+		t.Assert(gstr.Contains(controllerContent, "func (c *TableUserController) Create"), true)
+		t.Assert(gstr.Contains(controllerContent, `"github.com/example/project/internal/service"`), true)
+		t.Assert(gstr.Contains(controllerContent, "c.svc.Create"), true)
+		t.Assert(gstr.Contains(controllerContent, "g.DB("), false)
+		t.Assert(gstr.Contains(serviceContent, "func (s *TableUserService) Create"), true)
+		t.Assert(gstr.Contains(serviceContent, `"github.com/example/project/internal/dao"`), true)
+		t.Assert(gstr.Contains(serviceContent, "dao.TableUser.Ctx(ctx)"), true)
+		t.Assert(gstr.Contains(serviceContent, "g.DB("), false)
 	})
 }

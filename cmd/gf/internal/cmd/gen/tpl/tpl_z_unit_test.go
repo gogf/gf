@@ -560,12 +560,12 @@ func TestLoadBuiltinTemplates(t *testing.T) {
 		}
 		t.Assert(len(paths), 6)
 		t.Assert(paths, []string{
-			"controller/controller.tpl",
-			"dao/dao.tpl",
-			"dao/internal/dao_internal.tpl",
-			"model/do/do.tpl",
-			"model/entity/entity.tpl",
-			"service/service.tpl",
+			"controller/{{.table.OutputName}}.gen.tpl",
+			"dao/internal/{{.table.OutputName}}.gen.tpl",
+			"dao/{{.table.OutputName}}.gen.tpl",
+			"model/do/{{.table.OutputName}}.gen.tpl",
+			"model/entity/{{.table.OutputName}}.gen.tpl",
+			"service/{{.table.OutputName}}.gen.tpl",
 		})
 	})
 }

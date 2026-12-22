@@ -37,7 +37,7 @@ func Test_Gen_Tpl_Init_Command(t *testing.T) {
 		t.AssertNil(err)
 		_, err = command.RunWithSpecificArgs(ctx, []string{"gf", "tpl", "init", "-tp", tplPath})
 		t.AssertNil(err)
-		t.Assert(gfile.Exists(filepath.Join(tplPath, "controller", "controller.tpl")), true)
-		t.Assert(gfile.Exists(filepath.Join(tplPath, "dao", "dao.tpl")), true)
+		t.Assert(gfile.Exists(filepath.Join(tplPath, "controller", "{{.table.OutputName}}.gen.tpl")), true)
+		t.Assert(gfile.Exists(filepath.Join(tplPath, "dao", "{{.table.OutputName}}.gen.tpl")), true)
 	})
 }

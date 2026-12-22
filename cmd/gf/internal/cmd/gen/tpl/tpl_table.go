@@ -24,6 +24,7 @@ type Table struct {
 	Name           string // 表名
 	OutputName     string // 输出表名，用于生成文件名
 	OutputNameCase string // 输出表名的命名规则
+	ImportPrefix   string // 生成代码的导入路径前缀
 	PackageName    string
 	db             gdb.DB
 	Fields         TableFields
@@ -47,6 +48,7 @@ func NewTable(t *TplObj, tableName string) (*Table, error) {
 		Name:           tableName,
 		OutputName:     t.TableOutputName(tableName),
 		OutputNameCase: t.in.FileNameCase,
+		ImportPrefix:   t.in.ImportPrefix,
 		FieldsSource:   fields,
 		db:             t.db,
 		Imports:        make(map[string]struct{}),
