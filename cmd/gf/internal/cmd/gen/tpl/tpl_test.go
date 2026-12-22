@@ -582,6 +582,8 @@ func TestTplInit_GenerateWithBuiltinTemplates(t *testing.T) {
 		t.Assert(gstr.Contains(daoContent, "func (d tableUserDao) List("), true)
 		t.Assert(gstr.Contains(daoContent, "query.Page(page, size).ScanAndCount(&records, &total, true)"), true)
 		t.Assert(gstr.Contains(daoContent, "query.OrderDesc(d.Columns().Id)"), true)
+		t.Assert(gstr.Contains(daoContent, "Fill with you ideas below"), false)
+		t.Assert(gstr.Contains(daoContent, "Fill this file as you wish"), false)
 		t.Assert(gstr.Contains(controllerContent, "func (c *TableUserController) Create"), true)
 		t.Assert(gstr.Contains(controllerContent, `"github.com/example/project/internal/dao"`), true)
 		t.Assert(gstr.Contains(controllerContent, "dao.TableUser.Create(ctx, r.GetMap())"), true)
