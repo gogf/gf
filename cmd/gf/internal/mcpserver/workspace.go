@@ -68,6 +68,9 @@ func (w *workspace) resolve(requested string) (string, error) {
 	if !filepath.IsAbs(candidate) {
 		candidate = filepath.Join(w.root, candidate)
 	}
+	if err := w.validateCandidate(candidate); err != nil {
+		return "", err
+	}
 	resolved, err := filepath.EvalSymlinks(candidate)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -86,6 +89,18 @@ func (w *workspace) resolve(requested string) (string, error) {
 		return "", fmt.Errorf("working directory %q is outside the allowed root %q", requested, w.root)
 	}
 	return resolved, nil
+}
+
+// validateCandidate rejects paths that lexically escape the workspace root.
+func (w *workspace) validateCandidate(candidate string) error {
+	absolute, err := filepath.Abs(candidate)
+	if err != nil {
+		return fmt.Errorf("resolve working directory %q: %w", candidate, err)
+	}
+	if !pathWithin(w.root, absolute) {
+		return fmt.Errorf("working directory %q is outside the allowed root %q", candidate, w.root)
+	}
+	return nil
 }
 
 // pathWithin reports whether path is equal to or below root.

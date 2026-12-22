@@ -33,8 +33,10 @@ func newTestServer(t *gtest.T, runner commandRunner, timeout time.Duration) (*Se
 		allowlist: []allowEntry{
 			{Command: []string{"version"}, Risks: []commandRisk{riskReadOnly}},
 			{Command: []string{"env"}, Risks: []commandRisk{riskReadOnly}},
+			{Command: []string{"init"}, Required: []string{"NAME"}, Risks: []commandRisk{riskModifiesProject}},
 			{Command: []string{"gen", "dao"}, Risks: []commandRisk{riskModifiesProject}},
 			{Command: []string{"gen", "enums"}, Risks: []commandRisk{riskModifiesProject}},
+			{Command: []string{"gen", "ctrl"}, Risks: []commandRisk{riskModifiesProject}},
 		},
 	})
 	t.AssertNil(err)
@@ -82,7 +84,16 @@ func TestServer_ListAndCallTools(t *testing.T) {
 			names = append(names, listedTool.Name)
 		}
 		sort.Strings(names)
-		t.Assert(names, []string{"gf_env", "gf_gen_dao", "gf_gen_enums", "gf_version"})
+		t.Assert(names, []string{
+			"gf_env",
+			"gf_gen_ctrl",
+			"gf_gen_dao",
+			"gf_gen_enums",
+			"gf_init",
+			"gf_version",
+			"gf_workflow_init_project",
+			"gf_workflow_sync_api",
+		})
 
 		result, err := clientSession.CallTool(ctx, &sdkmcp.CallToolParams{
 			Name: "gf_gen_dao",

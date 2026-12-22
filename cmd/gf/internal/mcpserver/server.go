@@ -44,13 +44,14 @@ type Config struct {
 
 // Server serves MCP tool requests using allowlisted gf commands.
 type Server struct {
-	sdkServer      *sdkmcp.Server  // sdkServer handles protocol framing and version negotiation.
-	workspace      *workspace      // workspace validates tool working directories.
-	runner         commandRunner   // runner executes gf commands.
-	timeout        time.Duration   // timeout limits each tool call.
-	maxOutputBytes int             // maxOutputBytes limits each captured output stream.
-	tools          map[string]tool // tools indexes definitions by MCP tool name.
-	callMu         sync.Mutex      // callMu serializes command execution across concurrent requests.
+	sdkServer      *sdkmcp.Server           // sdkServer handles protocol framing and version negotiation.
+	workspace      *workspace               // workspace validates tool working directories.
+	runner         commandRunner            // runner executes gf commands.
+	timeout        time.Duration            // timeout limits each tool call.
+	maxOutputBytes int                      // maxOutputBytes limits each captured output stream.
+	tools          map[string]tool          // tools indexes definitions by MCP tool name.
+	composites     map[string]compositeTool // composites indexes workflow tools by MCP tool name.
+	callMu         sync.Mutex               // callMu serializes command execution across concurrent requests.
 }
 
 // NewServer builds an MCP server with allowlisted commands from the gf command tree.
@@ -96,6 +97,7 @@ func NewServer(config Config) (*Server, error) {
 		timeout:        timeout,
 		maxOutputBytes: maxOutputBytes,
 		tools:          make(map[string]tool, len(definitions)),
+		composites:     make(map[string]compositeTool),
 	}
 	server.sdkServer = sdkmcp.NewServer(
 		&sdkmcp.Implementation{
@@ -114,6 +116,14 @@ func NewServer(config Config) (*Server, error) {
 		server.tools[definition.Name] = definition
 		server.sdkServer.AddTool(definition.sdkTool(), server.handler(definition))
 	}
+	composites, err := buildCompositeTools(server.tools)
+	if err != nil {
+		return nil, err
+	}
+	for _, composite := range composites {
+		server.composites[composite.Name] = composite
+		server.sdkServer.AddTool(composite.sdkTool(), server.compositeHandler(composite))
+	}
 	return server, nil
 }
 
@@ -127,14 +137,23 @@ type ToolContract struct {
 
 // ToolContracts returns deterministic tool contracts sorted by tool name.
 func (s *Server) ToolContracts() []ToolContract {
-	names := make([]string, 0, len(s.tools))
-	for name := range s.tools {
-		names = append(names, name)
+	type namedTool struct {
+		name string
+		tool tool
 	}
-	sort.Strings(names)
-	contracts := make([]ToolContract, 0, len(names))
-	for _, name := range names {
-		sdkTool := s.tools[name].sdkTool()
+	all := make([]namedTool, 0, len(s.tools)+len(s.composites))
+	for name, definition := range s.tools {
+		all = append(all, namedTool{name: name, tool: definition})
+	}
+	for name, composite := range s.composites {
+		all = append(all, namedTool{name: name, tool: composite.tool})
+	}
+	sort.Slice(all, func(i, j int) bool {
+		return all[i].name < all[j].name
+	})
+	contracts := make([]ToolContract, 0, len(all))
+	for _, item := range all {
+		sdkTool := item.tool.sdkTool()
 		schema, ok := sdkTool.InputSchema.(map[string]any)
 		if !ok {
 			schema = nil
@@ -171,31 +190,75 @@ func (s *Server) handler(definition tool) sdkmcp.ToolHandler {
 
 // toolResponse is the JSON payload returned to MCP clients for a tool call.
 type toolResponse struct {
-	ExitCode        int    `json:"exitCode"`                  // ExitCode is the command exit code, or -1 when the command did not complete normally.
-	Stdout          string `json:"stdout"`                    // Stdout is the captured standard output.
-	Stderr          string `json:"stderr"`                    // Stderr is the captured standard error.
-	TimedOut        bool   `json:"timedOut"`                  // TimedOut reports whether the command exceeded its timeout.
-	StdoutTruncated bool   `json:"stdoutTruncated,omitempty"` // StdoutTruncated reports whether standard output was truncated.
-	StderrTruncated bool   `json:"stderrTruncated,omitempty"` // StderrTruncated reports whether standard error was truncated.
-	Error           string `json:"error,omitempty"`           // Error describes a validation, execution or timeout failure.
+	ExitCode           int        `json:"exitCode"`                     // ExitCode is the command exit code, or -1 when the command did not complete normally.
+	Stdout             string     `json:"stdout"`                       // Stdout is the captured standard output.
+	Stderr             string     `json:"stderr"`                       // Stderr is the captured standard error.
+	TimedOut           bool       `json:"timedOut"`                     // TimedOut reports whether the command exceeded its timeout.
+	StdoutTruncated    bool       `json:"stdoutTruncated,omitempty"`    // StdoutTruncated reports whether standard output was truncated.
+	StderrTruncated    bool       `json:"stderrTruncated,omitempty"`    // StderrTruncated reports whether standard error was truncated.
+	Error              string     `json:"error,omitempty"`              // Error describes a validation, execution or timeout failure.
+	Artifacts          []string   `json:"artifacts,omitempty"`          // Artifacts lists workspace files created or modified by generation tools.
+	ArtifactsTruncated bool       `json:"artifactsTruncated,omitempty"` // ArtifactsTruncated reports whether artifact tracking stopped early.
+	Steps              []toolStep `json:"steps,omitempty"`              // Steps describes each executed command in a machine-readable form.
+	NextSteps          []string   `json:"nextSteps,omitempty"`          // NextSteps suggests follow-up actions for composite workflows.
+}
+
+// toolStep describes one executed step of a generation command or composite workflow.
+type toolStep struct {
+	Name      string   `json:"name"`                // Name is the command or step identifier.
+	ExitCode  int      `json:"exitCode"`            // ExitCode is the command exit code, or -1 when it did not complete normally.
+	Stdout    string   `json:"stdout,omitempty"`    // Stdout is the captured standard output.
+	Stderr    string   `json:"stderr,omitempty"`    // Stderr is the captured standard error.
+	TimedOut  bool     `json:"timedOut"`            // TimedOut reports whether the step exceeded its timeout.
+	Error     string   `json:"error,omitempty"`     // Error describes why the step failed.
+	Artifacts []string `json:"artifacts,omitempty"` // Artifacts lists files created or modified by this step.
 }
 
 // callTool validates arguments, runs the command in a subprocess and encodes the result.
 func (s *Server) callTool(ctx context.Context, definition tool, rawArguments json.RawMessage) *sdkmcp.CallToolResult {
+	response, isError := s.executeTool(ctx, definition, rawArguments, definition.recordsSteps())
+	return encodeToolResult(response, isError)
+}
+
+// executeTool validates arguments, runs the command and optionally tracks produced artifacts.
+func (s *Server) executeTool(ctx context.Context, definition tool, rawArguments json.RawMessage, capture bool) (toolResponse, bool) {
 	parsed, err := buildCommandArguments(definition, rawArguments)
 	if err != nil {
-		return encodeToolResult(toolResponse{
+		return toolResponse{
 			ExitCode: -1,
 			Error:    err.Error(),
-		}, true)
+		}, true
 	}
 	workingDirectory, err := s.workspace.resolve(parsed.WorkingDirectory)
 	if err != nil {
-		return encodeToolResult(toolResponse{
+		return toolResponse{
 			ExitCode: -1,
 			Error:    err.Error(),
-		}, true)
+		}, true
 	}
+	var (
+		response           toolResponse
+		isError            bool
+		artifacts          []string
+		artifactsTruncated bool
+	)
+	if capture {
+		response, isError, artifacts, artifactsTruncated = captureArtifacts(s.workspace.root, func() (toolResponse, bool) {
+			return s.executeParsed(ctx, parsed, workingDirectory)
+		})
+		response.Artifacts = normalizeArtifactPaths(artifacts)
+		response.ArtifactsTruncated = artifactsTruncated
+	} else {
+		response, isError = s.executeParsed(ctx, parsed, workingDirectory)
+	}
+	if definition.recordsSteps() {
+		response.Steps = []toolStep{newToolStep(definition.Name, response)}
+	}
+	return response, isError
+}
+
+// executeParsed runs one already validated command invocation.
+func (s *Server) executeParsed(ctx context.Context, parsed parsedArguments, workingDirectory string) (toolResponse, bool) {
 	callContext, cancel := context.WithTimeout(ctx, s.timeout)
 	defer cancel()
 	result, err := s.runner.Run(callContext, runnerInput{
@@ -213,14 +276,26 @@ func (s *Server) callTool(ctx context.Context, definition tool, rawArguments jso
 	}
 	if err != nil {
 		response.Error = err.Error()
-		return encodeToolResult(response, true)
+		return response, true
 	}
 	if result.TimedOut {
 		response.Error = fmt.Sprintf("command timed out after %s", s.timeout)
-		return encodeToolResult(response, true)
+		return response, true
 	}
-	isError := result.ExitCode != 0
-	return encodeToolResult(response, isError)
+	return response, result.ExitCode != 0
+}
+
+// newToolStep converts a single command response into a machine-readable step.
+func newToolStep(name string, response toolResponse) toolStep {
+	return toolStep{
+		Name:      name,
+		ExitCode:  response.ExitCode,
+		Stdout:    response.Stdout,
+		Stderr:    response.Stderr,
+		TimedOut:  response.TimedOut,
+		Error:     response.Error,
+		Artifacts: append([]string{}, response.Artifacts...),
+	}
 }
 
 // encodeToolResult serializes the response as JSON text content for an MCP tool result.

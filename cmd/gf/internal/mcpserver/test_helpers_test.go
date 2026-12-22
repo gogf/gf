@@ -69,6 +69,49 @@ func (testDaoObject) Dao(_ context.Context, _ testDaoInput) (*testEmptyOutput, e
 	return &testEmptyOutput{}, nil
 }
 
+// testCtrlObject defines a synthetic gen ctrl command.
+type testCtrlObject struct {
+	g.Meta `name:"ctrl" brief:"generate controllers"`
+}
+
+// testCtrlInput defines typed arguments for the synthetic gen ctrl command.
+type testCtrlInput struct {
+	g.Meta        `name:"ctrl"`
+	SrcFolder     string `name:"srcFolder"     brief:"api source folder" d:"api"`
+	DstFolder     string `name:"dstFolder"     brief:"controller destination" d:"internal/controller"`
+	SdkPath       string `name:"sdkPath"       brief:"sdk path"`
+	SdkStdVersion bool   `name:"sdkStdVersion" brief:"std version" orphan:"true"`
+	SdkNoV1       bool   `name:"sdkNoV1"       brief:"no v1" orphan:"true"`
+	Clear         bool   `name:"clear"         brief:"clear generated files" orphan:"true"`
+	Merge         bool   `name:"merge"         brief:"merge controller files" orphan:"true"`
+}
+
+// Ctrl is the handler of the synthetic gen ctrl command.
+func (testCtrlObject) Ctrl(_ context.Context, _ testCtrlInput) (*testEmptyOutput, error) {
+	return &testEmptyOutput{}, nil
+}
+
+// testInitObject defines a synthetic init command.
+type testInitObject struct {
+	g.Meta `name:"init" brief:"initialize project"`
+}
+
+// testInitInput defines typed arguments for the synthetic init command.
+type testInitInput struct {
+	g.Meta  `name:"init"`
+	Name    string `name:"NAME"    arg:"true" brief:"project name"`
+	Mono    bool   `name:"mono"    brief:"mono repo" orphan:"true"`
+	MonoApp bool   `name:"monoApp" brief:"mono repo app" orphan:"true"`
+	Update  bool   `name:"update"  brief:"update dependencies" orphan:"true"`
+	Module  string `name:"module"  brief:"module path"`
+	Repo    string `name:"repo"    brief:"template repository"`
+}
+
+// Init is the handler of the synthetic init command.
+func (testInitObject) Init(_ context.Context, _ testInitInput) (*testEmptyOutput, error) {
+	return &testEmptyOutput{}, nil
+}
+
 // testEnumsObject defines a synthetic gen enums command.
 type testEnumsObject struct {
 	g.Meta `name:"enums" brief:"generate enums"`
@@ -77,6 +120,9 @@ type testEnumsObject struct {
 // testEnumsInput is the input for the synthetic gen enums command.
 type testEnumsInput struct {
 	g.Meta `name:"enums"`
+	Src    string   `name:"src" brief:"source folder" d:"api"`
+	Path   string   `name:"path" brief:"output path" d:"internal/packed/packed_enums.go"`
+	Prefix []string `name:"prefixes" brief:"package prefixes"`
 }
 
 // Enums is the handler of the synthetic gen enums command.
@@ -95,8 +141,13 @@ func newTestCommandTree(t *gtest.T) *gcmd.Command {
 	t.AssertNil(err)
 	enums, err := gcmd.NewFromObject(&testEnumsObject{})
 	t.AssertNil(err)
+	ctrl, err := gcmd.NewFromObject(&testCtrlObject{})
+	t.AssertNil(err)
+	initCommand, err := gcmd.NewFromObject(&testInitObject{})
+	t.AssertNil(err)
 	gen := &gcmd.Command{Name: "gen", Brief: "generate files"}
-	t.AssertNil(gen.AddCommand(dao, enums))
+	t.AssertNil(gen.AddCommand(dao, enums, ctrl))
+	t.AssertNil(root.AddCommand(initCommand))
 	run := &gcmd.Command{Name: "run", Brief: "run project"}
 	t.AssertNil(root.AddCommand(version, env, gen, run))
 	return root

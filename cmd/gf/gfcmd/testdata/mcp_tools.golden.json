@@ -761,5 +761,116 @@
       "openWorldHint": false,
       "readOnlyHint": true
     }
+  },
+  {
+    "name": "gf_workflow_init_project",
+    "description": "initialize a GoFrame project and generate its enum metadata",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "NAME": {
+          "description": "\nname for the project. It will create a folder with NAME in current directory.\nThe NAME will also be the module name for the project.\n",
+          "type": "string"
+        },
+        "cwd": {
+          "description": "Working directory for the command. Relative paths resolve against the server root and must stay inside it.",
+          "type": "string"
+        },
+        "module": {
+          "description": "custom go module",
+          "type": "string"
+        },
+        "mono": {
+          "description": "initialize a mono-repo instead a single-repo",
+          "type": "boolean"
+        },
+        "monoApp": {
+          "description": "initialize a mono-repo-app instead a single-repo",
+          "type": "boolean"
+        },
+        "repo": {
+          "description": "remote repository URL for template download",
+          "type": "string"
+        },
+        "update": {
+          "description": "update to the latest goframe version",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "NAME"
+      ],
+      "type": "object"
+    },
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true,
+      "readOnlyHint": false
+    }
+  },
+  {
+    "name": "gf_workflow_sync_api",
+    "description": "generate controller files from API definitions and refresh enum metadata",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "clear": {
+          "description": "auto delete generated and unimplemented controller go files if api definitions are missing",
+          "type": "boolean"
+        },
+        "cwd": {
+          "description": "Working directory for the command. Relative paths resolve against the server root and must stay inside it.",
+          "type": "string"
+        },
+        "dstFolder": {
+          "default": "internal/controller",
+          "description": "destination folder path storing automatically generated go files. default: internal/controller",
+          "type": "string"
+        },
+        "merge": {
+          "description": "generate all controller files into one go file by name of api definition source go file",
+          "type": "boolean"
+        },
+        "path": {
+          "default": "internal/packed/packed_enums.go",
+          "description": "output go file path storing enums content",
+          "type": "string"
+        },
+        "prefixes": {
+          "description": "only exports packages that starts with specified prefixes",
+          "type": "string"
+        },
+        "sdkNoV1": {
+          "description": "do not add version suffix for interface module name if version is v1",
+          "type": "boolean"
+        },
+        "sdkPath": {
+          "description": "also generate SDK go files for api definitions to specified directory",
+          "type": "string"
+        },
+        "sdkStdVersion": {
+          "description": "use standard version prefix for generated sdk request path",
+          "type": "boolean"
+        },
+        "src": {
+          "default": "api",
+          "description": "source folder path to be parsed",
+          "type": "string"
+        },
+        "srcFolder": {
+          "default": "api",
+          "description": "source folder path to be parsed. default: api",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    }
   }
 ]

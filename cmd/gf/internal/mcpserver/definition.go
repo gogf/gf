@@ -317,6 +317,14 @@ func validateRisks(entry allowEntry) error {
 	return nil
 }
 
+// recordsSteps reports whether a command should return machine-readable steps and artifacts.
+func (t tool) recordsSteps() bool {
+	if len(t.Command) == 0 {
+		return false
+	}
+	return t.Command[0] == "gen" || t.Command[0] == "init"
+}
+
 // sdkTool converts a tool definition to the SDK tool type.
 func (t tool) sdkTool() *sdkmcp.Tool {
 	return &sdkmcp.Tool{
