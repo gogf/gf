@@ -262,7 +262,7 @@ gfcli:
 # 内置模板默认使用 {{.table.OutputName}}.gen.tpl 命名，生成 table_user.gen.go
 gf gen tpl init -tp ./templates
 
-# 内置 CRUD 模板采用 controller -> service -> dao 分层，需要指定 importPrefix
+# 内置 CRUD 模板采用 controller -> dao 分层（不使用 service），需要指定 importPrefix
 gf gen tpl -tp ./templates -p ./internal -l "mysql:root:pass@tcp(127.0.0.1:3306)/db" -i github.com/example/project/internal
 
 # 使用配置文件
@@ -317,4 +317,4 @@ type {{.table.NameCaseCamel}} struct { {{range $i,$v := .table.Fields}}
 
 6. **默认值**: `withOrmTag` 默认为 `true`,如果不需要 orm 标签,需要显式设置为 `false`
 
-7. **内置 CRUD 模板分层**: `controller` 只调用 `service`，`service` 通过 `dao` 访问数据库，只有 DAO 内部使用 `g.DB()`。`gf gen service` 命令已废弃（仅废弃自动生成 `service` 接口的旧工作流），`service` 分层仍推荐直接作为业务模块包维护在 `internal/service/<module>` 下。
+7. **内置 CRUD 模板分层**: 内置模板不使用 `service` 层，`controller` 直接通过 `dao` 访问数据库，只有 DAO 内部使用 `g.DB()`。`gf gen service` 命令已废弃，内置 CRUD 模板不依赖该命令。

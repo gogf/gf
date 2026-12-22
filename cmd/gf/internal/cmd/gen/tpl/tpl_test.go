@@ -498,7 +498,6 @@ func TestTplInit_SkipAndForceOverwrite(t *testing.T) {
 			"dao/internal/{{.table.OutputName}}.gen.tpl",
 			"model/do/{{.table.OutputName}}.gen.tpl",
 			"model/entity/{{.table.OutputName}}.gen.tpl",
-			"service/{{.table.OutputName}}.gen.tpl",
 		} {
 			filePath := filepath.Join(tplPath, filepath.FromSlash(relativePath))
 			t.Assert(gfile.Exists(filePath), true)
@@ -558,7 +557,6 @@ func TestTplInit_GenerateWithBuiltinTemplates(t *testing.T) {
 				filepath.Join(outPath, "model", "do", "table_user.gen.go"),
 				filepath.Join(outPath, "model", "entity", "table_user.gen.go"),
 				filepath.Join(outPath, "controller", "table_user.gen.go"),
-				filepath.Join(outPath, "service", "table_user.gen.go"),
 			}
 		)
 		for _, filePath := range goFiles {
@@ -566,23 +564,19 @@ func TestTplInit_GenerateWithBuiltinTemplates(t *testing.T) {
 			_, parseErr := parser.ParseFile(fset, filePath, nil, parser.AllErrors)
 			t.AssertNil(parseErr)
 		}
+		t.Assert(gfile.Exists(filepath.Join(outPath, "service", "table_user.gen.go")), false)
 
 		t.Assert(gstr.Contains(
 			gfile.GetContents(goFiles[3]),
 			"type TableUser struct",
 		), true)
 
-		var (
-			controllerContent = gfile.GetContents(goFiles[4])
-			serviceContent    = gfile.GetContents(goFiles[5])
-		)
+		controllerContent := gfile.GetContents(goFiles[4])
 		t.Assert(gstr.Contains(controllerContent, "func (c *TableUserController) Create"), true)
-		t.Assert(gstr.Contains(controllerContent, `"github.com/example/project/internal/service"`), true)
-		t.Assert(gstr.Contains(controllerContent, "c.svc.Create"), true)
+		t.Assert(gstr.Contains(controllerContent, `"github.com/example/project/internal/dao"`), true)
+		t.Assert(gstr.Contains(controllerContent, `"github.com/example/project/internal/model/entity"`), true)
+		t.Assert(gstr.Contains(controllerContent, "dao.TableUser.Ctx(ctx)"), true)
 		t.Assert(gstr.Contains(controllerContent, "g.DB("), false)
-		t.Assert(gstr.Contains(serviceContent, "func (s *TableUserService) Create"), true)
-		t.Assert(gstr.Contains(serviceContent, `"github.com/example/project/internal/dao"`), true)
-		t.Assert(gstr.Contains(serviceContent, "dao.TableUser.Ctx(ctx)"), true)
-		t.Assert(gstr.Contains(serviceContent, "g.DB("), false)
+		t.Assert(gstr.Contains(controllerContent, `"github.com/example/project/internal/service"`), false)
 	})
 }
