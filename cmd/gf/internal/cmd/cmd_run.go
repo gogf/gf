@@ -516,9 +516,10 @@ func (app *cRunApp) stop(ctx context.Context) {
 	if cancel != nil {
 		cancel()
 	}
+	// Wait for any in-flight rebuild to finish before stopping shared runtime state.
 	app.buildMu.Lock()
-	app.buildMu.Unlock()
 	state := app.stateManager()
+	app.buildMu.Unlock()
 	if stopErr := app.stopCurrentProcess(ctx, 5*time.Second); stopErr != nil {
 		mlog.Printf("stop application error: %v", stopErr)
 		state.AppendLog("run", "error", fmt.Sprintf("stop application failed: %v", stopErr))
