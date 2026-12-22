@@ -42,6 +42,8 @@ gf gen tpl
 gf gen tpl -l "mysql:root:12345678@tcp(127.0.0.1:3306)/test"
 gf gen tpl -p ./model -g user-center -t user,user_detail,user_login
 gf gen tpl -r user_
+gf gen tpl -fc CamelLower
+gf gen tpl -fp "{{.table.OutputName}}_{{.tpl.Name}}.go"
 `
 
 	CGenTplAd = `
@@ -119,6 +121,23 @@ generated json tag case for model struct, cases are as follows:
 	CGenTplBriefJsonOmitempty      = `add omitempty to all json tags`
 	CGenTplBriefJsonOmitemptyAuto  = `automatically add omitempty to json tags for nullable fields`
 	CGenTplBriefWithOrmTag         = `add orm tag for entity fields`
+	CGenTplBriefFileNameCase       = `
+generated file name case for table, cases are as follows:
+| Case            | Example            |
+|---------------- |--------------------|
+| Camel           | AnyKindOfString    |
+| CamelLower      | anyKindOfString    |
+| Snake           | any_kind_of_string | default
+| SnakeScreaming  | ANY_KIND_OF_STRING |
+| SnakeFirstUpper | RGB_CODE_MD5       |
+| Kebab           | any-kind-of-string |
+| KebabScreaming  | ANY-KIND-OF-STRING |
+`
+	CGenTplBriefFileNamePattern = `
+custom output file name pattern rendered as a Go template, e.g. "{{.table.OutputName}}_{{.tpl.Name}}.go".
+The ".go" suffix is appended automatically when omitted.
+Available template data: table, tables, tagInput and tpl (fields: Name, FileName, RelativePath).
+`
 )
 
 func init() {
@@ -160,6 +179,8 @@ func init() {
 		`CGenTplBriefJsonOmitempty`:      CGenTplBriefJsonOmitempty,
 		`CGenTplBriefJsonOmitemptyAuto`:  CGenTplBriefJsonOmitemptyAuto,
 		`CGenTplBriefWithOrmTag`:         CGenTplBriefWithOrmTag,
+		`CGenTplBriefFileNameCase`:       CGenTplBriefFileNameCase,
+		`CGenTplBriefFileNamePattern`:    CGenTplBriefFileNamePattern,
 	})
 }
 
@@ -198,6 +219,8 @@ type (
 		JsonOmitempty     bool                           `name:"jsonOmitempty"       short:"jo" brief:"{CGenTplBriefJsonOmitempty}" orphan:"true"`
 		JsonOmitemptyAuto bool                           `name:"jsonOmitemptyAuto"   short:"ja" brief:"{CGenTplBriefJsonOmitemptyAuto}" orphan:"true"`
 		WithOrmTag        bool                           `name:"withOrmTag"          short:"wo" brief:"{CGenTplBriefWithOrmTag}" orphan:"true" d:"true"`
+		FileNameCase      string                         `name:"fileNameCase"        short:"fc" brief:"{CGenTplBriefFileNameCase}"`
+		FileNamePattern   string                         `name:"fileNamePattern"     short:"fp" brief:"{CGenTplBriefFileNamePattern}"`
 		TypeMapping       map[string]CustomAttributeType `name:"typeMapping"         short:"y"  brief:"{CGenTplBriefTypeMapping}"  orphan:"true"`
 		FieldMapping      map[string]CustomAttributeType `name:"fieldMapping"        short:"fm" brief:"{CGenTplBriefFieldMapping}" orphan:"true"`
 	}
@@ -252,6 +275,13 @@ type TplObj struct {
 	in         CGenTplInput
 	db         gdb.DB
 	TplPathAbs string
+}
+
+// TemplateFile describes the current template file available in template data as `tpl`.
+type TemplateFile struct {
+	Name         string // Template file name without extension, e.g. "controller".
+	FileName     string // Template file base name with extension, e.g. "controller.tpl".
+	RelativePath string // Template directory relative to tplPath, slash-separated.
 }
 
 // NewTpl description
@@ -336,22 +366,32 @@ func (c CGenTpl) Tpl(ctx context.Context, in CGenTplInput) (out *CGenTplOutput, 
 			DescriptionTag:    in.DescriptionTag,
 		}
 
-		tplData := g.Map{
-			"table":    table,
-			"tables":   tables,
-			"tagInput": tagInput,
-		}
-		for _, tpl := range tplList {
-			mlog.Print("generating template file:", tpl)
-			relativePath := strings.TrimPrefix(gfile.Dir(tpl), tplObj.TplPathAbs)
+		for _, tplFile := range tplList {
+			mlog.Print("generating template file:", tplFile)
+			relativePath := strings.TrimPrefix(gfile.Dir(tplFile), tplObj.TplPathAbs)
 			relativePath = strings.TrimPrefix(relativePath, string(os.PathSeparator))
 			table.PackageName = filepath.ToSlash(filepath.Join(in.ImportPrefix, relativePath))
-			filePath := filepath.Join(relativePath, table.FileName())
+			tplInfo := TemplateFile{
+				Name:         strings.TrimSuffix(gfile.Basename(tplFile), gfile.Ext(tplFile)),
+				FileName:     gfile.Basename(tplFile),
+				RelativePath: filepath.ToSlash(relativePath),
+			}
+			tplData := g.Map{
+				"table":    table,
+				"tables":   tables,
+				"tagInput": tagInput,
+				"tpl":      tplInfo,
+			}
+			fileName, err := tplObj.renderFileName(ctx, view, table, tplData, tplInfo)
+			if err != nil {
+				return nil, err
+			}
+			filePath := filepath.Join(relativePath, fileName)
 			mlog.Print("generating table filePath:", filePath)
 
-			res, err := view.Parse(ctx, tpl, tplData)
+			res, err := view.Parse(ctx, tplFile, tplData)
 			if err != nil {
-				return nil, gerror.Wrapf(err, "parse template file %s failed", tpl)
+				return nil, gerror.Wrapf(err, "parse template file %s failed", tplFile)
 			}
 
 			err = tplObj.SaveFile(ctx, filePath, res)
@@ -366,6 +406,30 @@ func (c CGenTpl) Tpl(ctx context.Context, in CGenTplInput) (out *CGenTplOutput, 
 
 	mlog.Print("template files generated successfully!")
 	return &CGenTplOutput{}, nil
+}
+
+// renderFileName resolves the output file name for a table and template.
+// It returns the table file name based on fileNameCase when fileNamePattern is empty,
+// otherwise it renders fileNamePattern as a Go template and ensures the ".go" suffix.
+func (t *TplObj) renderFileName(ctx context.Context, view *gview.View, table *Table, tplData g.Map, tplInfo TemplateFile) (string, error) {
+	if t.in.FileNamePattern == "" {
+		return table.FileName(), nil
+	}
+	rendered, err := view.ParseContent(ctx, t.in.FileNamePattern, tplData)
+	if err != nil {
+		return "", gerror.Wrapf(err, "parse fileNamePattern failed")
+	}
+	fileName := strings.TrimSpace(rendered)
+	if fileName == "" {
+		return "", gerror.Newf("generated file name is empty for template %s", tplInfo.FileName)
+	}
+	if strings.ContainsAny(fileName, `/\`) || fileName == "." || fileName == ".." {
+		return "", gerror.Newf("invalid generated file name %q for template %s", fileName, tplInfo.FileName)
+	}
+	if !strings.HasSuffix(fileName, ".go") {
+		fileName += ".go"
+	}
+	return fileName, nil
 }
 
 // SaveFile description

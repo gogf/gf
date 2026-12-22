@@ -245,6 +245,28 @@ func TestTpl_Errors(t *testing.T) {
 			Tables:  "table_user",
 		})
 		t.AssertNE(err, nil)
+
+		goodTplDir := filepath.Join(tempDir, "good_tpl")
+		t.AssertNil(gfile.Mkdir(goodTplDir))
+		t.AssertNil(gfile.PutContents(filepath.Join(goodTplDir, "entity.tpl"), "package entity"))
+		for _, c := range []struct {
+			pattern string
+			errText string
+		}{
+			{pattern: "{{if false}}x{{end}}", errText: "generated file name is empty"},
+			{pattern: "{{.table.Name", errText: "parse fileNamePattern failed"},
+			{pattern: "../{{.table.Name}}", errText: "invalid generated file name"},
+		} {
+			_, err = tpl.CGenTpl{}.Tpl(ctx, tpl.CGenTplInput{
+				Path:            filepath.Join(tempDir, "output"),
+				TplPath:         goodTplDir,
+				Link:            link,
+				Tables:          "table_user",
+				FileNamePattern: c.pattern,
+			})
+			t.AssertNE(err, nil)
+			t.Assert(gstr.Contains(err.Error(), c.errText), true)
+		}
 	})
 }
 
@@ -264,6 +286,86 @@ func TestTpl_InvalidLinkReturnsError(t *testing.T) {
 			Tables:  "table_user",
 		})
 		t.AssertNE(err, nil)
+	})
+}
+
+func TestTpl_OfflineSQLite_FileNameCase(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		var (
+			ctx     = context.Background()
+			tempDir = gfile.Temp(guid.S())
+			outPath = filepath.Join(tempDir, "output")
+			dbPath  = filepath.Join(tempDir, "test.sqlite3")
+		)
+		t.AssertNil(gfile.Mkdir(tempDir))
+		defer func() {
+			t.AssertNil(gfile.Remove(tempDir))
+		}()
+
+		link := createSQLiteTestDB(t, dbPath)
+		in := tpl.CGenTplInput{
+			Path:         outPath,
+			TplPath:      "./testdata",
+			Link:         link,
+			Tables:       "table_user",
+			ImportPrefix: "github.com/example/project",
+			FileNameCase: "CamelLower",
+		}
+		t.AssertNil(gutil.FillStructWithDefault(&in))
+
+		_, err := tpl.CGenTpl{}.Tpl(ctx, in)
+		t.AssertNil(err)
+
+		for _, filePath := range []string{
+			filepath.Join(outPath, "dao", "tableUser.go"),
+			filepath.Join(outPath, "dao", "internal", "tableUser.go"),
+			filepath.Join(outPath, "model", "do", "tableUser.go"),
+			filepath.Join(outPath, "model", "entity", "tableUser.go"),
+		} {
+			t.Assert(gfile.Exists(filePath), true)
+		}
+	})
+}
+
+func TestTpl_OfflineSQLite_FileNamePattern(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		var (
+			ctx           = context.Background()
+			tempDir       = gfile.Temp(guid.S())
+			outPath       = filepath.Join(tempDir, "output")
+			dbPath        = filepath.Join(tempDir, "test.sqlite3")
+			tplPath       = filepath.Join(tempDir, "templates")
+			controllerDir = filepath.Join(tplPath, "controller")
+		)
+		t.AssertNil(gfile.Mkdir(tempDir))
+		defer func() {
+			t.AssertNil(gfile.Remove(tempDir))
+		}()
+		t.AssertNil(gfile.Mkdir(controllerDir))
+		tplContent := "package controller\n\n// {{.table.Name}} {{.tpl.Name}} {{.tpl.FileName}} {{.tpl.RelativePath}}\n"
+		t.AssertNil(gfile.PutContents(filepath.Join(controllerDir, "controller.tpl"), tplContent))
+		t.AssertNil(gfile.PutContents(filepath.Join(controllerDir, "service.tpl"), tplContent))
+
+		link := createSQLiteTestDB(t, dbPath)
+		in := tpl.CGenTplInput{
+			Path:            outPath,
+			TplPath:         tplPath,
+			Link:            link,
+			Tables:          "table_user",
+			ImportPrefix:    "github.com/example/project",
+			FileNamePattern: "{{.table.OutputName}}_{{.tpl.Name}}",
+		}
+		t.AssertNil(gutil.FillStructWithDefault(&in))
+
+		_, err := tpl.CGenTpl{}.Tpl(ctx, in)
+		t.AssertNil(err)
+
+		for _, name := range []string{"controller", "service"} {
+			filePath := filepath.Join(outPath, "controller", "table_user_"+name+".go")
+			t.Assert(gfile.Exists(filePath), true)
+			content := gfile.GetContents(filePath)
+			t.Assert(gstr.Contains(content, "table_user "+name+" "+name+".tpl controller"), true)
+		}
 	})
 }
 

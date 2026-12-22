@@ -44,11 +44,12 @@ func NewTable(t *TplObj, tableName string) (*Table, error) {
 		return nil, err
 	}
 	table := Table{
-		Name:         tableName,
-		OutputName:   t.TableOutputName(tableName),
-		FieldsSource: fields,
-		db:           t.db,
-		Imports:      make(map[string]struct{}),
+		Name:           tableName,
+		OutputName:     t.TableOutputName(tableName),
+		OutputNameCase: t.in.FileNameCase,
+		FieldsSource:   fields,
+		db:             t.db,
+		Imports:        make(map[string]struct{}),
 	}
 	table.toTableFields(t.in)
 	return &table, nil

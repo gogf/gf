@@ -18,6 +18,19 @@ gfcli:
       # 导入路径前缀
       importPrefix: "github.com/example/project"
 
+      # ===== 生成文件名配置 =====
+
+      # 文件名命名规则 (Camel/CamelLower/Snake/SnakeScreaming/SnakeFirstUpper/Kebab/KebabScreaming)
+      # 例如表名 table_user 生成 tableUser.go
+      fileNameCase: "CamelLower"
+
+      # 自定义文件名模板 (优先生效)，可用变量: table/tables/tagInput/tpl
+      # 同目录多个模板可借助 tpl.Name 避免覆盖，例如:
+      #   templates/controller/controller.tpl -> controller/table_user_controller.go
+      #   templates/controller/service.tpl    -> controller/table_user_service.go
+      # 未以 .go 结尾时自动补齐 .go
+      fileNamePattern: "{{.table.OutputName}}_{{.tpl.Name}}.go"
+
       # ===== 标签配置选项 =====
 
       # 方式1: 全局为所有字段添加 omitempty

@@ -40,6 +40,8 @@ OPTION
                                 | KebabScreaming  | ANY-KIND-OF-STRING |
     -i, --importPrefix          custom import prefix for generated go files
     -t1, --tplPath              template file path for custom template
+    -fc, --fileNameCase         generated file name case for table
+    -fp, --fileNamePattern      custom output file name pattern rendered as a Go template
     -s, --stdTime               use time.Time from stdlib instead of gtime.Time for generated time/date fields of tables
     -w, --withTime              add created time for auto produced go files
     -n, --gJsonSupport          use gJsonSupport to use *gjson.Json instead of string for generated json fields of
@@ -84,6 +86,76 @@ CONFIGURATION SUPPORT
             table_name.field_name:
               type:   decimal.Decimal
               import: github.com/shopspring/decimal
+```
+
+## 自定义生成文件名
+
+默认情况下，每个模板都会为每张表生成名为 `<输出表名>.go` 的文件，其中输出表名由 `prefix`/`removePrefix` 调整。可通过以下两种方式自定义生成文件名：
+
+### 1. `fileNameCase`
+
+对输出表名进行命名转换，支持 `Camel`、`CamelLower`、`Snake`、`SnakeScreaming`、`SnakeFirstUpper`、`Kebab`、`KebabScreaming`。
+
+```yaml
+gfcli:
+  gen:
+    tpl:
+      fileNameCase: "CamelLower"
+```
+
+例如表名 `table_user` 生成的文件名为 `tableUser.go`。
+
+### 2. `fileNamePattern`
+
+使用 Go 模板自定义完整文件名，支持在命令行或配置文件中设置。可用模板数据：
+
+| 变量 | 说明 |
+|------|------|
+| `table` / `tables` | 当前表 / 全部表的元数据 |
+| `tagInput` | 标签构建输入 |
+| `tpl.Name` | 当前模板文件名（不含 `.tpl` 后缀） |
+| `tpl.FileName` | 当前模板文件名（含 `.tpl` 后缀） |
+| `tpl.RelativePath` | 当前模板所在目录相对 `tplPath` 的路径 |
+
+渲染结果未以 `.go` 结尾时会自动补齐 `.go`；结果为空或包含路径分隔符、`.`、`..` 时返回错误。同时配置 `fileNameCase` 与 `fileNamePattern` 时，以 `fileNamePattern` 为准。
+
+```yaml
+gfcli:
+  gen:
+    tpl:
+      # 同一目录下的多个模板生成不同文件名
+      fileNamePattern: "{{.table.OutputName}}_{{.tpl.Name}}.go"
+```
+
+例如模板目录：
+
+```text
+templates/
+  controller/
+    controller.tpl
+    service.tpl
+```
+
+表 `table_user` 会生成：
+
+```text
+output/controller/table_user_controller.go
+output/controller/table_user_service.go
+```
+
+也可以按常见 CRUD 命名约定定义：
+
+```yaml
+gfcli:
+  gen:
+    tpl:
+      fileNamePattern: "{{.table.OutputName}}_{{.tpl.Name}}_generated.go"
+```
+
+命令行示例：
+
+```bash
+gf gen tpl -tp ./templates -p ./output -t table_user -fc CamelLower -fp '{{.table.OutputName}}_{{.tpl.Name}}.go'
 ```
 
 

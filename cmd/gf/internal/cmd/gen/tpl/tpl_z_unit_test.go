@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/gogf/gf/v2/database/gdb"
+	"github.com/gogf/gf/v2/os/gview"
 	"github.com/gogf/gf/v2/test/gtest"
 )
 
@@ -415,6 +416,12 @@ func TestTplObj_GetTables(t *testing.T) {
 		t.Assert(len(tables), 1)
 		t.Assert(tables[0].Name, "user")
 
+		tplObj.in = CGenTplInput{Tables: "user_detail", FileNameCase: "CamelLower"}
+		tables, err = tplObj.GetTables()
+		t.AssertNil(err)
+		t.Assert(len(tables), 1)
+		t.Assert(tables[0].FileName(), "userDetail.go")
+
 		tplObj.in = CGenTplInput{TableNamePattern: "^user"}
 		tables, err = tplObj.GetTables()
 		t.AssertNil(err)
@@ -437,6 +444,60 @@ func TestTplObj_GetTables(t *testing.T) {
 		db.tablesErr = errors.New("tables error")
 		_, err = tplObj.GetTables()
 		t.AssertNE(err, nil)
+	})
+}
+
+func TestTplObj_RenderFileName(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		var (
+			ctx     = context.Background()
+			view    = gview.New()
+			table   = &Table{Name: "table_user", OutputName: "table_user", OutputNameCase: "CamelLower"}
+			tplInfo = TemplateFile{
+				Name:         "controller",
+				FileName:     "controller.tpl",
+				RelativePath: "controller",
+			}
+			tplData = map[string]any{
+				"table": table,
+				"tpl":   tplInfo,
+			}
+			tplObj = &TplObj{}
+		)
+
+		fileName, err := tplObj.renderFileName(ctx, view, table, tplData, tplInfo)
+		t.AssertNil(err)
+		t.Assert(fileName, "tableUser.go")
+
+		tplObj.in.FileNamePattern = "{{.table.OutputName}}_{{.tpl.Name}}"
+		fileName, err = tplObj.renderFileName(ctx, view, table, tplData, tplInfo)
+		t.AssertNil(err)
+		t.Assert(fileName, "table_user_controller.go")
+
+		tplObj.in.FileNamePattern = "{{.tpl.Name}}.go"
+		fileName, err = tplObj.renderFileName(ctx, view, table, tplData, tplInfo)
+		t.AssertNil(err)
+		t.Assert(fileName, "controller.go")
+
+		tplObj.in.FileNamePattern = "  {{.table.OutputName}}  "
+		fileName, err = tplObj.renderFileName(ctx, view, table, tplData, tplInfo)
+		t.AssertNil(err)
+		t.Assert(fileName, "table_user.go")
+
+		tplObj.in.FileNamePattern = "{{if false}}x{{end}}"
+		_, err = tplObj.renderFileName(ctx, view, table, tplData, tplInfo)
+		t.AssertNE(err, nil)
+		t.Assert(strings.Contains(err.Error(), "generated file name is empty"), true)
+
+		tplObj.in.FileNamePattern = "{{.table.Name"
+		_, err = tplObj.renderFileName(ctx, view, table, tplData, tplInfo)
+		t.AssertNE(err, nil)
+		t.Assert(strings.Contains(err.Error(), "parse fileNamePattern failed"), true)
+
+		tplObj.in.FileNamePattern = "../{{.table.OutputName}}"
+		_, err = tplObj.renderFileName(ctx, view, table, tplData, tplInfo)
+		t.AssertNE(err, nil)
+		t.Assert(strings.Contains(err.Error(), "invalid generated file name"), true)
 	})
 }
 
