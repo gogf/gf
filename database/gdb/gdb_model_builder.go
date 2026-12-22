@@ -59,6 +59,12 @@ func (b *WhereBuilder) Build() (conditionWhere string, conditionArgs []any) {
 			if holder.Prefix == "" {
 				holder.Prefix = autoPrefix
 			}
+			tableForHolder := tableForMappingAndFiltering
+			tableKnown := false
+			if table := b.model.getTableNameForPrefix(holder.Prefix); table != "" {
+				tableForHolder = table
+				tableKnown = true
+			}
 			switch holder.Operator {
 			case whereHolderOperatorWhere, whereHolderOperatorAnd:
 				newWhere, newArgs := formatWhereHolder(ctx, b.model.db, formatWhereHolderInput{
@@ -66,7 +72,8 @@ func (b *WhereBuilder) Build() (conditionWhere string, conditionArgs []any) {
 					OmitNil:     b.model.option&optionOmitNilWhere > 0,
 					OmitEmpty:   b.model.option&optionOmitEmptyWhere > 0,
 					Schema:      b.model.schema,
-					Table:       tableForMappingAndFiltering,
+					Table:       tableForHolder,
+					TableKnown:  tableKnown,
 				})
 				if len(newWhere) > 0 {
 					if len(conditionWhere) == 0 {
@@ -85,7 +92,8 @@ func (b *WhereBuilder) Build() (conditionWhere string, conditionArgs []any) {
 					OmitNil:     b.model.option&optionOmitNilWhere > 0,
 					OmitEmpty:   b.model.option&optionOmitEmptyWhere > 0,
 					Schema:      b.model.schema,
-					Table:       tableForMappingAndFiltering,
+					Table:       tableForHolder,
+					TableKnown:  tableKnown,
 				})
 				if len(newWhere) > 0 {
 					if len(conditionWhere) == 0 {
