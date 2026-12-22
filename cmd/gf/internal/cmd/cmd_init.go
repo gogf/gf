@@ -26,6 +26,7 @@ import (
 	"github.com/gogf/gf/cmd/gf/v2/internal/cmd/geninit"
 	"github.com/gogf/gf/cmd/gf/v2/internal/utility/allyes"
 	"github.com/gogf/gf/cmd/gf/v2/internal/utility/mlog"
+	"github.com/gogf/gf/cmd/gf/v2/internal/utility/pathguard"
 	"github.com/gogf/gf/cmd/gf/v2/internal/utility/utils"
 )
 
@@ -160,6 +161,9 @@ func (c cInit) initFromRemote(ctx context.Context, in cInitInput) (out *cInitOut
 		UpgradeDeps:   in.Update,
 	}
 
+	if err = pathguard.ValidatePath(name); err != nil {
+		return nil, err
+	}
 	if err = geninit.Process(ctx, repo, name, opts); err != nil {
 		return nil, err
 	}
@@ -173,6 +177,13 @@ func (c cInit) initFromRemote(ctx context.Context, in cInitInput) (out *cInitOut
 
 // initFromBuiltin initializes project from built-in template
 func (c cInit) initFromBuiltin(ctx context.Context, in cInitInput) (out *cInitOutput, err error) {
+	targetPath := in.Name
+	if targetPath == "" {
+		targetPath = "."
+	}
+	if err = pathguard.ValidatePath(targetPath); err != nil {
+		return nil, err
+	}
 	var overwrote = false
 	if !gfile.IsEmpty(in.Name) && !allyes.Check() {
 		if in.NoInput {

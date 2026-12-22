@@ -84,16 +84,18 @@ The `gf` commands are grouped into three categories: project and runtime, code g
 
 ### 2.4 MCP server
 
-`gf mcp` starts a local [MCP](https://modelcontextprotocol.io) server over stdio. It exposes a reviewed allowlist of commands with schemas generated from the CLI command tree. The initial allowlist contains `gf_version`, `gf_env`, `gf_gen_dao` and `gf_gen_enums`. Interactive and long-running commands are not exposed.
+`gf mcp` starts a local [MCP](https://modelcontextprotocol.io) server over stdio. It exposes a reviewed allowlist of commands with schemas generated from the CLI command tree. Interactive and long-running commands are not exposed. Tools carry MCP annotations derived from their risk classes: read-only, modifies project files, or depends on external services. Composite workflow tools such as `gf_workflow_init_project` and `gf_workflow_sync_api` combine validated single-command steps and return follow-up suggestions.
 
 ```shell
 gf mcp --root /path/to/your/project --timeout 2m
 ```
 
-- `--root` sets the directory boundary for tool working directories. It defaults to the startup directory.
+- `--root` sets the directory boundary for both tool working directories and generated output files. It defaults to the startup directory.
 - `--timeout` sets the maximum duration for one tool call. It defaults to `2m`.
 - Each tool accepts an optional `cwd` argument. Relative paths resolve against `--root`, and directories outside the root are rejected.
-- Tool results are JSON text containing `exitCode`, `stdout`, `stderr`, `timedOut` and an optional `error`.
+- Generation tools support `dryRun` to return `plannedChanges` without writing files, and `overwrite` to explicitly allow replacing existing generated files. Paths outside `--root`, including symlink escapes, are rejected before writing. Direct `gf` CLI usage keeps its existing overwrite behavior.
+- Tool results are JSON text containing `exitCode`, `stdout`, `stderr`, `timedOut` and an optional `error`. Generation tools also return `artifacts`, `steps` and optional `plannedChanges`/`nextSteps`.
+- Set `GF_MCP_LOG_LEVEL=info` (or `debug`) to emit structured diagnostic logs with tool name, duration, exit code and error on stderr. Protocol stdout is never used for logs.
 
 Example `.mcp.json` for an MCP client:
 
@@ -108,7 +110,7 @@ Example `.mcp.json` for an MCP client:
 }
 ```
 
-The directory check limits where commands run. Generated files still follow the project's own configuration, so it is not a write sandbox. Tool execution must remain serialized because one process serves the stdio connection.
+The directory and output checks limit where commands run and where known generation outputs are written. They do not provide operating-system-level isolation or a cross-platform sandbox; external tools invoked by commands (for example `protoc`) still run as normal host processes. Stronger isolation is deferred until an output path cannot be covered at the command layer. Tool execution must remain serialized because one process serves the stdio connection.
 
 ### 2.5 Full help output
 

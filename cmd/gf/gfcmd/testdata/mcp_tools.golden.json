@@ -174,6 +174,10 @@
           "description": "Working directory for the command. Relative paths resolve against the server root and must stay inside it.",
           "type": "string"
         },
+        "dryRun": {
+          "description": "Report planned file changes without writing them.",
+          "type": "boolean"
+        },
         "dstFolder": {
           "default": "internal/controller",
           "description": "destination folder path storing automatically generated go files. default: internal/controller",
@@ -181,6 +185,10 @@
         },
         "merge": {
           "description": "generate all controller files into one go file by name of api definition source go file",
+          "type": "boolean"
+        },
+        "overwrite": {
+          "description": "Allow replacing existing files. Without it, existing targets are refused.",
           "type": "boolean"
         },
         "sdkNoV1": {
@@ -242,6 +250,10 @@
           "description": "directory path for storing generated do files under path",
           "type": "string"
         },
+        "dryRun": {
+          "description": "Report planned file changes without writing them.",
+          "type": "boolean"
+        },
         "entityPath": {
           "default": "model/entity",
           "description": "directory path for storing generated entity files under path",
@@ -291,6 +303,10 @@
         },
         "noModelComment": {
           "description": "no model comment will be added for each field",
+          "type": "boolean"
+        },
+        "overwrite": {
+          "description": "Allow replacing existing files. Without it, existing targets are refused.",
           "type": "boolean"
         },
         "overwriteDao": {
@@ -383,6 +399,14 @@
           "description": "Working directory for the command. Relative paths resolve against the server root and must stay inside it.",
           "type": "string"
         },
+        "dryRun": {
+          "description": "Report planned file changes without writing them.",
+          "type": "boolean"
+        },
+        "overwrite": {
+          "description": "Allow replacing existing files. Without it, existing targets are refused.",
+          "type": "boolean"
+        },
         "path": {
           "default": "internal/packed/packed_enums.go",
           "description": "output go file path storing enums content",
@@ -452,6 +476,10 @@
           "description": "Working directory for the command. Relative paths resolve against the server root and must stay inside it.",
           "type": "string"
         },
+        "dryRun": {
+          "description": "Report planned file changes without writing them.",
+          "type": "boolean"
+        },
         "fieldMapping": {
           "description": "custom local type mapping for generated struct attributes relevant to specific fields of table",
           "type": "string"
@@ -477,6 +505,10 @@
         "option": {
           "description": "extra protobuf options",
           "type": "string"
+        },
+        "overwrite": {
+          "description": "Allow replacing existing files. Without it, existing targets are refused.",
+          "type": "boolean"
         },
         "package": {
           "description": "package path for all entity proto files",
@@ -539,6 +571,10 @@
           "description": "Working directory for the command. Relative paths resolve against the server root and must stay inside it.",
           "type": "string"
         },
+        "dryRun": {
+          "description": "Report planned file changes without writing them.",
+          "type": "boolean"
+        },
         "dstFileNameCase": {
           "default": "Snake",
           "description": "\ndestination file name storing automatically generated go files, cases are as follows:\n| Case            | Example            |\n|---------------- |--------------------|\n| Lower           | anykindofstring    |\n| Camel           | AnyKindOfString    |\n| CamelLower      | anyKindOfString    |\n| Snake           | any_kind_of_string | default\n| SnakeScreaming  | ANY_KIND_OF_STRING |\n| SnakeFirstUpper | rgb_code_md5       |\n| Kebab           | any-kind-of-string |\n| KebabScreaming  | ANY-KIND-OF-STRING |\n",
@@ -552,6 +588,10 @@
         "importPrefix": {
           "description": "custom import prefix to calculate import path for generated importing go file of logic",
           "type": "string"
+        },
+        "overwrite": {
+          "description": "Allow replacing existing files. Without it, existing targets are refused.",
+          "type": "boolean"
         },
         "packages": {
           "description": "produce go files only for given source packages(source folders)",
@@ -703,9 +743,17 @@
           "description": "delimiters for template content parsing, default is:{{,}}",
           "type": "string"
         },
+        "dryRun": {
+          "description": "Report planned file changes without writing them.",
+          "type": "boolean"
+        },
         "output": {
           "description": "output file/folder path",
           "type": "string"
+        },
+        "overwrite": {
+          "description": "Allow replacing existing files. Without it, existing targets are refused.",
+          "type": "boolean"
         },
         "path": {
           "description": "template file or folder path",
@@ -823,6 +871,10 @@
           "description": "Working directory for the command. Relative paths resolve against the server root and must stay inside it.",
           "type": "string"
         },
+        "dryRun": {
+          "description": "Report planned file changes without writing them.",
+          "type": "boolean"
+        },
         "dstFolder": {
           "default": "internal/controller",
           "description": "destination folder path storing automatically generated go files. default: internal/controller",
@@ -830,6 +882,10 @@
         },
         "merge": {
           "description": "generate all controller files into one go file by name of api definition source go file",
+          "type": "boolean"
+        },
+        "overwrite": {
+          "description": "Allow replacing existing files. Without it, existing targets are refused.",
           "type": "boolean"
         },
         "path": {

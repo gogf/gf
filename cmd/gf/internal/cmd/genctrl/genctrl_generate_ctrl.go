@@ -21,6 +21,7 @@ import (
 
 	"github.com/gogf/gf/cmd/gf/v2/internal/consts"
 	"github.com/gogf/gf/cmd/gf/v2/internal/utility/mlog"
+	"github.com/gogf/gf/cmd/gf/v2/internal/utility/pathguard"
 )
 
 type controllerGenerator struct{}
@@ -90,7 +91,7 @@ func (c *controllerGenerator) doGenerateCtrlNewByModuleAndVersion(
 		content := gstr.ReplaceByMap(consts.TemplateGenCtrlControllerEmpty, g.MapStrStr{
 			"{Module}": module,
 		})
-		if err = gfile.PutContents(moduleFilePath, gstr.TrimLeft(content)); err != nil {
+		if err = pathguard.WriteFile(moduleFilePath, gstr.TrimLeft(content)); err != nil {
 			return err
 		}
 		mlog.Printf(`generated: %s`, gfile.RealPath(moduleFilePath))
@@ -100,7 +101,7 @@ func (c *controllerGenerator) doGenerateCtrlNewByModuleAndVersion(
 			"{Module}":     module,
 			"{ImportPath}": fmt.Sprintf(`"%s"`, importPath),
 		})
-		if err = gfile.PutContents(moduleFilePathNew, gstr.TrimLeft(content)); err != nil {
+		if err = pathguard.WriteFile(moduleFilePathNew, gstr.TrimLeft(content)); err != nil {
 			return err
 		}
 		mlog.Printf(`generated: %s`, gfile.RealPath(moduleFilePathNew))
@@ -137,7 +138,7 @@ func (c *controllerGenerator) doGenerateCtrlNewByModuleAndVersion(
 		"{NewFuncName}":   newFuncName,
 		"{InterfaceName}": interfaceName,
 	})
-	err = gfile.PutContentsAppend(moduleFilePathNew, content)
+	err = pathguard.WriteFileAppend(moduleFilePathNew, content)
 	if err != nil {
 		return err
 	}
@@ -166,7 +167,7 @@ func (c *controllerGenerator) doGenerateCtrlItem(dstModuleFolderPath string, ite
 		if methodExists(methodFilePath, ctrlName, item.MethodName) {
 			return
 		}
-		if err = gfile.PutContentsAppend(methodFilePath, gstr.TrimLeft(content)); err != nil {
+		if err = pathguard.WriteFileAppend(methodFilePath, gstr.TrimLeft(content)); err != nil {
 			return err
 		}
 	} else {
@@ -178,7 +179,7 @@ func (c *controllerGenerator) doGenerateCtrlItem(dstModuleFolderPath string, ite
 			"{MethodName}":    item.MethodName,
 			"{MethodComment}": item.GetComment(),
 		})
-		if err = gfile.PutContents(methodFilePath, gstr.TrimLeft(content)); err != nil {
+		if err = pathguard.WriteFile(methodFilePath, gstr.TrimLeft(content)); err != nil {
 			return err
 		}
 	}
@@ -243,13 +244,13 @@ func (c *controllerGenerator) doGenerateCtrlMergeItem(dstModuleFolderPath string
 				"{Module}":     ctrlFileItem.module,
 				"{ImportPath}": ctrlFileItem.importPath,
 			}))
-			err = gfile.PutContents(ctrlFilePath, ctrlFileHeader)
+			err = pathguard.WriteFile(ctrlFilePath, ctrlFileHeader)
 			if err != nil {
 				return err
 			}
 		}
 
-		if err = gfile.PutContentsAppend(ctrlFilePath, ctrlFileItem.controllers.String()); err != nil {
+		if err = pathguard.WriteFileAppend(ctrlFilePath, ctrlFileItem.controllers.String()); err != nil {
 			return err
 		}
 		mlog.Printf(`generated: %s`, gfile.RealPath(ctrlFilePath))

@@ -17,6 +17,7 @@ import (
 
 	"github.com/gogf/gf/cmd/gf/v2/internal/consts"
 	"github.com/gogf/gf/cmd/gf/v2/internal/utility/mlog"
+	"github.com/gogf/gf/cmd/gf/v2/internal/utility/pathguard"
 	"github.com/gogf/gf/cmd/gf/v2/internal/utility/utils"
 )
 
@@ -45,7 +46,7 @@ func (c CGenService) generateServiceFile(in generateServiceFilesInput) (ok bool,
 		}
 	}
 	mlog.Printf(`generating service go file: %s`, in.DstFilePath)
-	if err = gfile.PutBytes(in.DstFilePath, generatedContent.Bytes()); err != nil {
+	if err = pathguard.WriteBytes(in.DstFilePath, generatedContent.Bytes()); err != nil {
 		return true, err
 	}
 	return true, nil
@@ -71,7 +72,7 @@ func (c CGenService) generateInitializationFile(in CGenServiceInput, importSrcPa
 		"{Imports}":     logicImports,
 	})
 	mlog.Printf(`generating init go file: %s`, logicFilePath)
-	if err = gfile.PutContents(logicFilePath, generatedContent); err != nil {
+	if err = pathguard.WriteFile(logicFilePath, generatedContent); err != nil {
 		return err
 	}
 	utils.GoFmt(logicFilePath)

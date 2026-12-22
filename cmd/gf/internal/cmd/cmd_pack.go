@@ -19,6 +19,7 @@ import (
 
 	"github.com/gogf/gf/cmd/gf/v2/internal/utility/allyes"
 	"github.com/gogf/gf/cmd/gf/v2/internal/utility/mlog"
+	"github.com/gogf/gf/cmd/gf/v2/internal/utility/pathguard"
 )
 
 var (
@@ -76,6 +77,9 @@ type cPackInput struct {
 type cPackOutput struct{}
 
 func (c cPack) Index(ctx context.Context, in cPackInput) (out *cPackOutput, err error) {
+	if err = pathguard.ValidatePath(in.Dst); err != nil {
+		return nil, err
+	}
 	if gfile.Exists(in.Dst) && gfile.IsDir(in.Dst) {
 		mlog.Fatalf("DST path '%s' cannot be a directory", in.Dst)
 	}

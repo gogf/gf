@@ -15,6 +15,7 @@ import (
 	"github.com/gogf/gf/v2/util/gtag"
 
 	"github.com/gogf/gf/cmd/gf/v2/internal/utility/mlog"
+	"github.com/gogf/gf/cmd/gf/v2/internal/utility/pathguard"
 )
 
 type (
@@ -70,6 +71,14 @@ func (c CGenPb) Pb(ctx context.Context, in CGenPbInput) (out *CGenPbOutput, err 
 	}
 	// output path checks.
 	outputApiPath := gfile.RealPath(in.OutputApi)
+	// Boundary checks are performed before protoc and controllers write files.
+	outputApiPathForCheck := in.OutputApi
+	if outputApiPath != "" {
+		outputApiPathForCheck = outputApiPath
+	}
+	if err = pathguard.ValidatePath(outputApiPathForCheck); err != nil {
+		return nil, err
+	}
 	if outputApiPath == "" {
 		if isParsingPWD {
 			outputApiPath = protoPath
@@ -119,6 +128,9 @@ func (c CGenPb) Pb(ctx context.Context, in CGenPbInput) (out *CGenPbOutput, err 
 	}
 	// Generate controllers according comment rules.
 	if outputCtrlPath != "" {
+		if err = pathguard.ValidatePath(outputCtrlPath); err != nil {
+			return nil, err
+		}
 		err = c.generateController(ctx, generateControllerInput{
 			OutputApiPath:  outputApiPath,
 			OutputCtrlPath: outputCtrlPath,

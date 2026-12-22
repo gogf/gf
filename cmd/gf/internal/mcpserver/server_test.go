@@ -19,6 +19,18 @@ import (
 	"github.com/gogf/gf/v2/test/gtest"
 )
 
+// newTestAllowlist returns the allowlist used by synthetic MCP test servers.
+func newTestAllowlist() []allowEntry {
+	return []allowEntry{
+		{Command: []string{"version"}, Risks: []commandRisk{riskReadOnly}},
+		{Command: []string{"env"}, Risks: []commandRisk{riskReadOnly}},
+		{Command: []string{"init"}, Required: []string{"NAME"}, Risks: []commandRisk{riskModifiesProject}, MutationPlan: true},
+		{Command: []string{"gen", "dao"}, Risks: []commandRisk{riskModifiesProject}, MutationPlan: true},
+		{Command: []string{"gen", "enums"}, Risks: []commandRisk{riskModifiesProject}, MutationPlan: true},
+		{Command: []string{"gen", "ctrl"}, Risks: []commandRisk{riskModifiesProject}, MutationPlan: true},
+	}
+}
+
 // newTestServer creates a server over the synthetic command tree.
 func newTestServer(t *gtest.T, runner commandRunner, timeout time.Duration) (*Server, string) {
 	root := newTestCommandTree(t)
@@ -30,14 +42,7 @@ func newTestServer(t *gtest.T, runner commandRunner, timeout time.Duration) (*Se
 		Timeout:        timeout,
 		MaxOutputBytes: 256,
 		runner:         runner,
-		allowlist: []allowEntry{
-			{Command: []string{"version"}, Risks: []commandRisk{riskReadOnly}},
-			{Command: []string{"env"}, Risks: []commandRisk{riskReadOnly}},
-			{Command: []string{"init"}, Required: []string{"NAME"}, Risks: []commandRisk{riskModifiesProject}},
-			{Command: []string{"gen", "dao"}, Risks: []commandRisk{riskModifiesProject}},
-			{Command: []string{"gen", "enums"}, Risks: []commandRisk{riskModifiesProject}},
-			{Command: []string{"gen", "ctrl"}, Risks: []commandRisk{riskModifiesProject}},
-		},
+		allowlist:      newTestAllowlist(),
 	})
 	t.AssertNil(err)
 	return server, rootDir

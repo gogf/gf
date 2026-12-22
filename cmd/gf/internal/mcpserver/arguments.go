@@ -20,6 +20,8 @@ import (
 type parsedArguments struct {
 	WorkingDirectory string   // WorkingDirectory is the requested working directory, empty for the default.
 	Args             []string // Args is the complete gf argv excluding the executable name.
+	DryRun           bool     // DryRun reports whether planned writes should be returned without changes.
+	Overwrite        bool     // Overwrite reports whether existing files may be replaced.
 }
 
 // decodedArgument is a validated tool argument value ready for command line formatting.
@@ -42,12 +44,23 @@ func buildCommandArguments(t tool, rawArguments json.RawMessage) (parsedArgument
 		if name == workingDirectoryArgument {
 			continue
 		}
+		if t.MutationPlan && (name == dryRunArgument || name == overwriteArgument) {
+			continue
+		}
 		if _, ok := argumentByName[name]; !ok {
 			return parsedArguments{}, fmt.Errorf("unknown argument %q", name)
 		}
 	}
 
 	parsed := parsedArguments{}
+	if t.MutationPlan {
+		if parsed.DryRun, err = decodeOptionalBool(rawObject, dryRunArgument); err != nil {
+			return parsedArguments{}, err
+		}
+		if parsed.Overwrite, err = decodeOptionalBool(rawObject, overwriteArgument); err != nil {
+			return parsedArguments{}, err
+		}
+	}
 	if rawWorkingDirectory, ok := rawObject[workingDirectoryArgument]; ok {
 		if isJSONNull(rawWorkingDirectory) {
 			return parsedArguments{}, fmt.Errorf("argument %q must be a string", workingDirectoryArgument)
@@ -136,6 +149,19 @@ func buildFixedArgumentFlags(t tool) ([]string, error) {
 		flags = append(flags, "-"+argument.Name+"="+decoded.Text)
 	}
 	return flags, nil
+}
+
+// decodeOptionalBool decodes an optional boolean tool argument.
+func decodeOptionalBool(rawObject map[string]json.RawMessage, name string) (bool, error) {
+	rawValue, exists := rawObject[name]
+	if !exists || isJSONNull(rawValue) {
+		return false, nil
+	}
+	var value bool
+	if err := json.Unmarshal(rawValue, &value); err != nil {
+		return false, fmt.Errorf("argument %q must be a boolean", name)
+	}
+	return value, nil
 }
 
 // decodeArgumentObject decodes raw tool arguments into a JSON object map.

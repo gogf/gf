@@ -20,6 +20,10 @@ import (
 const (
 	// workingDirectoryArgument is the reserved tool argument controlling the command working directory.
 	workingDirectoryArgument = "cwd"
+	// dryRunArgument is the reserved tool argument requesting a write plan without changes.
+	dryRunArgument = "dryRun"
+	// overwriteArgument is the reserved tool argument permitting replacement of existing files.
+	overwriteArgument = "overwrite"
 	// toolNamePrefix is the prefix shared by all generated tool names.
 	toolNamePrefix = "gf"
 	// maxToolNameLength is the maximum tool name length accepted by the MCP specification.
@@ -40,10 +44,11 @@ const (
 
 // allowEntry describes a command that is allowed to be exposed as an MCP tool.
 type allowEntry struct {
-	Command   []string       // Command  holds the command path below the gf root command.
-	Required  []string       // Required  holds tool arguments that must be provided by the caller.
-	Risks     []commandRisk  // Risks lists the side-effect classes of the command.
-	FixedArgs map[string]any // FixedArgs holds hidden argument values appended to every invocation.
+	Command      []string       // Command  holds the command path below the gf root command.
+	Required     []string       // Required  holds tool arguments that must be provided by the caller.
+	Risks        []commandRisk  // Risks lists the side-effect classes of the command.
+	FixedArgs    map[string]any // FixedArgs holds hidden argument values appended to every invocation.
+	MutationPlan bool           // MutationPlan reports whether dry-run and overwrite controls are supported.
 }
 
 // defaultAllowlist is the denylist-by-default set of commands exposed to MCP clients.
@@ -58,13 +63,13 @@ var defaultAllowlist = []allowEntry{
 	{Command: []string{"agents"}, Risks: []commandRisk{riskModifiesProject}},
 	{Command: []string{"pack"}, Required: []string{"SRC", "DST"}, Risks: []commandRisk{riskModifiesProject}, FixedArgs: map[string]any{"no-input": true}},
 	{Command: []string{"init"}, Required: []string{"NAME"}, Risks: []commandRisk{riskModifiesProject, riskDependsExternal}, FixedArgs: map[string]any{"no-input": true}},
-	{Command: []string{"tpl", "parse"}, Required: []string{"path", "values"}, Risks: []commandRisk{riskModifiesProject}},
-	{Command: []string{"gen", "dao"}, Risks: []commandRisk{riskModifiesProject, riskDependsExternal}},
-	{Command: []string{"gen", "enums"}, Risks: []commandRisk{riskModifiesProject}},
-	{Command: []string{"gen", "ctrl"}, Risks: []commandRisk{riskModifiesProject}},
-	{Command: []string{"gen", "service"}, Risks: []commandRisk{riskModifiesProject}},
+	{Command: []string{"tpl", "parse"}, Required: []string{"path", "values"}, Risks: []commandRisk{riskModifiesProject}, MutationPlan: true},
+	{Command: []string{"gen", "dao"}, Risks: []commandRisk{riskModifiesProject, riskDependsExternal}, MutationPlan: true},
+	{Command: []string{"gen", "enums"}, Risks: []commandRisk{riskModifiesProject}, MutationPlan: true},
+	{Command: []string{"gen", "ctrl"}, Risks: []commandRisk{riskModifiesProject}, MutationPlan: true},
+	{Command: []string{"gen", "service"}, Risks: []commandRisk{riskModifiesProject}, MutationPlan: true},
 	{Command: []string{"gen", "pb"}, Risks: []commandRisk{riskModifiesProject, riskDependsExternal}},
-	{Command: []string{"gen", "pbentity"}, Risks: []commandRisk{riskModifiesProject, riskDependsExternal}},
+	{Command: []string{"gen", "pbentity"}, Risks: []commandRisk{riskModifiesProject, riskDependsExternal}, MutationPlan: true},
 }
 
 // toolArgument describes one command argument exposed in a tool schema.
@@ -81,12 +86,13 @@ type toolArgument struct {
 
 // tool is the SDK-independent definition of one MCP tool.
 type tool struct {
-	Name        string         // Name is the exposed MCP tool name.
-	Description string         // Description is shown to MCP clients.
-	Command     []string       // Command is the gf subcommand path executed by the tool.
-	Arguments   []toolArgument // Arguments lists supported arguments in command declaration order.
-	Risks       []commandRisk  // Risks lists the side-effect classes of the command.
-	FixedArgs   map[string]any // FixedArgs holds hidden argument values appended to every invocation.
+	Name         string         // Name is the exposed MCP tool name.
+	Description  string         // Description is shown to MCP clients.
+	Command      []string       // Command is the gf subcommand path executed by the tool.
+	Arguments    []toolArgument // Arguments lists supported arguments in command declaration order.
+	Risks        []commandRisk  // Risks lists the side-effect classes of the command.
+	FixedArgs    map[string]any // FixedArgs holds hidden argument values appended to every invocation.
+	MutationPlan bool           // MutationPlan reports whether dry-run and overwrite controls are supported.
 }
 
 // buildTools builds tool definitions for allowlisted commands found in the command tree.
@@ -141,11 +147,12 @@ func buildTool(command *gcmd.Command, entry allowEntry) (tool, error) {
 		}
 	}
 	definition := tool{
-		Name:        toolName(entry.Command),
-		Description: commandDescription(command),
-		Command:     append([]string{}, entry.Command...),
-		Risks:       append([]commandRisk{}, entry.Risks...),
-		FixedArgs:   make(map[string]any, len(entry.FixedArgs)),
+		Name:         toolName(entry.Command),
+		Description:  commandDescription(command),
+		Command:      append([]string{}, entry.Command...),
+		Risks:        append([]commandRisk{}, entry.Risks...),
+		FixedArgs:    make(map[string]any, len(entry.FixedArgs)),
+		MutationPlan: entry.MutationPlan,
 	}
 	for name, value := range entry.FixedArgs {
 		definition.FixedArgs[name] = value
@@ -282,6 +289,16 @@ func (t tool) inputSchema() map[string]any {
 	properties[workingDirectoryArgument] = map[string]any{
 		"type":        "string",
 		"description": "Working directory for the command. Relative paths resolve against the server root and must stay inside it.",
+	}
+	if t.MutationPlan {
+		properties[dryRunArgument] = map[string]any{
+			"type":        "boolean",
+			"description": "Report planned file changes without writing them.",
+		}
+		properties[overwriteArgument] = map[string]any{
+			"type":        "boolean",
+			"description": "Allow replacing existing files. Without it, existing targets are refused.",
+		}
 	}
 	schema := map[string]any{
 		"type":                 "object",

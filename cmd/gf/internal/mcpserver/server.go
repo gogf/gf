@@ -14,12 +14,15 @@ import (
 	"log/slog"
 	"os"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/gogf/gf/v2/os/gcmd"
+
+	"github.com/gogf/gf/cmd/gf/v2/internal/utility/pathguard"
 )
 
 const (
@@ -29,6 +32,8 @@ const (
 	defaultMaxOutputBytes = 64 * 1024
 	// defaultServerVersion is used when no version is provided by the caller.
 	defaultServerVersion = "dev"
+	// EnvLogLevel controls structured diagnostic logging written to stderr.
+	EnvLogLevel = "GF_MCP_LOG_LEVEL"
 )
 
 // Config configures the MCP server and its command execution boundary.
@@ -38,6 +43,7 @@ type Config struct {
 	Version        string        // Version is reported to MCP clients as the server version.
 	Timeout        time.Duration // Timeout limits each tool call; non-positive values use the default.
 	MaxOutputBytes int           // MaxOutputBytes limits each captured output stream; non-positive values use the default.
+	Logger         *slog.Logger  // Logger receives structured diagnostics; nil writes stderr at GF_MCP_LOG_LEVEL.
 	runner         commandRunner // runner overrides subprocess execution in tests.
 	allowlist      []allowEntry  // allowlist overrides the default exposed commands in tests.
 }
@@ -51,6 +57,7 @@ type Server struct {
 	maxOutputBytes int                      // maxOutputBytes limits each captured output stream.
 	tools          map[string]tool          // tools indexes definitions by MCP tool name.
 	composites     map[string]compositeTool // composites indexes workflow tools by MCP tool name.
+	logger         *slog.Logger             // logger records structured diagnostics on stderr.
 	callMu         sync.Mutex               // callMu serializes command execution across concurrent requests.
 }
 
@@ -98,6 +105,12 @@ func NewServer(config Config) (*Server, error) {
 		maxOutputBytes: maxOutputBytes,
 		tools:          make(map[string]tool, len(definitions)),
 		composites:     make(map[string]compositeTool),
+		logger:         config.Logger,
+	}
+	if server.logger == nil {
+		server.logger = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{
+			Level: diagnosticLogLevel(),
+		}))
 	}
 	server.sdkServer = sdkmcp.NewServer(
 		&sdkmcp.Implementation{
@@ -190,28 +203,30 @@ func (s *Server) handler(definition tool) sdkmcp.ToolHandler {
 
 // toolResponse is the JSON payload returned to MCP clients for a tool call.
 type toolResponse struct {
-	ExitCode           int        `json:"exitCode"`                     // ExitCode is the command exit code, or -1 when the command did not complete normally.
-	Stdout             string     `json:"stdout"`                       // Stdout is the captured standard output.
-	Stderr             string     `json:"stderr"`                       // Stderr is the captured standard error.
-	TimedOut           bool       `json:"timedOut"`                     // TimedOut reports whether the command exceeded its timeout.
-	StdoutTruncated    bool       `json:"stdoutTruncated,omitempty"`    // StdoutTruncated reports whether standard output was truncated.
-	StderrTruncated    bool       `json:"stderrTruncated,omitempty"`    // StderrTruncated reports whether standard error was truncated.
-	Error              string     `json:"error,omitempty"`              // Error describes a validation, execution or timeout failure.
-	Artifacts          []string   `json:"artifacts,omitempty"`          // Artifacts lists workspace files created or modified by generation tools.
-	ArtifactsTruncated bool       `json:"artifactsTruncated,omitempty"` // ArtifactsTruncated reports whether artifact tracking stopped early.
-	Steps              []toolStep `json:"steps,omitempty"`              // Steps describes each executed command in a machine-readable form.
-	NextSteps          []string   `json:"nextSteps,omitempty"`          // NextSteps suggests follow-up actions for composite workflows.
+	ExitCode           int                   `json:"exitCode"`                     // ExitCode is the command exit code, or -1 when the command did not complete normally.
+	Stdout             string                `json:"stdout"`                       // Stdout is the captured standard output.
+	Stderr             string                `json:"stderr"`                       // Stderr is the captured standard error.
+	TimedOut           bool                  `json:"timedOut"`                     // TimedOut reports whether the command exceeded its timeout.
+	StdoutTruncated    bool                  `json:"stdoutTruncated,omitempty"`    // StdoutTruncated reports whether standard output was truncated.
+	StderrTruncated    bool                  `json:"stderrTruncated,omitempty"`    // StderrTruncated reports whether standard error was truncated.
+	Error              string                `json:"error,omitempty"`              // Error describes a validation, execution or timeout failure.
+	Artifacts          []string              `json:"artifacts,omitempty"`          // Artifacts lists workspace files created or modified by generation tools.
+	ArtifactsTruncated bool                  `json:"artifactsTruncated,omitempty"` // ArtifactsTruncated reports whether artifact tracking stopped early.
+	Steps              []toolStep            `json:"steps,omitempty"`              // Steps describes each executed command in a machine-readable form.
+	NextSteps          []string              `json:"nextSteps,omitempty"`          // NextSteps suggests follow-up actions for composite workflows.
+	PlannedChanges     []pathguard.PlanEntry `json:"plannedChanges,omitempty"`     // PlannedChanges lists dry-run write operations.
 }
 
 // toolStep describes one executed step of a generation command or composite workflow.
 type toolStep struct {
-	Name      string   `json:"name"`                // Name is the command or step identifier.
-	ExitCode  int      `json:"exitCode"`            // ExitCode is the command exit code, or -1 when it did not complete normally.
-	Stdout    string   `json:"stdout,omitempty"`    // Stdout is the captured standard output.
-	Stderr    string   `json:"stderr,omitempty"`    // Stderr is the captured standard error.
-	TimedOut  bool     `json:"timedOut"`            // TimedOut reports whether the step exceeded its timeout.
-	Error     string   `json:"error,omitempty"`     // Error describes why the step failed.
-	Artifacts []string `json:"artifacts,omitempty"` // Artifacts lists files created or modified by this step.
+	Name           string                `json:"name"`                     // Name is the command or step identifier.
+	ExitCode       int                   `json:"exitCode"`                 // ExitCode is the command exit code, or -1 when it did not complete normally.
+	Stdout         string                `json:"stdout,omitempty"`         // Stdout is the captured standard output.
+	Stderr         string                `json:"stderr,omitempty"`         // Stderr is the captured standard error.
+	TimedOut       bool                  `json:"timedOut"`                 // TimedOut reports whether the step exceeded its timeout.
+	Error          string                `json:"error,omitempty"`          // Error describes why the step failed.
+	Artifacts      []string              `json:"artifacts,omitempty"`      // Artifacts lists files created or modified by this step.
+	PlannedChanges []pathguard.PlanEntry `json:"plannedChanges,omitempty"` // PlannedChanges lists dry-run write operations for this step.
 }
 
 // callTool validates arguments, runs the command in a subprocess and encodes the result.
@@ -221,7 +236,11 @@ func (s *Server) callTool(ctx context.Context, definition tool, rawArguments jso
 }
 
 // executeTool validates arguments, runs the command and optionally tracks produced artifacts.
-func (s *Server) executeTool(ctx context.Context, definition tool, rawArguments json.RawMessage, capture bool) (toolResponse, bool) {
+func (s *Server) executeTool(ctx context.Context, definition tool, rawArguments json.RawMessage, capture bool) (response toolResponse, isError bool) {
+	started := time.Now()
+	defer func() {
+		s.logInvocation(definition.Name, started, response, isError)
+	}()
 	parsed, err := buildCommandArguments(definition, rawArguments)
 	if err != nil {
 		return toolResponse{
@@ -237,8 +256,6 @@ func (s *Server) executeTool(ctx context.Context, definition tool, rawArguments 
 		}, true
 	}
 	var (
-		response           toolResponse
-		isError            bool
 		artifacts          []string
 		artifactsTruncated bool
 	)
@@ -257,13 +274,74 @@ func (s *Server) executeTool(ctx context.Context, definition tool, rawArguments 
 	return response, isError
 }
 
+// diagnosticLogLevel parses GF_MCP_LOG_LEVEL into a slog level, defaulting to warn.
+func diagnosticLogLevel() slog.Level {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(EnvLogLevel))) {
+	case "debug":
+		return slog.LevelDebug
+	case "info":
+		return slog.LevelInfo
+	case "error":
+		return slog.LevelError
+	default:
+		return slog.LevelWarn
+	}
+}
+
+// logInvocation records one completed tool call with structured diagnostic fields.
+func (s *Server) logInvocation(toolName string, started time.Time, response toolResponse, isError bool) {
+	if s.logger == nil {
+		return
+	}
+	s.logger.Info("mcp tool call",
+		"tool", toolName,
+		"durationMs", time.Since(started).Milliseconds(),
+		"exitCode", response.ExitCode,
+		"isError", isError,
+		"timedOut", response.TimedOut,
+		"error", response.Error,
+	)
+}
+
 // executeParsed runs one already validated command invocation.
 func (s *Server) executeParsed(ctx context.Context, parsed parsedArguments, workingDirectory string) (toolResponse, bool) {
+	environment := []string{
+		pathguard.EnvAllowedRoot + "=" + s.workspace.root,
+	}
+	planFile := ""
+	dryRunValue := "0"
+	if parsed.DryRun {
+		file, err := os.CreateTemp("", "gf-mcp-plan-*.jsonl")
+		if err != nil {
+			return toolResponse{ExitCode: -1, Error: fmt.Sprintf("create dry-run plan file: %v", err)}, true
+		}
+		planFile = file.Name()
+		if err = file.Close(); err != nil {
+			if removeErr := os.Remove(planFile); removeErr != nil {
+				slog.Warn("remove dry-run plan file failed", "path", planFile, "error", removeErr)
+			}
+			return toolResponse{ExitCode: -1, Error: fmt.Sprintf("close dry-run plan file: %v", err)}, true
+		}
+		defer func() {
+			if removeErr := os.Remove(planFile); removeErr != nil && !os.IsNotExist(removeErr) {
+				slog.Warn("remove dry-run plan file failed", "path", planFile, "error", removeErr)
+			}
+		}()
+		dryRunValue = "1"
+		environment = append(environment, pathguard.EnvPlanFile+"="+planFile)
+	}
+	environment = append(environment, pathguard.EnvDryRun+"="+dryRunValue)
+	overwriteValue := "0"
+	if parsed.Overwrite {
+		overwriteValue = "1"
+	}
+	environment = append(environment, pathguard.EnvAllowOverwrite+"="+overwriteValue)
 	callContext, cancel := context.WithTimeout(ctx, s.timeout)
 	defer cancel()
 	result, err := s.runner.Run(callContext, runnerInput{
 		Args:           parsed.Args,
 		Dir:            workingDirectory,
+		Env:            environment,
 		MaxOutputBytes: s.maxOutputBytes,
 	})
 	response := toolResponse{
@@ -273,6 +351,14 @@ func (s *Server) executeParsed(ctx context.Context, parsed parsedArguments, work
 		TimedOut:        result.TimedOut,
 		StdoutTruncated: result.StdoutTruncated,
 		StderrTruncated: result.StderrTruncated,
+	}
+	if planFile != "" {
+		plannedChanges, planErr := pathguard.ReadPlanFile(planFile)
+		if planErr != nil {
+			response.Error = planErr.Error()
+			return response, true
+		}
+		response.PlannedChanges = plannedChanges
 	}
 	if err != nil {
 		response.Error = err.Error()
@@ -288,13 +374,14 @@ func (s *Server) executeParsed(ctx context.Context, parsed parsedArguments, work
 // newToolStep converts a single command response into a machine-readable step.
 func newToolStep(name string, response toolResponse) toolStep {
 	return toolStep{
-		Name:      name,
-		ExitCode:  response.ExitCode,
-		Stdout:    response.Stdout,
-		Stderr:    response.Stderr,
-		TimedOut:  response.TimedOut,
-		Error:     response.Error,
-		Artifacts: append([]string{}, response.Artifacts...),
+		Name:           name,
+		ExitCode:       response.ExitCode,
+		Stdout:         response.Stdout,
+		Stderr:         response.Stderr,
+		TimedOut:       response.TimedOut,
+		Error:          response.Error,
+		Artifacts:      append([]string{}, response.Artifacts...),
+		PlannedChanges: append([]pathguard.PlanEntry{}, response.PlannedChanges...),
 	}
 }
 

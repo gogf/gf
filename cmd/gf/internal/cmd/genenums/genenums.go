@@ -18,6 +18,7 @@ import (
 
 	"github.com/gogf/gf/cmd/gf/v2/internal/consts"
 	"github.com/gogf/gf/cmd/gf/v2/internal/utility/mlog"
+	"github.com/gogf/gf/cmd/gf/v2/internal/utility/pathguard"
 )
 
 type (
@@ -58,6 +59,9 @@ func (c CGenEnums) Enums(ctx context.Context, in CGenEnumsInput) (out *CGenEnums
 	// Convert output path to absolute before Chdir, so it remains correct after directory change.
 	// See: https://github.com/gogf/gf/issues/4387
 	outputPath := gfile.Abs(in.Path)
+	if err = pathguard.ValidatePath(outputPath); err != nil {
+		return
+	}
 
 	originPwd := gfile.Pwd()
 	defer gfile.Chdir(originPwd)
@@ -83,7 +87,7 @@ func (c CGenEnums) Enums(ctx context.Context, in CGenEnumsInput) (out *CGenEnums
 		"{EnumsJson}":   "`" + p.Export() + "`",
 	})
 	enumsContent = gstr.Trim(enumsContent)
-	if err = gfile.PutContents(outputPath, enumsContent); err != nil {
+	if err = pathguard.WriteFile(outputPath, enumsContent); err != nil {
 		return
 	}
 	mlog.Printf(`generated enums go file: %s`, outputPath)

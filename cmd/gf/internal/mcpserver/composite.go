@@ -15,8 +15,11 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/gogf/gf/cmd/gf/v2/internal/utility/pathguard"
 )
 
 const (
@@ -121,10 +124,14 @@ func buildCompositeTool(
 	}
 	argumentByName := make(map[string]toolArgument)
 	riskSet := make(map[commandRisk]struct{})
+	composite.MutationPlan = true
 	for _, step := range steps {
 		commandTool, ok := commands[step.Tool]
 		if !ok {
 			return compositeTool{}, fmt.Errorf(`composite tool "%s" references unknown command tool "%s"`, name, step.Tool)
+		}
+		if !commandTool.MutationPlan {
+			composite.MutationPlan = false
 		}
 		for _, risk := range commandTool.Risks {
 			riskSet[risk] = struct{}{}
@@ -194,7 +201,9 @@ func (s *Server) compositeHandler(composite compositeTool) sdkmcp.ToolHandler {
 		}
 		s.callMu.Lock()
 		defer s.callMu.Unlock()
+		started := time.Now()
 		response, isError := s.callComposite(ctx, composite, request.Params.Arguments)
+		s.logInvocation(composite.Name, started, response, isError)
 		return encodeToolResult(response, isError), nil
 	}
 }
@@ -244,6 +253,13 @@ func (s *Server) callComposite(ctx context.Context, composite compositeTool, raw
 				stepArguments[argumentName] = rawValue
 			}
 		}
+		if composite.MutationPlan {
+			for _, reservedName := range []string{dryRunArgument, overwriteArgument} {
+				if rawValue, exists := rawObject[reservedName]; exists {
+					stepArguments[reservedName] = rawValue
+				}
+			}
+		}
 		stepDirectory := baseDir
 		if step.WorkingDirectory != nil {
 			stepDirectory, err = step.WorkingDirectory(baseDir, rawObject)
@@ -287,14 +303,16 @@ func (s *Server) callComposite(ctx context.Context, composite compositeTool, raw
 			artifactSet[artifact] = struct{}{}
 		}
 		stepResult := toolStep{
-			Name:      strings.Join(commandTool.Command, " "),
-			ExitCode:  stepResponse.ExitCode,
-			Stdout:    stepResponse.Stdout,
-			Stderr:    stepResponse.Stderr,
-			TimedOut:  stepResponse.TimedOut,
-			Error:     stepResponse.Error,
-			Artifacts: artifacts,
+			Name:           strings.Join(commandTool.Command, " "),
+			ExitCode:       stepResponse.ExitCode,
+			Stdout:         stepResponse.Stdout,
+			Stderr:         stepResponse.Stderr,
+			TimedOut:       stepResponse.TimedOut,
+			Error:          stepResponse.Error,
+			Artifacts:      artifacts,
+			PlannedChanges: append([]pathguard.PlanEntry{}, stepResponse.PlannedChanges...),
 		}
+		response.PlannedChanges = append(response.PlannedChanges, stepResponse.PlannedChanges...)
 		response.Steps = append(response.Steps, stepResult)
 		if stepError {
 			if stepResult.Error == "" {

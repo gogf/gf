@@ -84,16 +84,18 @@ go install github.com/gogf/gf/cmd/gf/v2@v2.5.5 # 特定版本(应该 >= v2.5.5)
 
 ### 2.4 MCP 服务器
 
-`gf mcp`通过 stdio 启动本地 [MCP](https://modelcontextprotocol.io) 服务器。工具来自经过核对的命令白名单，参数结构从 CLI 命令树生成。首批开放`gf_version`、`gf_env`、`gf_gen_dao`和`gf_gen_enums`；交互式和长时运行命令不开放。
+`gf mcp`通过 stdio 启动本地 [MCP](https://modelcontextprotocol.io) 服务器。工具来自经过核对的命令白名单，参数结构从 CLI 命令树生成；交互式和长时运行命令不开放。工具会根据风险分类带上 MCP 注解，区分只读、修改项目文件和依赖外部服务。`gf_workflow_init_project`、`gf_workflow_sync_api`等复合工作流工具会按顺序调用经过校验的单命令步骤，并返回后续建议。
 
 ```shell
 gf mcp --root /path/to/your/project --timeout 2m
 ```
 
-- `--root`限制工具工作目录的范围，默认使用启动目录。
+- `--root`同时限制工具工作目录和生成输出文件的范围，默认使用启动目录。
 - `--timeout`限制单次工具调用的最长时间，默认`2m`。
 - 每个工具都支持可选的`cwd`参数，相对路径基于`--root`解析，越出根目录的路径会被拒绝。
-- 工具结果为 JSON 文本，包含`exitCode`、`stdout`、`stderr`、`timedOut`和可选的`error`。
+- 生成工具支持`dryRun`，只返回`plannedChanges`而不写文件；支持`overwrite`显式允许覆盖已有生成文件。写入前会拒绝越出`--root`的路径（包括符号链接逃逸）。直接使用`gf`命令行时保持原有覆盖行为。
+- 工具结果为 JSON 文本，包含`exitCode`、`stdout`、`stderr`、`timedOut`和可选的`error`；生成工具还会返回`artifacts`、`steps`以及可选的`plannedChanges`/`nextSteps`。
+- 设置`GF_MCP_LOG_LEVEL=info`（或`debug`）可在 stderr 输出结构化诊断日志，记录工具名称、耗时、退出码和错误；协议 stdout 不会写入日志。
 
 MCP 客户端配置示例`.mcp.json`：
 
@@ -108,7 +110,7 @@ MCP 客户端配置示例`.mcp.json`：
 }
 ```
 
-目录检查只约束命令在哪个目录执行。生成文件仍遵循项目自身配置，因此它不构成写入沙箱。一个进程服务一条 stdio 连接，工具调用需要串行执行。
+目录和输出检查只约束命令执行目录以及已知生成输出路径，不提供操作系统级隔离或跨平台沙箱；命令调用的外部工具（例如`protoc`）仍作为普通宿主机进程执行。如果后续发现命令层无法覆盖的输出路径，再评估引入更强隔离。一个进程服务一条 stdio 连接，工具调用需要串行执行。
 
 ### 2.5 完整帮助输出
 

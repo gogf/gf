@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"time"
 )
@@ -22,6 +23,7 @@ const commandWaitDelay = 2 * time.Second
 type runnerInput struct {
 	Args           []string // Args holds the complete command arguments, excluding the executable name.
 	Dir            string   // Dir is the resolved working directory for the process.
+	Env            []string // Env lists extra environment variables appended to the process environment.
 	MaxOutputBytes int      // MaxOutputBytes limits each captured output stream; zero means unlimited.
 }
 
@@ -49,6 +51,9 @@ type osCommandRunner struct {
 func (r *osCommandRunner) Run(ctx context.Context, input runnerInput) (runnerResult, error) {
 	command := exec.CommandContext(ctx, r.executable, input.Args...)
 	command.Dir = input.Dir
+	if len(input.Env) > 0 {
+		command.Env = append(os.Environ(), input.Env...)
+	}
 	command.Stdin = nil
 	command.WaitDelay = commandWaitDelay
 	stdout := newLimitedBuffer(input.MaxOutputBytes)

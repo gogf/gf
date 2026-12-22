@@ -18,6 +18,7 @@ import (
 
 	"github.com/gogf/gf/cmd/gf/v2/internal/consts"
 	"github.com/gogf/gf/cmd/gf/v2/internal/utility/mlog"
+	"github.com/gogf/gf/cmd/gf/v2/internal/utility/pathguard"
 )
 
 type apiSdkGenerator struct{}
@@ -65,7 +66,7 @@ func (c *apiSdkGenerator) doGenerateSdkPkgFile(sdkFolderPath string) (err error)
 	fileContent = gstr.TrimLeft(gstr.ReplaceByMap(consts.TemplateGenCtrlSdkPkgNew, g.MapStrStr{
 		"{PkgName}": pkgName,
 	}))
-	err = gfile.PutContents(pkgFilePath, fileContent)
+	err = pathguard.WriteFile(pkgFilePath, fileContent)
 	mlog.Printf(`generated: %s`, gfile.RealPath(pkgFilePath))
 	return
 }
@@ -129,7 +130,7 @@ func (c *apiSdkGenerator) doGenerateSdkIClient(
 		}
 	}
 	if isDirty {
-		err = gfile.PutContents(iClientFilePath, fileContent)
+		err = pathguard.WriteFile(iClientFilePath, fileContent)
 		if isExist {
 			mlog.Printf(`updated: %s`, gfile.RealPath(iClientFilePath))
 		} else {
@@ -184,7 +185,7 @@ func (c *apiSdkGenerator) doGenerateSdkImplementer(
 		}))
 		implementerFileContent += "\n"
 	}
-	err = gfile.PutContents(implementerFilePath, implementerFileContent)
+	err = pathguard.WriteFile(implementerFilePath, implementerFileContent)
 	mlog.Printf(`generated: %s`, gfile.RealPath(implementerFilePath))
 	return
 }

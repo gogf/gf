@@ -17,6 +17,7 @@ import (
 	"github.com/gogf/gf/v2/text/gstr"
 
 	"github.com/gogf/gf/cmd/gf/v2/internal/utility/mlog"
+	"github.com/gogf/gf/cmd/gf/v2/internal/utility/pathguard"
 )
 
 var (
@@ -44,6 +45,9 @@ func (c cFix) Index(ctx context.Context, in cFixInput) (out *cFixOutput, err err
 
 	if in.Path == "" {
 		in.Path = gfile.Pwd()
+	}
+	if err = pathguard.ValidatePath(in.Path); err != nil {
+		return nil, err
 	}
 	if in.Version == "" {
 		in.Version, err = c.autoDetectVersion(in)
