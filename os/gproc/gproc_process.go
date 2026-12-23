@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"runtime"
 	"strings"
+	"sync"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/propagation"
@@ -32,6 +33,7 @@ type Process struct {
 	exec.Cmd
 	Manager *Manager
 	PPid    int
+	waitMu  sync.Mutex // Held while waiting, so that Wait and Kill never compete for the exit status.
 }
 
 // NewProcess creates and returns a new Process.
@@ -127,6 +129,14 @@ func (p *Process) Run(ctx context.Context) error {
 	}
 }
 
+// Wait waits for the process to exit and releases any resources associated with it.
+// See exec.Cmd.Wait.
+func (p *Process) Wait() error {
+	p.waitMu.Lock()
+	defer p.waitMu.Unlock()
+	return p.Cmd.Wait()
+}
+
 // Pid retrieves and returns the PID for the process.
 func (p *Process) Pid() int {
 	if p.Process != nil {
@@ -150,8 +160,12 @@ func (p *Process) Release() error {
 	return p.Process.Release()
 }
 
-// Kill causes the Process to exit immediately.
+// Kill causes the Process to exit immediately and reaps it, so that it does not remain as
+// a zombie. If another goroutine is already blocked in Wait, the process is reaped there.
 func (p *Process) Kill() (err error) {
+	if p.Process == nil {
+		return gerror.NewCode(gcode.CodeInvalidOperation, "kill process failed: process not started")
+	}
 	err = p.Process.Kill()
 	if err != nil {
 		err = gerror.Wrapf(err, `kill process failed for pid "%d"`, p.Process.Pid)
@@ -160,14 +174,18 @@ func (p *Process) Kill() (err error) {
 	if p.Manager != nil {
 		p.Manager.processes.Remove(p.Pid())
 	}
-	if runtime.GOOS != "windows" {
-		if err = p.Process.Release(); err != nil {
-			intlog.Errorf(context.TODO(), `%+v`, err)
-		}
+	if !p.waitMu.TryLock() {
+		return nil
 	}
-	// It ignores this error, just log it.
-	_, err = p.Process.Wait()
-	intlog.Errorf(context.TODO(), `%+v`, err)
+	defer p.waitMu.Unlock()
+	// It must not call Release before Wait: waiting for a released process fails immediately
+	// without reaping it. It does not call Cmd.Wait either, which also waits for the output
+	// pipes, and these might be kept open by descendants of the process.
+	if _, err = p.Process.Wait(); err != nil {
+		// It ignores this error, just log it. The process might not be a child of current one.
+		intlog.Errorf(context.TODO(), `%+v`, err)
+		_ = p.Process.Release()
+	}
 	return nil
 }
 

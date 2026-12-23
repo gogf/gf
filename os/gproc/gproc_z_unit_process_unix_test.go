@@ -1,0 +1,121 @@
+// Copyright GoFrame Author(https://goframe.org). All Rights Reserved.
+//
+// This Source Code Form is subject to the terms of the MIT License.
+// If a copy of the MIT was not distributed with this file,
+// You can obtain one at https://github.com/gogf/gf.
+
+//go:build !windows
+
+package gproc_test
+
+import (
+	"bytes"
+	"errors"
+	"os/exec"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/gogf/gf/v2/os/gctx"
+	"github.com/gogf/gf/v2/os/gproc"
+	"github.com/gogf/gf/v2/test/gtest"
+)
+
+// assertReaped asserts that the child process `pid` has already been reaped. The kernel
+// reports ECHILD only for a child that no longer exists, a zombie is still waitable.
+func assertReaped(t *gtest.T, pid int) {
+	_, err := syscall.Wait4(pid, nil, syscall.WNOHANG, nil)
+	t.Assert(errors.Is(err, syscall.ECHILD), true)
+}
+
+func Test_Process_Kill_ReapsProcess(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		p := gproc.NewProcessCmd("sleep 60")
+		pid, err := p.Start(gctx.New())
+		t.AssertNil(err)
+		t.AssertNil(p.Kill())
+		assertReaped(t, pid)
+	})
+}
+
+// A process that has exited on its own is a zombie until it is reaped.
+func Test_Process_Kill_ReapsExitedProcess(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		p := gproc.NewProcessCmd("exit 1")
+		pid, err := p.Start(gctx.New())
+		t.AssertNil(err)
+		// Let the process exit.
+		time.Sleep(200 * time.Millisecond)
+		t.AssertNil(p.Kill())
+		assertReaped(t, pid)
+	})
+}
+
+func Test_Process_Kill_NotStarted(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		t.AssertNE(gproc.NewProcessCmd("sleep 60").Kill(), nil)
+	})
+}
+
+// The exit status belongs to the goroutine that is already waiting for the process,
+// Kill must not take it away.
+func Test_Process_Kill_KeepsExitStatusForWaiter(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		for i := 0; i < 50; i++ {
+			p := gproc.NewProcessCmd("sleep 60")
+			pid, err := p.Start(gctx.New())
+			t.AssertNil(err)
+
+			done := make(chan error, 1)
+			go func() { done <- p.Wait() }()
+			// Let the goroutine block in Wait.
+			time.Sleep(5 * time.Millisecond)
+			t.AssertNil(p.Kill())
+
+			var exitErr *exec.ExitError
+			t.Assert(errors.As(<-done, &exitErr), true)
+			t.Assert(exitErr.Sys().(syscall.WaitStatus).Signal(), syscall.SIGKILL)
+			assertReaped(t, pid)
+		}
+	})
+}
+
+// A grandchild that inherited the output pipe outlives the killed process. Kill waits for
+// the process only, not for the pipe to be closed.
+func Test_Process_Kill_IgnoresInheritedPipe(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		p := gproc.NewProcessCmd("sleep 5 & wait")
+		p.Stdout = &bytes.Buffer{}
+		pid, err := p.Start(gctx.New())
+		t.AssertNil(err)
+		// Let the shell start the grandchild.
+		time.Sleep(200 * time.Millisecond)
+
+		start := time.Now()
+		t.AssertNil(p.Kill())
+		t.AssertLT(time.Since(start), 3*time.Second)
+		assertReaped(t, pid)
+	})
+}
+
+func Test_Manager_KillAll_ReapsProcesses(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		var (
+			manager = gproc.NewManager()
+			pids    []int
+		)
+		for i := 0; i < 3; i++ {
+			p := gproc.NewProcessCmd("sleep 60")
+			p.Manager = manager
+			pid, err := p.Start(gctx.New())
+			t.AssertNil(err)
+			pids = append(pids, pid)
+		}
+		t.Assert(manager.Size(), 3)
+		t.AssertNil(manager.KillAll())
+		t.Assert(manager.Size(), 0)
+		for _, pid := range pids {
+			assertReaped(t, pid)
+		}
+	})
+}
