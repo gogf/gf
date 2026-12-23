@@ -151,10 +151,11 @@ func TestRunTools_ContractsAndAnnotations(t *testing.T) {
 		statusTool := server.runTools[runStatusTool]
 		statusAnnotations := statusTool.annotations()
 		t.Assert(statusAnnotations.ReadOnlyHint, true)
-		t.Assert(statusAnnotations.DestructiveHint, nil)
+		t.Assert(statusAnnotations.DestructiveHint != nil && !*statusAnnotations.DestructiveHint, true)
 
 		logsAnnotations := server.runTools[runLogsTool].annotations()
 		t.Assert(logsAnnotations.ReadOnlyHint, true)
+		t.Assert(logsAnnotations.DestructiveHint != nil && !*logsAnnotations.DestructiveHint, true)
 
 		stopAnnotations := server.runTools[runStopTool].annotations()
 		t.Assert(stopAnnotations.DestructiveHint != nil && *stopAnnotations.DestructiveHint, true)

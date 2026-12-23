@@ -55,6 +55,9 @@ type ControlServer struct {
 }
 
 // StartControl starts a loopback control server and publishes its discovery file.
+// The endpoint authenticates loopback requests with a random bearer token and the
+// workspace root, but it is not a security boundary against other processes
+// running as the same OS user; stale discovery files may remain after a crash.
 func StartControl(options ControlOptions) (*ControlServer, error) {
 	if options.Manager == nil {
 		return nil, fmt.Errorf("run manager is required")

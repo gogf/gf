@@ -293,9 +293,25 @@ func (s *Server) callComposite(ctx context.Context, composite compositeTool, raw
 			response.Error = marshalErr.Error()
 			return response, true
 		}
-		before := takeWorkspaceSnapshot(s.workspace.root)
+		before, snapshotErr := takeWorkspaceSnapshot(s.workspace.root)
+		if snapshotErr != nil {
+			response.ExitCode = -1
+			response.Error = fmt.Sprintf(`snapshot workspace before step "%s": %v`, strings.Join(commandTool.Command, " "), snapshotErr)
+			return response, true
+		}
 		stepResponse, stepError := s.executeTool(ctx, commandTool, stepRawArguments, false)
-		after := takeWorkspaceSnapshot(s.workspace.root)
+		after, snapshotErr := takeWorkspaceSnapshot(s.workspace.root)
+		if snapshotErr != nil {
+			stepName := strings.Join(commandTool.Command, " ")
+			response.Steps = append(response.Steps, toolStep{
+				Name:     stepName,
+				ExitCode: -1,
+				Error:    snapshotErr.Error(),
+			})
+			response.ExitCode = -1
+			response.Error = fmt.Sprintf(`snapshot workspace after step "%s": %v`, stepName, snapshotErr)
+			return response, true
+		}
 		artifacts, truncated := changedPaths(before, after)
 		artifacts = normalizeArtifactPaths(artifacts)
 		response.ArtifactsTruncated = response.ArtifactsTruncated || truncated

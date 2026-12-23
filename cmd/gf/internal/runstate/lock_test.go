@@ -7,8 +7,11 @@
 package runstate
 
 import (
+	"fmt"
 	"os"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/gogf/gf/v2/test/gtest"
@@ -65,6 +68,81 @@ func TestLock_StaleAndMalformed(t *testing.T) {
 		_, err = os.Stat(path)
 		t.AssertNil(err)
 		t.AssertNil(os.Remove(path))
+	})
+}
+
+func TestLock_ConcurrentAcquirePublishesAtomically(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		isolateTempDir(t)
+		root := t.TempDir()
+		const contenders = 16
+		var (
+			wg        sync.WaitGroup
+			lockMu    sync.Mutex
+			start     = make(chan struct{})
+			successes atomic.Int32
+			locks     []*Lock
+			errs      = make(chan error, contenders)
+		)
+		for index := 0; index < contenders; index++ {
+			wg.Add(1)
+			go func(sessionIndex int) {
+				defer wg.Done()
+				<-start
+				lock, err := AcquireLock(root, fmt.Sprintf("session-%d", sessionIndex))
+				if err != nil {
+					errs <- err
+					return
+				}
+				successes.Add(1)
+				lockMu.Lock()
+				locks = append(locks, lock)
+				lockMu.Unlock()
+			}(index)
+		}
+		close(start)
+		wg.Wait()
+		close(errs)
+		t.Assert(successes.Load(), int32(1))
+		for err := range errs {
+			t.AssertNE(err, nil)
+		}
+		t.Assert(len(locks), 1)
+		pid, session, err := readLockOwner(LockPath(root))
+		t.AssertNil(err)
+		t.Assert(pid, os.Getpid())
+		t.AssertNE(session, "")
+		t.AssertNil(locks[0].Release())
+	})
+}
+
+func TestRemoveStaleLockMatchesOwner(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		dir := t.TempDir()
+
+		missing := dir + "/missing.lock"
+		removed, err := removeStaleLock(missing, 0, "")
+		t.AssertNil(err)
+		t.Assert(removed, false)
+
+		malformed := dir + "/malformed.lock"
+		t.AssertNil(os.WriteFile(malformed, []byte("malformed\n"), 0o600))
+		removed, err = removeStaleLock(malformed, 1234, "session")
+		t.AssertNil(err)
+		t.Assert(removed, false)
+
+		removed, err = removeStaleLock(malformed, 0, "")
+		t.AssertNil(err)
+		t.Assert(removed, true)
+
+		owned := dir + "/owned.lock"
+		t.AssertNil(os.WriteFile(owned, []byte("1234\nsession\n"), 0o600))
+		removed, err = removeStaleLock(owned, 1234, "other-session")
+		t.AssertNil(err)
+		t.Assert(removed, false)
+		removed, err = removeStaleLock(owned, 1234, "session")
+		t.AssertNil(err)
+		t.Assert(removed, true)
 	})
 }
 

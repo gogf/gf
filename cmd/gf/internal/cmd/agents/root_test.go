@@ -43,6 +43,32 @@ func TestDiscoverProjectRootFromRequiresBothResources(t *testing.T) {
 	}
 }
 
+func TestDiscoverProjectRootWithinBoundary(t *testing.T) {
+	outer := t.TempDir()
+	inner := filepath.Join(outer, "app")
+	if err := os.MkdirAll(inner, 0o755); err != nil {
+		t.Fatalf("mkdir inner: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(outer, ".agents"), 0o755); err != nil {
+		t.Fatalf("mkdir .agents: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(outer, "AGENTS.md"), []byte("# rules\n"), 0o644); err != nil {
+		t.Fatalf("write AGENTS.md: %v", err)
+	}
+	got, found, err := DiscoverProjectRootWithin(inner, outer)
+	if err != nil {
+		t.Fatalf("DiscoverProjectRootWithin: %v", err)
+	}
+	if !found || filepath.Clean(got) != filepath.Clean(outer) {
+		t.Fatalf("root got=%q found=%v want=%q", got, found, outer)
+	}
+	if _, restricted, err := DiscoverProjectRootWithin(inner, inner); err != nil {
+		t.Fatalf("DiscoverProjectRootWithin restricted: %v", err)
+	} else if restricted {
+		t.Fatalf("expected discovery to stop at the configured boundary")
+	}
+}
+
 func TestDiscoverProjectRootUsesWorkingDirectory(t *testing.T) {
 	root := t.TempDir()
 	nested := filepath.Join(root, "app")

@@ -67,7 +67,7 @@ func TestComposite_InitProjectWorkflow(t *testing.T) {
 
 		response, isError = server.callComposite(context.Background(), composite, json.RawMessage(`{"NAME":"../outside"}`))
 		t.Assert(isError, true)
-		t.Assert(strings.Contains(response.Error, "outside the allowed root"), true)
+		t.Assert(strings.Contains(response.Error, `".." path segments`), true)
 	})
 }
 
@@ -125,11 +125,13 @@ func TestWorkspaceSnapshot_Artifacts(t *testing.T) {
 		t.AssertNil(os.WriteFile(filepath.Join(root, ".git", "HEAD"), []byte("ref: main"), 0o644))
 		t.AssertNil(os.WriteFile(filepath.Join(root, "existing.go"), []byte("old"), 0o644))
 
-		before := takeWorkspaceSnapshot(root)
+		before, err := takeWorkspaceSnapshot(root)
+		t.AssertNil(err)
 		t.AssertNil(os.WriteFile(filepath.Join(root, "created.go"), []byte("new"), 0o644))
 		t.AssertNil(os.WriteFile(filepath.Join(root, "existing.go"), []byte("changed-content"), 0o644))
 		t.AssertNil(os.WriteFile(filepath.Join(root, ".git", "index"), []byte("x"), 0o644))
-		after := takeWorkspaceSnapshot(root)
+		after, err := takeWorkspaceSnapshot(root)
+		t.AssertNil(err)
 		changed, truncated := changedPaths(before, after)
 		t.Assert(truncated, false)
 		t.Assert(changed, []string{"created.go", "existing.go"})
@@ -137,5 +139,25 @@ func TestWorkspaceSnapshot_Artifacts(t *testing.T) {
 		truncatedBefore := workspaceSnapshot{files: map[string]fileSignature{}, truncated: true}
 		_, truncated = changedPaths(truncatedBefore, after)
 		t.Assert(truncated, true)
+	})
+}
+
+func TestWorkspaceSnapshot_ReturnsWalkErrors(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		missingRoot := filepath.Join(t.TempDir(), "missing")
+		_, err := takeWorkspaceSnapshot(missingRoot)
+		t.AssertNE(err, nil)
+
+		actionRan := false
+		response, isError, artifacts, truncated := captureArtifacts(missingRoot, func() (toolResponse, bool) {
+			actionRan = true
+			return toolResponse{ExitCode: 0}, false
+		})
+		t.Assert(isError, true)
+		t.Assert(actionRan, false)
+		t.Assert(response.ExitCode, -1)
+		t.Assert(strings.Contains(response.Error, "snapshot workspace before tool call"), true)
+		t.Assert(artifacts, nil)
+		t.Assert(truncated, false)
 	})
 }

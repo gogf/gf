@@ -8,6 +8,7 @@ package mcpserver
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -152,6 +153,127 @@ func TestBuildCommandArguments_FixedArgs(t *testing.T) {
 		invalid.FixedArgs = map[string]any{"path": 1}
 		_, err = buildCommandArguments(invalid, json.RawMessage(`{}`))
 		t.AssertNE(err, nil)
+	})
+}
+
+func TestBuildCommandArguments_StringValidationAndBounds(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		dao := testDaoTool(t, "path")
+		cases := []struct {
+			raw       string
+			errorPart string
+		}{
+			{`{"path":"-flag"}`, `must not start with "-"`},
+			{`{"path":"../outside"}`, `".." path segments`},
+			{`{"path":"a/../b"}`, `".." path segments`},
+			{`{"path":"a\u0000b"}`, "NUL bytes"},
+			{`{"path":""}`, "must not be empty"},
+		}
+		for _, item := range cases {
+			_, err := buildCommandArguments(dao, json.RawMessage(item.raw))
+			t.AssertNE(err, nil)
+			t.Assert(strings.Contains(err.Error(), item.errorPart), true)
+		}
+
+		// Positional values starting with '-' would be parsed as flags by gcmd.
+		dao = testDaoTool(t)
+		_, err := buildCommandArguments(dao, json.RawMessage(`{"path":"out","target":"-config"}`))
+		t.AssertNE(err, nil)
+		t.Assert(strings.Contains(err.Error(), `argument "target" must not start with "-"`), true)
+		_, err = buildCommandArguments(dao, json.RawMessage(`{"target":""}`))
+		t.AssertNE(err, nil)
+		t.Assert(strings.Contains(err.Error(), "must not be empty"), true)
+
+		// Optional empty string options are omitted instead of producing an unparseable -name= flag.
+		parsed, err := buildCommandArguments(dao, json.RawMessage(`{"path":"","items":""}`))
+		t.AssertNil(err)
+		t.Assert(parsed.Args, []string{"gen", "dao"})
+
+		// Flag-like values remain available for arguments that intentionally forward flags.
+		flagTool := tool{
+			Command: []string{"build"},
+			Arguments: []toolArgument{
+				{Name: "extra", Type: gcmd.ArgumentTypeString, AllowLeadingDash: true},
+			},
+		}
+		parsed, err = buildCommandArguments(flagTool, json.RawMessage(`{"extra":"-mod=vendor"}`))
+		t.AssertNil(err)
+		t.Assert(parsed.Args, []string{"build", "-extra=-mod=vendor"})
+
+		// Individual and total argument lengths are bounded.
+		tooLong := strings.Repeat("a", maxToolArgumentValueLength+1)
+		rawTooLong, marshalErr := json.Marshal(map[string]string{"path": tooLong})
+		t.AssertNil(marshalErr)
+		_, err = buildCommandArguments(dao, rawTooLong)
+		t.AssertNE(err, nil)
+		t.Assert(strings.Contains(err.Error(), "maximum length"), true)
+
+		lengthTool := tool{
+			Command: []string{"gen", "dao"},
+			Arguments: []toolArgument{
+				{Name: "a", Type: gcmd.ArgumentTypeString},
+				{Name: "b", Type: gcmd.ArgumentTypeString},
+				{Name: "c", Type: gcmd.ArgumentTypeString},
+				{Name: "d", Type: gcmd.ArgumentTypeString},
+				{Name: "e", Type: gcmd.ArgumentTypeString},
+			},
+		}
+		chunk := strings.Repeat("b", maxToolArgumentValueLength)
+		rawTotal, marshalErr := json.Marshal(map[string]string{
+			"a": chunk, "b": chunk, "c": chunk, "d": chunk, "e": chunk,
+		})
+		t.AssertNil(marshalErr)
+		_, err = buildCommandArguments(lengthTool, rawTotal)
+		t.AssertNE(err, nil)
+		t.Assert(strings.Contains(err.Error(), "total argument length"), true)
+
+		// Argument counts are bounded.
+		fields := make([]string, 0, maxToolArgumentCount+1)
+		for index := 0; index <= maxToolArgumentCount; index++ {
+			fields = append(fields, fmt.Sprintf(`"k%d":"x"`, index))
+		}
+		_, err = buildCommandArguments(dao, json.RawMessage("{"+strings.Join(fields, ",")+"}"))
+		t.AssertNE(err, nil)
+		t.Assert(strings.Contains(err.Error(), "too many arguments"), true)
+	})
+}
+
+func FuzzBuildCommandArguments(f *testing.F) {
+	seeds := []string{
+		`{"path":"internal","target":"serve"}`,
+		`{"path":"../outside"}`,
+		`{"path":"-flag"}`,
+		`{"target":"-x"}`,
+		`{"path":"a\u0000b"}`,
+		`not-json`,
+		`[]`,
+	}
+	for _, seed := range seeds {
+		f.Add([]byte(seed))
+	}
+	definition := tool{
+		Command: []string{"gen", "dao"},
+		Arguments: []toolArgument{
+			{Name: "path", Type: gcmd.ArgumentTypeString},
+			{Name: "target", Type: gcmd.ArgumentTypeString, IsArg: true},
+			{Name: "extra", Type: gcmd.ArgumentTypeString, AllowLeadingDash: true},
+		},
+	}
+	f.Fuzz(func(t *testing.T, raw []byte) {
+		parsed, err := buildCommandArguments(definition, json.RawMessage(raw))
+		if err != nil {
+			return
+		}
+		for _, argument := range parsed.Args {
+			if strings.ContainsRune(argument, '\x00') {
+				t.Fatalf("decoded argument contains NUL byte: %q", argument)
+			}
+		}
+		for _, argument := range parsed.Args[2:] {
+			if argument == ".." || strings.HasPrefix(argument, "../") || strings.Contains(argument, "/../") {
+				t.Fatalf("decoded argument contains traversal segment: %q", argument)
+			}
+		}
 	})
 }
 

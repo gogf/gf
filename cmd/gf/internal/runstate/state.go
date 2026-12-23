@@ -189,6 +189,21 @@ func (m *Manager) CompleteBuild(result BuildResult) {
 	m.status.UpdatedAt = time.Now()
 }
 
+// RestoreProcessAfterBuildFailure keeps an existing application process visible
+// in status after a failed rebuild while preserving the build failure details.
+func (m *Manager) RestoreProcessAfterBuildFailure(pid, port int) {
+	if pid <= 0 {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.status.PID = pid
+	m.status.Port = port
+	m.status.Phase = PhaseRunning
+	m.status.LastError = "build failed"
+	m.status.UpdatedAt = time.Now()
+}
+
 // MarkProcessStarted records a newly started application process.
 func (m *Manager) MarkProcessStarted(pid, port int) {
 	m.mu.Lock()

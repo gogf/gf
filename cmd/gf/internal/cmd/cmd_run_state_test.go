@@ -88,6 +88,20 @@ func (p *fakeRunProcess) finish(code int, err error) {
 	})
 }
 
+// callbackRunProcess invokes a hook when Terminate is called.
+type callbackRunProcess struct {
+	*fakeRunProcess
+	onTerminate func()
+}
+
+// Terminate records the hook before delegating to the fake process.
+func (p *callbackRunProcess) Terminate(ctx context.Context, grace time.Duration) error {
+	if p.onTerminate != nil {
+		p.onTerminate()
+	}
+	return p.fakeRunProcess.Terminate(ctx, grace)
+}
+
 // wasTerminated reports whether Terminate was called.
 func (p *fakeRunProcess) wasTerminated() bool {
 	p.mu.Lock()
@@ -214,6 +228,45 @@ func TestRunApp_BuildFailure(t *testing.T) {
 	})
 }
 
+func TestRunApp_BuildFailureKeepsPreviousProcess(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		root := t.TempDir()
+		manager := runstate.NewManager(root)
+		app := &cRunApp{
+			File:          "main.go",
+			WorkspaceRoot: root,
+			State:         manager,
+		}
+		app.buildFunc = func(_ context.Context, _ string) (runstate.BuildResult, error) {
+			return runstate.BuildResult{Success: true, ExitCode: 0}, nil
+		}
+		var proc *fakeRunProcess
+		app.startFunc = func(_ context.Context, _ string, _ []string, _ runstate.ProcessCallbacks) (runProcess, error) {
+			proc = newFakeRunProcess(42)
+			return proc, nil
+		}
+		outputPath := filepath.Join(root, "app")
+		app.Rebuild(context.Background(), outputPath)
+		t.Assert(manager.Status().PID, 42)
+
+		app.buildFunc = func(_ context.Context, _ string) (runstate.BuildResult, error) {
+			return runstate.BuildResult{
+				Success:  false,
+				ExitCode: 1,
+				Output:   "main.go:1:1: syntax error\n",
+			}, errors.New("exit status 1")
+		}
+		app.Rebuild(context.Background(), outputPath)
+		status := manager.Status()
+		t.Assert(proc.wasTerminated(), false)
+		t.Assert(status.Phase, runstate.PhaseRunning)
+		t.Assert(status.PID, 42)
+		t.Assert(status.LastError, "build failed")
+		t.Assert(status.Build.Success, false)
+		t.Assert(len(status.Build.Errors), 1)
+	})
+}
+
 func TestRunApp_StartFailure(t *testing.T) {
 	gtest.C(t, func(t *gtest.T) {
 		root := t.TempDir()
@@ -233,6 +286,35 @@ func TestRunApp_StartFailure(t *testing.T) {
 		status := manager.Status()
 		t.Assert(status.Phase, runstate.PhaseCrashed)
 		t.Assert(strings.Contains(status.LastError, "start failed"), true)
+	})
+}
+
+func TestRunApp_StopTerminatesBeforeCancel(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		root := t.TempDir()
+		manager := runstate.NewManager(root)
+		app := &cRunApp{
+			File:          "main.go",
+			WorkspaceRoot: root,
+			State:         manager,
+			stopCh:        make(chan struct{}),
+		}
+		canceled := false
+		app.cancel = func() {
+			canceled = true
+		}
+		proc := newFakeRunProcess(7)
+		terminatedBeforeCancel := false
+		app.process = &callbackRunProcess{
+			fakeRunProcess: proc,
+			onTerminate: func() {
+				terminatedBeforeCancel = !canceled
+			},
+		}
+		app.Stop(context.Background())
+		t.Assert(terminatedBeforeCancel, true)
+		t.Assert(canceled, true)
+		t.Assert(manager.Status().Phase, runstate.PhaseStopped)
 	})
 }
 

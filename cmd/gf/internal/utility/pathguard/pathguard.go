@@ -12,6 +12,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -97,7 +98,31 @@ func WriteFile(path, content string) error {
 }
 
 // WriteBytes writes bytes with boundary, overwrite and dry-run safeguards.
-func WriteBytes(path string, content []byte) error {
+// When a root boundary is configured, mutations are performed through os.Root
+// so each path component is resolved relative to the already opened root
+// descriptor, closing the TOCTOU window between validation and write.
+func WriteBytes(path string, content []byte) (err error) {
+	rootPath := AllowedRoot()
+	if rootPath == "" {
+		return writeBytesUnrestricted(path, content)
+	}
+	if err = ValidatePath(path); err != nil {
+		return err
+	}
+	root, relative, openErr := openRootForPath(rootPath, path)
+	if openErr != nil {
+		return openErr
+	}
+	defer func() {
+		if closeErr := root.Close(); closeErr != nil && err == nil {
+			err = fmt.Errorf("close allowed root %q: %w", rootPath, closeErr)
+		}
+	}()
+	return writeBytesInRoot(root, path, relative, content)
+}
+
+// writeBytesUnrestricted writes bytes when no root boundary is configured.
+func writeBytesUnrestricted(path string, content []byte) error {
 	if err := ValidatePath(path); err != nil {
 		return err
 	}
@@ -126,8 +151,72 @@ func WriteBytes(path string, content []byte) error {
 	return RecordPlan(path, action)
 }
 
+// writeBytesInRoot writes bytes through an opened root descriptor.
+func writeBytesInRoot(root *os.Root, path, relative string, content []byte) error {
+	action, exists, err := planActionInRoot(root, path, relative)
+	if err != nil {
+		return err
+	}
+	if exists {
+		existingContent, readErr := root.ReadFile(relative)
+		if readErr != nil {
+			return fmt.Errorf("read existing output file %q: %w", path, readErr)
+		}
+		if string(content) == string(existingContent) {
+			return nil
+		}
+	}
+	if err := allowMutation(path, exists); err != nil {
+		return err
+	}
+	if DryRunActive() {
+		return RecordPlan(path, action)
+	}
+	if err := writeRootFile(root, path, relative, content, false); err != nil {
+		return err
+	}
+	return RecordPlan(path, action)
+}
+
 // WriteFileAppend appends content with boundary and dry-run safeguards.
-func WriteFileAppend(path, content string) error {
+// When a root boundary is configured, the write goes through os.Root so a
+// symlink swap cannot redirect the append outside the allowed root.
+func WriteFileAppend(path, content string) (err error) {
+	rootPath := AllowedRoot()
+	if rootPath == "" {
+		return writeFileAppendUnrestricted(path, content)
+	}
+	if err = ValidatePath(path); err != nil {
+		return err
+	}
+	root, relative, openErr := openRootForPath(rootPath, path)
+	if openErr != nil {
+		return openErr
+	}
+	defer func() {
+		if closeErr := root.Close(); closeErr != nil && err == nil {
+			err = fmt.Errorf("close allowed root %q: %w", rootPath, closeErr)
+		}
+	}()
+	exists, statErr := rootPathExists(root, path, relative)
+	if statErr != nil {
+		return statErr
+	}
+	action := ActionCreate
+	if exists {
+		action = ActionAppend
+	}
+	if DryRunActive() {
+		return RecordPlan(path, action)
+	}
+	if err = writeRootFile(root, path, relative, []byte(content), true); err != nil {
+		return err
+	}
+	return RecordPlan(path, action)
+}
+
+// writeFileAppendUnrestricted appends content when no root boundary is configured.
+func writeFileAppendUnrestricted(path, content string) error {
 	if err := ValidatePath(path); err != nil {
 		return err
 	}
@@ -150,7 +239,43 @@ func WriteFileAppend(path, content string) error {
 }
 
 // RemoveFile deletes a file with boundary and dry-run safeguards.
-func RemoveFile(path string) error {
+// When a root boundary is configured, removal is rooted in os.Root to prevent
+// a replaced path component from deleting files outside the allowed root.
+func RemoveFile(path string) (err error) {
+	rootPath := AllowedRoot()
+	if rootPath == "" {
+		return removeFileUnrestricted(path)
+	}
+	if err = ValidatePath(path); err != nil {
+		return err
+	}
+	root, relative, openErr := openRootForPath(rootPath, path)
+	if openErr != nil {
+		return openErr
+	}
+	defer func() {
+		if closeErr := root.Close(); closeErr != nil && err == nil {
+			err = fmt.Errorf("close allowed root %q: %w", rootPath, closeErr)
+		}
+	}()
+	exists, statErr := rootPathExists(root, path, relative)
+	if statErr != nil {
+		return statErr
+	}
+	if !exists {
+		return nil
+	}
+	if DryRunActive() {
+		return RecordPlan(path, ActionDelete)
+	}
+	if err = root.Remove(relative); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("remove output file %q: %w", path, err)
+	}
+	return RecordPlan(path, ActionDelete)
+}
+
+// removeFileUnrestricted deletes a file when no root boundary is configured.
+func removeFileUnrestricted(path string) error {
 	if err := ValidatePath(path); err != nil {
 		return err
 	}
@@ -164,6 +289,83 @@ func RemoveFile(path string) error {
 		return err
 	}
 	return RecordPlan(path, ActionDelete)
+}
+
+// openRootForPath opens the allowed root and computes the root-relative path.
+func openRootForPath(rootPath, path string) (*os.Root, string, error) {
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return nil, "", fmt.Errorf("resolve output path %q: %w", path, err)
+	}
+	if !withinRoot(rootPath, absolute) {
+		return nil, "", fmt.Errorf("output path %q is outside the allowed root %q", path, rootPath)
+	}
+	relative, err := filepath.Rel(rootPath, absolute)
+	if err != nil {
+		return nil, "", fmt.Errorf("resolve output path %q: %w", path, err)
+	}
+	root, err := os.OpenRoot(rootPath)
+	if err != nil {
+		return nil, "", fmt.Errorf("open allowed root %q: %w", rootPath, err)
+	}
+	return root, relative, nil
+}
+
+// planActionInRoot determines the planned action for a rooted file write.
+func planActionInRoot(root *os.Root, path, relative string) (string, bool, error) {
+	info, err := root.Stat(relative)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return ActionCreate, false, nil
+		}
+		return "", false, fmt.Errorf("inspect output file %q: %w", path, err)
+	}
+	if info.IsDir() {
+		return "", false, fmt.Errorf("output path %q is a directory", path)
+	}
+	return ActionOverwrite, true, nil
+}
+
+// rootPathExists reports whether a rooted path exists and rejects directories for appends.
+func rootPathExists(root *os.Root, path, relative string) (bool, error) {
+	info, err := root.Stat(relative)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return false, fmt.Errorf("inspect output file %q: %w", path, err)
+	}
+	if info.IsDir() {
+		return false, fmt.Errorf("output path %q is a directory", path)
+	}
+	return true, nil
+}
+
+// writeRootFile creates parent directories and writes content through os.Root.
+func writeRootFile(root *os.Root, path, relative string, content []byte, appendMode bool) error {
+	parent := filepath.Dir(relative)
+	if parent != "." && parent != "" {
+		if err := root.MkdirAll(parent, 0o755); err != nil {
+			return fmt.Errorf("create output directory for %q: %w", path, err)
+		}
+	}
+	flags := os.O_WRONLY | os.O_CREATE | os.O_TRUNC
+	if appendMode {
+		flags = os.O_WRONLY | os.O_CREATE | os.O_APPEND
+	}
+	file, err := root.OpenFile(relative, flags, 0o666)
+	if err != nil {
+		return fmt.Errorf("open output file %q: %w", path, err)
+	}
+	written, writeErr := file.Write(content)
+	if writeErr == nil && written < len(content) {
+		writeErr = io.ErrShortWrite
+	}
+	closeErr := file.Close()
+	if writeErr != nil || closeErr != nil {
+		return fmt.Errorf("write output file %q: %v (close: %v)", path, writeErr, closeErr)
+	}
+	return nil
 }
 
 // RecordPlan appends one entry to the configured plan file.

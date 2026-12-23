@@ -12,8 +12,18 @@ import (
 	"fmt"
 	"sort"
 	"strconv"
+	"strings"
 
 	"github.com/gogf/gf/v2/os/gcmd"
+)
+
+const (
+	// maxToolArgumentCount bounds the number of JSON fields accepted in one tool call.
+	maxToolArgumentCount = 64
+	// maxToolArgumentValueLength bounds one decoded string argument in bytes.
+	maxToolArgumentValueLength = 16 * 1024
+	// maxToolTotalArgumentLength bounds the combined decoded argument text in bytes.
+	maxToolTotalArgumentLength = 64 * 1024
 )
 
 // parsedArguments holds the validated command line produced from tool arguments.
@@ -35,6 +45,9 @@ func buildCommandArguments(t tool, rawArguments json.RawMessage) (parsedArgument
 	rawObject, err := decodeArgumentObject(rawArguments)
 	if err != nil {
 		return parsedArguments{}, err
+	}
+	if len(rawObject) > maxToolArgumentCount {
+		return parsedArguments{}, fmt.Errorf("too many arguments: got %d, limit is %d", len(rawObject), maxToolArgumentCount)
 	}
 	argumentByName := make(map[string]toolArgument, len(t.Arguments))
 	for _, argument := range t.Arguments {
@@ -69,6 +82,10 @@ func buildCommandArguments(t tool, rawArguments json.RawMessage) (parsedArgument
 			return parsedArguments{}, fmt.Errorf("argument %q must be a string", workingDirectoryArgument)
 		}
 	}
+	totalLength := len(parsed.WorkingDirectory)
+	if totalLength > maxToolTotalArgumentLength {
+		return parsedArguments{}, fmt.Errorf("argument %q exceeds the maximum argument length", workingDirectoryArgument)
+	}
 
 	flags := make([]string, 0, len(t.Arguments))
 	positional := make([]string, 0)
@@ -84,8 +101,17 @@ func buildCommandArguments(t tool, rawArguments json.RawMessage) (parsedArgument
 		if decodeErr != nil {
 			return parsedArguments{}, decodeErr
 		}
+		if argument.Type == gcmd.ArgumentTypeString || argument.Type == "" {
+			if valueErr := validateStringArgumentValue(argument, decoded.Text); valueErr != nil {
+				return parsedArguments{}, valueErr
+			}
+		}
 		if argument.IsArg {
+			if decoded.Text == "" {
+				return parsedArguments{}, fmt.Errorf("argument %q must not be empty", argument.Name)
+			}
 			positional = append(positional, decoded.Text)
+			totalLength += len(decoded.Text)
 			continue
 		}
 		if argument.Orphan && argument.Type == gcmd.ArgumentTypeBool {
@@ -97,7 +123,18 @@ func buildCommandArguments(t tool, rawArguments json.RawMessage) (parsedArgument
 			}
 			continue
 		}
+		if decoded.Text == "" {
+			// The gcmd option parser cannot represent an empty -name= value; omit the flag so defaults apply.
+			if argument.Required {
+				return parsedArguments{}, fmt.Errorf("argument %q must not be empty", argument.Name)
+			}
+			continue
+		}
 		flags = append(flags, "-"+argument.Name+"="+decoded.Text)
+		totalLength += len(decoded.Text)
+	}
+	if totalLength > maxToolTotalArgumentLength {
+		return parsedArguments{}, fmt.Errorf("total argument length exceeds %d bytes", maxToolTotalArgumentLength)
 	}
 
 	fixedFlags, err := buildFixedArgumentFlags(t)
@@ -180,6 +217,35 @@ func decodeArgumentObject(rawArguments json.RawMessage) (map[string]json.RawMess
 // isJSONNull reports whether raw JSON represents null.
 func isJSONNull(raw json.RawMessage) bool {
 	return bytes.Equal(bytes.TrimSpace(raw), []byte("null"))
+}
+
+// validateStringArgumentValue rejects unsafe string values before they reach gcmd.
+func validateStringArgumentValue(argument toolArgument, value string) error {
+	if len(value) > maxToolArgumentValueLength {
+		return fmt.Errorf("argument %q exceeds the maximum length of %d bytes", argument.Name, maxToolArgumentValueLength)
+	}
+	if strings.ContainsRune(value, '\x00') {
+		return fmt.Errorf("argument %q must not contain NUL bytes", argument.Name)
+	}
+	if hasPathTraversalSegment(value) {
+		return fmt.Errorf(`argument %q must not contain ".." path segments`, argument.Name)
+	}
+	if strings.HasPrefix(value, "-") && !argument.AllowLeadingDash {
+		return fmt.Errorf(`argument %q must not start with "-"`, argument.Name)
+	}
+	return nil
+}
+
+// hasPathTraversalSegment reports whether value contains a ".." path segment.
+func hasPathTraversalSegment(value string) bool {
+	for _, segment := range strings.FieldsFunc(value, func(r rune) bool {
+		return r == '/' || r == '\\'
+	}) {
+		if segment == ".." {
+			return true
+		}
+	}
+	return value == ".."
 }
 
 // decodeArgumentValue validates a raw JSON value against the declared argument type.

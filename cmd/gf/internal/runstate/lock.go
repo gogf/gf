@@ -36,34 +36,23 @@ func LockPath(root string) string {
 // AcquireLock acquires the single-instance lock for a workspace root.
 func AcquireLock(root, sessionID string) (*Lock, error) {
 	path := LockPath(root)
+	owner := fmt.Sprintf("%d\n%s\n", os.Getpid(), sessionID)
 	for attempt := 0; attempt < 2; attempt++ {
-		file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-		if err == nil {
-			owner := fmt.Sprintf("%d\n%s\n", os.Getpid(), sessionID)
-			if _, writeErr := file.WriteString(owner); writeErr != nil {
-				closeErr := file.Close()
-				removeErr := os.Remove(path)
-				if closeErr != nil || removeErr != nil {
-					return nil, fmt.Errorf("write run lock file: %v (close: %v, remove: %v)", writeErr, closeErr, removeErr)
-				}
-				return nil, fmt.Errorf("write run lock file: %w", writeErr)
-			}
-			if err = file.Close(); err != nil {
-				if removeErr := os.Remove(path); removeErr != nil {
-					return nil, fmt.Errorf("close run lock file: %v (remove: %v)", err, removeErr)
-				}
-				return nil, fmt.Errorf("close run lock file: %w", err)
-			}
+		acquired, err := publishLockFile(path, owner)
+		if err != nil {
+			return nil, err
+		}
+		if acquired {
 			return &Lock{path: path, sessionID: sessionID}, nil
 		}
-		if !os.IsExist(err) {
-			return nil, fmt.Errorf("create run lock file: %w", err)
-		}
 		existingPID, existingSession, readErr := readLockOwner(path)
-		if readErr != nil && !os.IsNotExist(readErr) {
+		if os.IsNotExist(readErr) {
+			continue
+		}
+		if readErr != nil {
 			// An unreadable or malformed lock file is treated as stale.
-			if removeErr := os.Remove(path); removeErr != nil && !os.IsNotExist(removeErr) {
-				return nil, fmt.Errorf("remove stale run lock file: %w", removeErr)
+			if _, removeErr := removeStaleLock(path, 0, ""); removeErr != nil {
+				return nil, removeErr
 			}
 			continue
 		}
@@ -73,11 +62,96 @@ func AcquireLock(root, sessionID string) (*Lock, error) {
 			}
 			return nil, fmt.Errorf("another gf run instance is already running for workspace %q (pid %d)", CanonicalRoot(root), existingPID)
 		}
-		if removeErr := os.Remove(path); removeErr != nil && !os.IsNotExist(removeErr) {
-			return nil, fmt.Errorf("remove stale run lock file: %w", removeErr)
+		removed, removeErr := removeStaleLock(path, existingPID, existingSession)
+		if removeErr != nil {
+			return nil, removeErr
+		}
+		if !removed {
+			continue
 		}
 	}
 	return nil, fmt.Errorf("failed to acquire run lock for workspace %q", CanonicalRoot(root))
+}
+
+// publishLockFile atomically publishes a fully written lock file using a temporary
+// file and a hard link, so concurrent readers never observe an empty or partially
+// written owner record.
+func publishLockFile(path, owner string) (bool, error) {
+	tempFile, err := os.CreateTemp(filepath.Dir(path), ".gf-run-lock-*")
+	if err != nil {
+		return false, fmt.Errorf("create temporary run lock file: %w", err)
+	}
+	tempPath := tempFile.Name()
+	if _, err = tempFile.WriteString(owner); err != nil {
+		closeErr := tempFile.Close()
+		cleanupErr := cleanupTempLockFile(tempPath)
+		return false, combineLockErrors(fmt.Errorf("write run lock file: %w", err), closeErr, cleanupErr)
+	}
+	if err = tempFile.Close(); err != nil {
+		cleanupErr := cleanupTempLockFile(tempPath)
+		return false, combineLockErrors(fmt.Errorf("close run lock file: %w", err), nil, cleanupErr)
+	}
+	linkErr := os.Link(tempPath, path)
+	cleanupErr := cleanupTempLockFile(tempPath)
+	if linkErr == nil {
+		if cleanupErr != nil {
+			rollbackErr := cleanupTempLockFile(path)
+			return false, combineLockErrors(fmt.Errorf("remove temporary run lock file: %w", cleanupErr), nil, rollbackErr)
+		}
+		return true, nil
+	}
+	if cleanupErr != nil {
+		return false, combineLockErrors(fmt.Errorf("publish run lock file: %w", linkErr), nil, cleanupErr)
+	}
+	if os.IsExist(linkErr) {
+		return false, nil
+	}
+	return false, fmt.Errorf("publish run lock file: %w", linkErr)
+}
+
+// cleanupTempLockFile removes a temporary or rollback lock file, treating a missing file as success.
+func cleanupTempLockFile(path string) error {
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
+}
+
+// combineLockErrors attaches close and cleanup failures to the primary lock error.
+func combineLockErrors(primary error, closeErr, cleanupErr error) error {
+	if closeErr != nil {
+		primary = fmt.Errorf("%w (close: %v)", primary, closeErr)
+	}
+	if cleanupErr != nil {
+		primary = fmt.Errorf("%w (cleanup: %v)", primary, cleanupErr)
+	}
+	return primary
+}
+
+// removeStaleLock removes a stale lock file only if its owner record still matches
+// the expected PID and session, avoiding deletion of a lock freshly published by
+// another process between the read and the removal. Passing a zero PID targets
+// malformed or unreadable lock files.
+func removeStaleLock(path string, expectedPID int, expectedSession string) (bool, error) {
+	currentPID, currentSession, err := readLockOwner(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		if expectedPID != 0 {
+			// The file changed into a malformed record; leave the next attempt to inspect it.
+			return false, nil
+		}
+	} else if currentPID != expectedPID || currentSession != expectedSession {
+		return false, nil
+	}
+	if err = os.Remove(path); err != nil {
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return false, fmt.Errorf("remove stale run lock file: %w", err)
+	}
+	return true, nil
 }
 
 // readLockOwner reads the PID and session identifier stored in a lock file.

@@ -85,15 +85,13 @@ func StartProcessInDir(ctx context.Context, dir, binary string, args []string, c
 	var readers sync.WaitGroup
 	readStream := func(reader io.Reader, stream string) {
 		defer readers.Done()
-		scanner := bufio.NewScanner(reader)
-		scanner.Buffer(make([]byte, 64*1024), maxProcessLogLineBytes)
-		for scanner.Scan() {
+		readErr := readProcessLines(reader, maxProcessLogLineBytes, func(line string) {
 			if callbacks.OnLine != nil {
-				callbacks.OnLine(stream, scanner.Text())
+				callbacks.OnLine(stream, line)
 			}
-		}
-		if scanErr := scanner.Err(); scanErr != nil && callbacks.OnLine != nil {
-			callbacks.OnLine("stderr", fmt.Sprintf("read application %s failed: %v", stream, scanErr))
+		})
+		if readErr != nil && callbacks.OnLine != nil {
+			callbacks.OnLine("stderr", fmt.Sprintf("read application %s failed: %v", stream, readErr))
 		}
 	}
 	readers.Add(2)
@@ -121,6 +119,52 @@ func StartProcessInDir(ctx context.Context, dir, binary string, args []string, c
 		close(process.done)
 	}()
 	return process, nil
+}
+
+// readProcessLines emits newline-delimited output lines while draining arbitrarily
+// long lines, truncating only the retained content so the child never blocks on a
+// full pipe when it writes a line larger than maxLineBytes.
+func readProcessLines(reader io.Reader, maxLineBytes int, emit func(string)) error {
+	buffered := bufio.NewReaderSize(reader, 64*1024)
+	line := make([]byte, 0, 1024)
+	truncated := false
+	for {
+		fragment, isPrefix, err := buffered.ReadLine()
+		if len(fragment) > 0 {
+			remaining := maxLineBytes - len(line)
+			if remaining > 0 {
+				if len(fragment) > remaining {
+					line = append(line, fragment[:remaining]...)
+					truncated = true
+				} else {
+					line = append(line, fragment...)
+				}
+			} else {
+				truncated = true
+			}
+		}
+		if err != nil {
+			if !errors.Is(err, io.EOF) {
+				return err
+			}
+			if len(line) > 0 || truncated {
+				if truncated {
+					line = append(line, []byte("... (truncated)")...)
+				}
+				emit(string(line))
+			}
+			return nil
+		}
+		if isPrefix {
+			continue
+		}
+		if truncated {
+			line = append(line, []byte("... (truncated)")...)
+		}
+		emit(string(line))
+		line = line[:0]
+		truncated = false
+	}
 }
 
 // PID returns the child process ID.

@@ -9,6 +9,7 @@
 package mcpserver
 
 import (
+	"fmt"
 	"io/fs"
 	"path/filepath"
 	"sort"
@@ -38,13 +39,14 @@ type workspaceSnapshot struct {
 }
 
 // takeWorkspaceSnapshot records regular files under root while skipping dependency directories.
-func takeWorkspaceSnapshot(root string) workspaceSnapshot {
+// Walk errors are returned to the caller instead of being silently dropped.
+func takeWorkspaceSnapshot(root string) (workspaceSnapshot, error) {
 	snapshot := workspaceSnapshot{
 		files: make(map[string]fileSignature),
 	}
-	_ = filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return nil
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
 		}
 		if entry.IsDir() {
 			if path != root {
@@ -63,11 +65,11 @@ func takeWorkspaceSnapshot(root string) workspaceSnapshot {
 		}
 		info, infoErr := entry.Info()
 		if infoErr != nil {
-			return nil
+			return infoErr
 		}
 		relative, relativeErr := filepath.Rel(root, path)
 		if relativeErr != nil {
-			return nil
+			return relativeErr
 		}
 		snapshot.files[filepath.ToSlash(relative)] = fileSignature{
 			size:    info.Size(),
@@ -75,7 +77,10 @@ func takeWorkspaceSnapshot(root string) workspaceSnapshot {
 		}
 		return nil
 	})
-	return snapshot
+	if err != nil {
+		return workspaceSnapshot{}, err
+	}
+	return snapshot, nil
 }
 
 // changedPaths returns created or modified files sorted lexicographically.
@@ -92,10 +97,23 @@ func changedPaths(before, after workspaceSnapshot) ([]string, bool) {
 }
 
 // captureArtifacts runs action and returns workspace files it created or modified.
+// Snapshot errors are reported through the error tool response without running action.
 func captureArtifacts(root string, action func() (toolResponse, bool)) (toolResponse, bool, []string, bool) {
-	before := takeWorkspaceSnapshot(root)
+	before, err := takeWorkspaceSnapshot(root)
+	if err != nil {
+		return toolResponse{
+			ExitCode: -1,
+			Error:    fmt.Sprintf("snapshot workspace before tool call: %v", err),
+		}, true, nil, false
+	}
 	response, isError := action()
-	after := takeWorkspaceSnapshot(root)
+	after, err := takeWorkspaceSnapshot(root)
+	if err != nil {
+		return toolResponse{
+			ExitCode: -1,
+			Error:    fmt.Sprintf("snapshot workspace after tool call: %v", err),
+		}, true, nil, false
+	}
 	artifacts, truncated := changedPaths(before, after)
 	return response, isError, artifacts, truncated
 }

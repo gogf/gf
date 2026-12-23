@@ -1,7 +1,7 @@
 [
   {
     "name": "gf_agents",
-    "description": "link local AI coding-agent paths to .agents and AGENTS.md",
+    "description": "link local AI coding-agent paths to .agents and AGENTS.md\n\nPath validation confines tool file access to the workspace root, but it is not an operating-system level sandbox.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -33,7 +33,7 @@
   },
   {
     "name": "gf_build",
-    "description": "cross-building go project for lots of platforms\n\nThe \"build\" command is most commonly used command, which is designed as a powerful wrapper for \n\"go build\" command for convenience cross-compiling usage. \nIt provides much more features for building binary:\n1. Cross-Compiling for many platforms and architectures.\n2. Configuration file support for compiling.\n3. Built-in Variables.",
+    "description": "cross-building go project for lots of platforms\n\nThe \"build\" command is most commonly used command, which is designed as a powerful wrapper for \n\"go build\" command for convenience cross-compiling usage. \nIt provides much more features for building binary:\n1. Cross-Compiling for many platforms and architectures.\n2. Configuration file support for compiling.\n3. Built-in Variables.\n\nPath validation confines tool file access to the workspace root, but it is not an operating-system level sandbox.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -115,7 +115,7 @@
   },
   {
     "name": "gf_env",
-    "description": "show current Golang environment variables",
+    "description": "show current Golang environment variables\n\nPath validation confines tool file access to the workspace root, but it is not an operating-system level sandbox.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -127,6 +127,7 @@
       "type": "object"
     },
     "annotations": {
+      "destructiveHint": false,
       "idempotentHint": false,
       "openWorldHint": false,
       "readOnlyHint": true
@@ -134,7 +135,7 @@
   },
   {
     "name": "gf_fix",
-    "description": "auto fixing codes after upgrading to new GoFrame version",
+    "description": "auto fixing codes after upgrading to new GoFrame version\n\nPath validation confines tool file access to the workspace root, but it is not an operating-system level sandbox.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -162,7 +163,7 @@
   },
   {
     "name": "gf_gen_ctrl",
-    "description": "parse api definitions to generate controller/sdk go files",
+    "description": "parse api definitions to generate controller/sdk go files\n\nPath validation confines tool file access to the workspace root, but it is not an operating-system level sandbox.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -224,7 +225,7 @@
   },
   {
     "name": "gf_gen_dao",
-    "description": "automatically generate go files for dao/do/entity",
+    "description": "automatically generate go files for dao/do/entity\n\nPath validation confines tool file access to the workspace root, but it is not an operating-system level sandbox.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -391,7 +392,7 @@
   },
   {
     "name": "gf_gen_enums",
-    "description": "parse go files in current project and generate enums go file",
+    "description": "parse go files in current project and generate enums go file\n\nPath validation confines tool file access to the workspace root, but it is not an operating-system level sandbox.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -433,7 +434,7 @@
   },
   {
     "name": "gf_gen_pb",
-    "description": "parse proto files and generate protobuf go files",
+    "description": "parse proto files and generate protobuf go files\n\nPath validation confines tool file access to the workspace root, but it is not an operating-system level sandbox.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -468,7 +469,7 @@
   },
   {
     "name": "gf_gen_pbentity",
-    "description": "generate entity message files in protobuf3 format",
+    "description": "generate entity message files in protobuf3 format\n\nPath validation confines tool file access to the workspace root, but it is not an operating-system level sandbox.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -559,7 +560,7 @@
   },
   {
     "name": "gf_gen_service",
-    "description": "deprecated: parse struct and associated functions from packages to generate service go file\n\nDEPRECATED: gf gen service is deprecated and is kept only for compatibility.\nMaintain business components as module packages directly under the service directory, for example internal/service/user.",
+    "description": "deprecated: parse struct and associated functions from packages to generate service go file\n\nDEPRECATED: gf gen service is deprecated and is kept only for compatibility.\nMaintain business components as module packages directly under the service directory, for example internal/service/user.\n\nPath validation confines tool file access to the workspace root, but it is not an operating-system level sandbox.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -623,7 +624,7 @@
   },
   {
     "name": "gf_init",
-    "description": "create and initialize an empty GoFrame project",
+    "description": "create and initialize an empty GoFrame project\n\nPath validation confines tool file access to the workspace root, but it is not an operating-system level sandbox.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -682,7 +683,7 @@
   },
   {
     "name": "gf_pack",
-    "description": "packing any file/directory to a resource file, or a go file",
+    "description": "packing any file/directory to a resource file, or a go file\n\nPath validation confines tool file access to the workspace root, but it is not an operating-system level sandbox.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -730,7 +731,7 @@
   },
   {
     "name": "gf_run_logs",
-    "description": "Return an incremental page of gf run logs using a cursor, including a next cursor and truncation marker.",
+    "description": "Return an incremental page of gf run logs using a cursor, including a next cursor and truncation marker.\n\nPath validation confines tool file access to the workspace root, but it is not an operating-system level sandbox.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -756,6 +757,7 @@
       "type": "object"
     },
     "annotations": {
+      "destructiveHint": false,
       "idempotentHint": false,
       "openWorldHint": false,
       "readOnlyHint": true
@@ -763,7 +765,7 @@
   },
   {
     "name": "gf_run_start",
-    "description": "Start a gf run hot-reload session with a local control endpoint and return its task identifier and initial status without waiting for the long-running process.",
+    "description": "Start a gf run hot-reload session with a local control endpoint and return its task identifier and initial status without waiting for the long-running process. Use this tool for agent-managed sessions: it launches `gf run --control` for the workspace and reuses an existing session when one is already running. Use `gf run --control` directly from a terminal when you want to operate the session yourself. The loopback control endpoint requires a random bearer token from a discovery file under the system temp directory (mode 0600); it does not isolate other processes running as the same OS user, and a crashed session may leave a stale discovery file.\n\nPath validation confines tool file access to the workspace root, but it is not an operating-system level sandbox.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -772,7 +774,7 @@
           "type": "string"
         },
         "args": {
-          "description": "Custom arguments passed to the running application.",
+          "description": "Custom arguments passed to the running application using shell-style quoting.",
           "type": "string"
         },
         "cwd": {
@@ -780,7 +782,7 @@
           "type": "string"
         },
         "extra": {
-          "description": "Extra options passed to go build, for example -mod=vendor.",
+          "description": "Extra options passed to go build. Allowed options: -mod (mod|readonly|vendor), -tags, -trimpath, -race, -gcflags, -asmflags, -ldflags.",
           "type": "string"
         },
         "ignorePatterns": {
@@ -810,7 +812,7 @@
   },
   {
     "name": "gf_run_status",
-    "description": "Return structured status for an active gf run session, including phase, process information, restart count, latest build result and compiler errors.",
+    "description": "Return structured status for an active gf run session, including phase, process information, restart count, latest build result and compiler errors.\n\nPath validation confines tool file access to the workspace root, but it is not an operating-system level sandbox.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -826,6 +828,7 @@
       "type": "object"
     },
     "annotations": {
+      "destructiveHint": false,
       "idempotentHint": false,
       "openWorldHint": false,
       "readOnlyHint": true
@@ -833,7 +836,7 @@
   },
   {
     "name": "gf_run_stop",
-    "description": "Stop an active gf run session, clean up its process tree and discovery state, and confirm the stopped status.",
+    "description": "Stop an active gf run session, clean up its process tree and discovery state, and confirm the stopped status.\n\nPath validation confines tool file access to the workspace root, but it is not an operating-system level sandbox.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -857,7 +860,7 @@
   },
   {
     "name": "gf_tpl_parse",
-    "description": "parse either template file or folder with multiple types of values",
+    "description": "parse either template file or folder with multiple types of values\n\nPath validation confines tool file access to the workspace root, but it is not an operating-system level sandbox.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -920,7 +923,7 @@
   },
   {
     "name": "gf_version",
-    "description": "show version information of current binary",
+    "description": "show version information of current binary\n\nPath validation confines tool file access to the workspace root, but it is not an operating-system level sandbox.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -932,6 +935,7 @@
       "type": "object"
     },
     "annotations": {
+      "destructiveHint": false,
       "idempotentHint": false,
       "openWorldHint": false,
       "readOnlyHint": true
@@ -939,7 +943,7 @@
   },
   {
     "name": "gf_workflow_init_project",
-    "description": "initialize a GoFrame project and generate its enum metadata",
+    "description": "initialize a GoFrame project and generate its enum metadata\n\nPath validation confines tool file access to the workspace root, but it is not an operating-system level sandbox.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -986,7 +990,7 @@
   },
   {
     "name": "gf_workflow_sync_api",
-    "description": "generate controller files from API definitions and refresh enum metadata",
+    "description": "generate controller files from API definitions and refresh enum metadata\n\nPath validation confines tool file access to the workspace root, but it is not an operating-system level sandbox.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {

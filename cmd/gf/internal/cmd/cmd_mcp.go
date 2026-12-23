@@ -49,6 +49,10 @@ MCP clients normally launch it from their configuration, for example:
 }
 }
 }
+Tool file access is restricted to the configured root by GoFrame path validation,
+which is not an operating-system level sandbox. Hot-reload tools use gf_run_start
+to launch or reuse a managed "gf run --control" session; use "gf run --control"
+directly when you want to operate the session in your terminal.
 Keep stdout reserved for MCP protocol messages; diagnostics are written to stderr.
 `
 )

@@ -154,12 +154,21 @@ func TestJSONSchemaType(t *testing.T) {
 	})
 }
 
+func TestToolDescriptionWithBoundaryNotice(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		t.Assert(toolDescriptionWithBoundaryNotice(""), workspaceBoundaryNotice)
+		withNotice := toolDescriptionWithBoundaryNotice("generate code")
+		t.Assert(withNotice, "generate code\n\n"+workspaceBoundaryNotice)
+		t.Assert(toolDescriptionWithBoundaryNotice(withNotice), withNotice)
+	})
+}
+
 func TestToolAnnotations(t *testing.T) {
 	gtest.C(t, func(t *gtest.T) {
 		readOnly := tool{Risks: []commandRisk{riskReadOnly}}.annotations()
 		t.Assert(readOnly.ReadOnlyHint, true)
 		t.Assert(readOnly.OpenWorldHint != nil && !*readOnly.OpenWorldHint, true)
-		t.Assert(readOnly.DestructiveHint, (*bool)(nil))
+		t.Assert(readOnly.DestructiveHint != nil && !*readOnly.DestructiveHint, true)
 
 		modifying := tool{Risks: []commandRisk{riskModifiesProject}}.annotations()
 		t.Assert(modifying.ReadOnlyHint, false)

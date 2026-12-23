@@ -57,6 +57,23 @@ func TestStartProcess_StreamsOutputAndExit(t *testing.T) {
 	})
 }
 
+func TestReadProcessLines_DrainsLongLines(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		longLine := strings.Repeat("x", maxProcessLogLineBytes*2)
+		input := longLine + "\nsecond\r\nlast"
+		lines := make([]string, 0)
+		err := readProcessLines(strings.NewReader(input), maxProcessLogLineBytes, func(line string) {
+			lines = append(lines, line)
+		})
+		t.AssertNil(err)
+		t.Assert(len(lines), 3)
+		t.Assert(strings.HasSuffix(lines[0], "... (truncated)"), true)
+		t.Assert(len(lines[0]) < maxProcessLogLineBytes+32, true)
+		t.Assert(lines[1], "second")
+		t.Assert(lines[2], "last")
+	})
+}
+
 func TestManagedProcess_TerminateAndKill(t *testing.T) {
 	gtest.C(t, func(t *gtest.T) {
 		if runtime.GOOS == "windows" {

@@ -41,6 +41,11 @@ func CanonicalRoot(root string) string {
 }
 
 // DiscoveryPath returns the discovery file path associated with a workspace root.
+// The file lives under the system temp directory with a predictable name derived
+// from the workspace root and is written with mode 0600. It documents how local
+// clients reach the loopback control endpoint but does not isolate processes
+// running as the same OS user; stale files may remain after a crash and are
+// overwritten by later sessions.
 func DiscoveryPath(root string) string {
 	canonicalRoot := CanonicalRoot(root)
 	sum := sha256.Sum256([]byte(canonicalRoot))

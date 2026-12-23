@@ -215,6 +215,43 @@ func TestRecordPlan_Errors(t *testing.T) {
 	})
 }
 
+func TestRootedMutationsRejectSymlinkEscape(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		root := t.TempDir()
+		outside := t.TempDir()
+		t.Setenv(EnvAllowedRoot, root)
+		t.Setenv(EnvDryRun, "")
+		t.Setenv(EnvAllowOverwrite, "")
+		t.Setenv(EnvPlanFile, "")
+
+		t.AssertNil(os.WriteFile(filepath.Join(outside, "victim.txt"), []byte("safe"), 0o644))
+		link := filepath.Join(root, "escape")
+		t.AssertNil(os.Symlink(outside, link))
+
+		rootHandle, err := os.OpenRoot(root)
+		t.AssertNil(err)
+		defer func() {
+			t.AssertNil(rootHandle.Close())
+		}()
+		// Even if validation is bypassed, rooted writes cannot follow the symlink outside root.
+		err = writeBytesInRoot(rootHandle, filepath.Join(link, "new.txt"), "escape/new.txt", []byte("x"))
+		t.AssertNE(err, nil)
+		_, statErr := os.Stat(filepath.Join(outside, "new.txt"))
+		t.Assert(os.IsNotExist(statErr), true)
+		err = rootHandle.Remove("escape/victim.txt")
+		t.AssertNE(err, nil)
+		content, readErr := os.ReadFile(filepath.Join(outside, "victim.txt"))
+		t.AssertNil(readErr)
+		t.Assert(string(content), "safe")
+
+		// Rooted writes still create missing parent directories inside the root.
+		t.AssertNil(WriteFile(filepath.Join(root, "nested", "dir", "file.go"), "content"))
+		content, err = os.ReadFile(filepath.Join(root, "nested", "dir", "file.go"))
+		t.AssertNil(err)
+		t.Assert(string(content), "content")
+	})
+}
+
 func TestHelpers(t *testing.T) {
 	gtest.C(t, func(t *gtest.T) {
 		t.Setenv(EnvAllowedRoot, "")

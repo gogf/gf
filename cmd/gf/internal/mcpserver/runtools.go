@@ -29,6 +29,7 @@ import (
 	"github.com/gogf/gf/v2/os/gcmd"
 
 	"github.com/gogf/gf/cmd/gf/v2/internal/runstate"
+	"github.com/gogf/gf/cmd/gf/v2/internal/utility/cmdline"
 )
 
 const (
@@ -82,6 +83,10 @@ const (
 	maxRunOutputBytes = 8 * 1024
 	// maxControlResponseBytes bounds control response bodies read by the MCP server.
 	maxControlResponseBytes = 4 * 1024 * 1024
+	// allowedBuildExtraFlags lists the go build options accepted from gf_run_start.
+	allowedBuildExtraFlags = "-mod, -tags, -trimpath, -race, -gcflags, -asmflags, -ldflags"
+	// allowedBuildExtraModValues lists accepted -mod option values.
+	allowedBuildExtraModValues = "mod, readonly, vendor"
 )
 
 // runProcessHandle is the subset of a managed gf run process used by run tools.
@@ -157,12 +162,12 @@ func (s *Server) buildRunTools() []runTool {
 		},
 		{
 			Name:        runExtraArgument,
-			Description: "Extra options passed to go build, for example -mod=vendor.",
+			Description: "Extra options passed to go build. Allowed options: -mod (mod|readonly|vendor), -tags, -trimpath, -race, -gcflags, -asmflags, -ldflags.",
 			Type:        gcmd.ArgumentTypeString,
 		},
 		{
 			Name:        runProcessArgsArgument,
-			Description: "Custom arguments passed to the running application.",
+			Description: "Custom arguments passed to the running application using shell-style quoting.",
 			Type:        gcmd.ArgumentTypeString,
 		},
 		{
@@ -214,11 +219,15 @@ func (s *Server) buildRunTools() []runTool {
 	return []runTool{
 		{
 			tool: tool{
-				Name:        runStartTool,
-				Description: "Start a gf run hot-reload session with a local control endpoint and return its task identifier and initial status without waiting for the long-running process.",
-				Command:     []string{"run"},
-				Arguments:   startArguments,
-				Risks:       []commandRisk{riskModifiesProject, riskDependsExternal},
+				Name: runStartTool,
+				Description: "Start a gf run hot-reload session with a local control endpoint and return its task identifier and initial status without waiting for the long-running process. " +
+					"Use this tool for agent-managed sessions: it launches `gf run --control` for the workspace and reuses an existing session when one is already running. " +
+					"Use `gf run --control` directly from a terminal when you want to operate the session yourself. " +
+					"The loopback control endpoint requires a random bearer token from a discovery file under the system temp directory (mode 0600); " +
+					"it does not isolate other processes running as the same OS user, and a crashed session may leave a stale discovery file.",
+				Command:   []string{"run"},
+				Arguments: startArguments,
+				Risks:     []commandRisk{riskModifiesProject, riskDependsExternal},
 			},
 		},
 		{
@@ -304,6 +313,9 @@ func (s *Server) callRunStart(ctx context.Context, definition runTool, rawArgume
 	if strings.TrimSpace(file) == "" {
 		return toolResponse{ExitCode: -1, Error: fmt.Sprintf("argument %q must not be empty", runFileArgument)}, true
 	}
+	if strings.HasPrefix(file, "-") {
+		return toolResponse{ExitCode: -1, Error: fmt.Sprintf(`argument %q must not start with "-"`, runFileArgument)}, true
+	}
 	if err = s.validateRunFilePath(workingDir, file, "source file"); err != nil {
 		return toolResponse{ExitCode: -1, Error: err.Error()}, true
 	}
@@ -319,6 +331,9 @@ func (s *Server) callRunStart(ctx context.Context, definition runTool, rawArgume
 	if extra, ok, extraErr := decoded.optionalString(runExtraArgument); extraErr != nil {
 		return toolResponse{ExitCode: -1, Error: extraErr.Error()}, true
 	} else if ok && extra != "" {
+		if validateErr := validateBuildExtra(extra); validateErr != nil {
+			return toolResponse{ExitCode: -1, Error: validateErr.Error()}, true
+		}
 		args = append(args, "-"+runExtraArgument+"="+extra)
 	}
 	if processArgs, ok, processErr := decoded.optionalString(runProcessArgsArgument); processErr != nil {
@@ -603,7 +618,12 @@ func (s *Server) logRunWarning(message string, args ...any) {
 }
 
 // validateRunFilePath verifies that a path used by gf run stays inside the allowed workspace root.
+// Missing paths are resolved through their nearest existing ancestor so a symlinked parent cannot
+// redirect builds, outputs or watch paths outside the root.
 func (s *Server) validateRunFilePath(baseDir, candidate, label string) error {
+	if strings.ContainsRune(candidate, '\x00') {
+		return fmt.Errorf("%s path %q contains a NUL byte", label, candidate)
+	}
 	resolved := candidate
 	if !filepath.IsAbs(resolved) {
 		resolved = filepath.Join(baseDir, resolved)
@@ -615,17 +635,41 @@ func (s *Server) validateRunFilePath(baseDir, candidate, label string) error {
 	if !pathWithin(s.workspace.root, absolute) {
 		return fmt.Errorf("%s path %q is outside the allowed root %q", label, candidate, s.workspace.root)
 	}
-	evaluated, err := filepath.EvalSymlinks(absolute)
+	evaluated, err := resolveExistingAncestor(absolute)
 	if err != nil {
-		if os.IsNotExist(err) {
-			return nil
-		}
 		return fmt.Errorf("resolve %s path %q: %w", label, candidate, err)
 	}
 	if !pathWithin(s.workspace.root, evaluated) {
 		return fmt.Errorf("%s path %q is outside the allowed root %q", label, candidate, s.workspace.root)
 	}
 	return nil
+}
+
+// resolveExistingAncestor resolves symlinks for the nearest existing ancestor of an absolute path.
+// A symlink whose target does not exist is rejected instead of being treated as missing.
+func resolveExistingAncestor(absolute string) (string, error) {
+	current := absolute
+	suffix := make([]string, 0)
+	for {
+		if _, lstatErr := os.Lstat(current); lstatErr == nil {
+			resolved, evalErr := filepath.EvalSymlinks(current)
+			if evalErr != nil {
+				return "", evalErr
+			}
+			for index := len(suffix) - 1; index >= 0; index-- {
+				resolved = filepath.Join(resolved, suffix[index])
+			}
+			return filepath.Clean(resolved), nil
+		} else if !os.IsNotExist(lstatErr) {
+			return "", lstatErr
+		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			return filepath.Clean(absolute), nil
+		}
+		suffix = append(suffix, filepath.Base(current))
+		current = parent
+	}
 }
 
 // splitRunCSV splits comma-separated CLI values and trims blank entries.
@@ -652,10 +696,18 @@ func decodeRunToolArguments(definition tool, rawArguments json.RawMessage) (deco
 	for _, argument := range definition.Arguments {
 		allowed[argument.Name] = struct{}{}
 	}
-	for name := range rawObject {
+	if len(rawObject) > maxToolArgumentCount {
+		return decodedRunArguments{}, fmt.Errorf("too many arguments: got %d, limit is %d", len(rawObject), maxToolArgumentCount)
+	}
+	totalRawLength := 0
+	for name, rawValue := range rawObject {
 		if _, ok := allowed[name]; !ok {
 			return decodedRunArguments{}, fmt.Errorf("unknown argument %q", name)
 		}
+		totalRawLength += len(rawValue)
+	}
+	if totalRawLength > maxToolTotalArgumentLength {
+		return decodedRunArguments{}, fmt.Errorf("total argument length exceeds %d bytes", maxToolTotalArgumentLength)
 	}
 	decoded := decodedRunArguments{raw: rawObject}
 	if rawWorkingDirectory, ok := rawObject[workingDirectoryArgument]; ok {
@@ -691,7 +743,62 @@ func (d decodedRunArguments) optionalString(name string) (string, bool, error) {
 	if err := json.Unmarshal(rawValue, &value); err != nil {
 		return "", false, fmt.Errorf("argument %q must be a string", name)
 	}
+	if len(value) > maxToolArgumentValueLength {
+		return "", false, fmt.Errorf("argument %q exceeds the maximum length of %d bytes", name, maxToolArgumentValueLength)
+	}
+	if strings.ContainsRune(value, '\x00') {
+		return "", false, fmt.Errorf("argument %q must not contain NUL bytes", name)
+	}
 	return value, true, nil
+}
+
+// validateBuildExtra accepts only whitelisted go build options passed through gf_run_start.
+func validateBuildExtra(value string) error {
+	tokens, err := cmdline.Split(value)
+	if err != nil {
+		return fmt.Errorf("invalid %s value: %w", runExtraArgument, err)
+	}
+	for index := 0; index < len(tokens); index++ {
+		token := tokens[index]
+		if !strings.HasPrefix(token, "-") || token == "-" {
+			return fmt.Errorf("unsupported go build option %q; allowed options: %s", token, allowedBuildExtraFlags)
+		}
+		name, flagValue, hasValue := splitBuildFlagToken(token)
+		switch name {
+		case "-trimpath", "-race":
+			if hasValue {
+				if _, parseErr := strconv.ParseBool(flagValue); parseErr != nil {
+					return fmt.Errorf("go build option %q expects a boolean value", name)
+				}
+			}
+			continue
+		case "-mod", "-tags", "-gcflags", "-asmflags", "-ldflags":
+			if !hasValue {
+				if index+1 >= len(tokens) {
+					return fmt.Errorf("go build option %q requires a value", name)
+				}
+				index++
+				flagValue = tokens[index]
+			}
+			if flagValue == "" {
+				return fmt.Errorf("go build option %q requires a non-empty value", name)
+			}
+			if name == "-mod" && flagValue != "mod" && flagValue != "readonly" && flagValue != "vendor" {
+				return fmt.Errorf("go build option -mod must be one of: %s", allowedBuildExtraModValues)
+			}
+		default:
+			return fmt.Errorf("unsupported go build option %q; allowed options: %s", name, allowedBuildExtraFlags)
+		}
+	}
+	return nil
+}
+
+// splitBuildFlagToken splits -flag=value tokens.
+func splitBuildFlagToken(token string) (name, value string, hasValue bool) {
+	if separator := strings.IndexByte(token, '='); separator >= 0 {
+		return token[:separator], token[separator+1:], true
+	}
+	return token, "", false
 }
 
 // optionalInt returns an optional integer argument and whether it was provided.
@@ -793,6 +900,9 @@ func (s *Server) resolveRunTask(decoded decodedRunArguments) (*runTask, error) {
 		task := s.runTasks[taskID]
 		s.runMu.Unlock()
 		if task != nil {
+			if runstate.CanonicalRoot(task.root) != root {
+				return nil, fmt.Errorf("run task %q belongs to workspace %q, not %q", taskID, task.root, root)
+			}
 			return task, nil
 		}
 		discovery, discoveryErr := s.liveRunDiscovery(root)

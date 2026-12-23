@@ -74,14 +74,15 @@ var defaultAllowlist = []allowEntry{
 
 // toolArgument describes one command argument exposed in a tool schema.
 type toolArgument struct {
-	Name        string            // Name is the command option or positional argument name.
-	Description string            // Description is shown to MCP clients as the argument description.
-	Type        gcmd.ArgumentType // Type is the basic value type for JSON Schema generation.
-	Default     any               // Default is the typed default value, nil when no default is declared.
-	HasDefault  bool              // HasDefault reports whether Default is declared.
-	Required    bool              // Required reports whether the caller must provide this argument.
-	IsArg       bool              // IsArg marks a positional command line argument instead of an option.
-	Orphan      bool              // Orphan marks an option that takes no value when enabled.
+	Name             string            // Name is the command option or positional argument name.
+	Description      string            // Description is shown to MCP clients as the argument description.
+	Type             gcmd.ArgumentType // Type is the basic value type for JSON Schema generation.
+	Default          any               // Default is the typed default value, nil when no default is declared.
+	HasDefault       bool              // HasDefault reports whether Default is declared.
+	Required         bool              // Required reports whether the caller must provide this argument.
+	IsArg            bool              // IsArg marks a positional command line argument instead of an option.
+	Orphan           bool              // Orphan marks an option that takes no value when enabled.
+	AllowLeadingDash bool              // AllowLeadingDash permits flag-like values for arguments that forward command flags.
 }
 
 // tool is the SDK-independent definition of one MCP tool.
@@ -179,14 +180,15 @@ func buildTool(command *gcmd.Command, entry allowEntry) (tool, error) {
 		}
 		_, isRequired := required[argument.Name]
 		definition.Arguments = append(definition.Arguments, toolArgument{
-			Name:        argument.Name,
-			Description: argument.Brief,
-			Type:        argumentType,
-			Default:     defaultValue,
-			HasDefault:  hasDefault,
-			Required:    isRequired,
-			IsArg:       argument.IsArg,
-			Orphan:      argument.Orphan,
+			Name:             argument.Name,
+			Description:      argument.Brief,
+			Type:             argumentType,
+			Default:          defaultValue,
+			HasDefault:       hasDefault,
+			Required:         isRequired,
+			IsArg:            argument.IsArg,
+			Orphan:           argument.Orphan,
+			AllowLeadingDash: argumentAllowsLeadingDash(argument.Name),
 		})
 		argumentNames[argument.Name] = struct{}{}
 	}
@@ -205,6 +207,18 @@ func buildTool(command *gcmd.Command, entry allowEntry) (tool, error) {
 
 // helpOptionName mirrors the built-in gcmd help option that is not part of tool input.
 const helpOptionName = "help"
+
+// flagLikeArgumentNames lists command arguments whose values intentionally forward flags.
+var flagLikeArgumentNames = map[string]struct{}{
+	"extra": {},
+	"args":  {},
+}
+
+// argumentAllowsLeadingDash reports whether an argument may receive a flag-like value.
+func argumentAllowsLeadingDash(name string) bool {
+	_, ok := flagLikeArgumentNames[name]
+	return ok
+}
 
 // commandDescription combines the command brief and detailed description.
 func commandDescription(command *gcmd.Command) string {
@@ -342,17 +356,34 @@ func (t tool) recordsSteps() bool {
 	return t.Command[0] == "gen" || t.Command[0] == "init"
 }
 
+// workspaceBoundaryNotice tells MCP clients that path checks are application-level guardrails.
+const workspaceBoundaryNotice = "Path validation confines tool file access to the workspace root, but it is not an operating-system level sandbox."
+
 // sdkTool converts a tool definition to the SDK tool type.
 func (t tool) sdkTool() *sdkmcp.Tool {
 	return &sdkmcp.Tool{
 		Name:        t.Name,
-		Description: t.Description,
+		Description: toolDescriptionWithBoundaryNotice(t.Description),
 		InputSchema: t.inputSchema(),
 		Annotations: t.annotations(),
 	}
 }
 
+// toolDescriptionWithBoundaryNotice appends the workspace boundary notice to a tool description.
+func toolDescriptionWithBoundaryNotice(description string) string {
+	description = strings.TrimSpace(description)
+	if description == "" {
+		return workspaceBoundaryNotice
+	}
+	if strings.Contains(description, workspaceBoundaryNotice) {
+		return description
+	}
+	return description + "\n\n" + workspaceBoundaryNotice
+}
+
 // annotations maps command risk classes to MCP tool annotations.
+// DestructiveHint is always set explicitly so read-only tools are not treated as
+// potentially destructive when clients apply the MCP specification defaults.
 func (t tool) annotations() *sdkmcp.ToolAnnotations {
 	annotations := &sdkmcp.ToolAnnotations{}
 	openWorld := false
@@ -368,9 +399,7 @@ func (t tool) annotations() *sdkmcp.ToolAnnotations {
 		}
 	}
 	annotations.OpenWorldHint = &openWorld
-	if !annotations.ReadOnlyHint {
-		annotations.DestructiveHint = &destructive
-	}
+	annotations.DestructiveHint = &destructive
 	return annotations
 }
 

@@ -28,6 +28,7 @@ import (
 	"github.com/gogf/gf/v2/util/gtag"
 
 	"github.com/gogf/gf/cmd/gf/v2/internal/runstate"
+	"github.com/gogf/gf/cmd/gf/v2/internal/utility/cmdline"
 	"github.com/gogf/gf/cmd/gf/v2/internal/utility/mlog"
 )
 
@@ -90,6 +91,14 @@ gf run main.go -i ".git,node_modules"
 	cRunDc = `
 The "run" command is used for running go codes with hot-compiled-like feature,
 which compiles and runs the go codes asynchronously when codes change.
+Application stdin is closed and application stdout/stderr are streamed through pipes
+(not a TTY) to the terminal and the run log buffer; build failures keep the previous
+application process running and are reported in run status.
+With --control, a loopback-only control endpoint guarded by a random bearer token
+is published in a discovery file under the system temp directory (mode 0600) for
+structured status, logs and stop requests; it does not isolate other processes
+running as the same OS user, and a crashed session may leave a stale discovery
+file that is overwritten by a later session.
 `
 	cRunFileBrief          = `building file path.`
 	cRunPathBrief          = `output directory path for built binary file. it's "./" in default`
@@ -268,6 +277,7 @@ func (app *cRunApp) Rebuild(ctx context.Context, outputPath string) {
 	if app.isStopping() {
 		return
 	}
+	previousStatus := state.Status()
 	state.BeginBuild(time.Now())
 	mlog.Printf("build: %s", app.File)
 	state.AppendLog("run", "info", fmt.Sprintf("build: %s", app.File))
@@ -282,8 +292,8 @@ func (app *cRunApp) Rebuild(ctx context.Context, outputPath string) {
 		}
 		state.CompleteBuild(buildResult)
 		appendBuildOutputLogs(state, buildResult.Output)
-		if stopErr := app.stopCurrentProcess(ctx, 2*time.Second); stopErr != nil {
-			state.AppendLog("run", "error", fmt.Sprintf("stop previous application failed: %v", stopErr))
+		if previousStatus.PID > 0 && app.processAlive() {
+			state.RestoreProcessAfterBuildFailure(previousStatus.PID, previousStatus.Port)
 		}
 		errorText := "build failed"
 		if buildErr != nil {
@@ -304,10 +314,15 @@ func (app *cRunApp) Rebuild(ctx context.Context, outputPath string) {
 	if app.isStopping() {
 		return
 	}
-	args := strings.Fields(app.Args)
-	runCommand := fmt.Sprintf(`%s %s`, outputPath, app.Args)
+	args, splitErr := cmdline.Split(app.Args)
+	if splitErr != nil {
+		state.MarkProcessExited(-1, splitErr.Error())
+		state.AppendLog("run", "error", fmt.Sprintf("parse application arguments failed: %v", splitErr))
+		return
+	}
+	runCommand := strings.TrimSpace(outputPath + " " + app.Args)
 	mlog.Print(runCommand)
-	state.AppendLog("run", "info", "run: "+strings.TrimSpace(runCommand))
+	state.AppendLog("run", "info", "run: "+runCommand)
 	port := runstate.DetectPortFromArgs(args)
 	generation := app.prepareGeneration()
 	if generation == 0 {
@@ -350,8 +365,20 @@ func (app *cRunApp) buildBinary(ctx context.Context, outputPath string) (runstat
 		return app.buildFunc(ctx, outputPath)
 	}
 	started := time.Now()
+	extraArgs, splitErr := cmdline.Split(app.Options)
+	if splitErr != nil {
+		finished := time.Now()
+		result := runstate.BuildResult{
+			ExitCode:   -1,
+			StartedAt:  started,
+			FinishedAt: finished,
+			Output:     splitErr.Error(),
+		}
+		result.DurationMs = finished.Sub(started).Milliseconds()
+		return result, splitErr
+	}
 	args := []string{"build", "-o", outputPath}
-	args = append(args, strings.Fields(app.Options)...)
+	args = append(args, extraArgs...)
 	args = append(args, app.File)
 	command := exec.CommandContext(ctx, "go", args...)
 	command.Dir = app.workspaceRoot()
@@ -484,6 +511,22 @@ func (app *cRunApp) attachProcess(proc runProcess, generation uint64) bool {
 	return true
 }
 
+// processAlive reports whether an attached application process is still running.
+func (app *cRunApp) processAlive() bool {
+	app.processMu.Lock()
+	proc := app.process
+	app.processMu.Unlock()
+	if proc == nil {
+		return false
+	}
+	select {
+	case <-proc.Done():
+		return false
+	default:
+		return true
+	}
+}
+
 // stopCurrentProcess terminates the currently attached application process.
 func (app *cRunApp) stopCurrentProcess(ctx context.Context, grace time.Duration) error {
 	app.processMu.Lock()
@@ -513,19 +556,21 @@ func (app *cRunApp) stop(ctx context.Context) {
 	app.stopping = true
 	cancel := app.cancel
 	app.processMu.Unlock()
+	state := app.stateManager()
+	// Gracefully terminate the running application before canceling the run context,
+	// because context cancellation kills the child process immediately with SIGKILL.
+	if stopErr := app.stopCurrentProcess(ctx, 5*time.Second); stopErr != nil {
+		mlog.Printf("stop application error: %v", stopErr)
+		state.AppendLog("run", "error", fmt.Sprintf("stop application failed: %v", stopErr))
+	}
 	if cancel != nil {
 		cancel()
 	}
 	// Wait for any in-flight rebuild to finish before stopping shared runtime state.
 	app.buildMu.Lock()
-	state := app.stateManager()
-	app.buildMu.Unlock()
-	if stopErr := app.stopCurrentProcess(ctx, 5*time.Second); stopErr != nil {
-		mlog.Printf("stop application error: %v", stopErr)
-		state.AppendLog("run", "error", fmt.Sprintf("stop application failed: %v", stopErr))
-	}
 	state.MarkStopped()
 	state.AppendLog("run", "info", "stopped")
+	app.buildMu.Unlock()
 	if app.controlServer != nil {
 		if closeErr := app.controlServer.Close(ctx); closeErr != nil {
 			mlog.Printf("close control server error: %v", closeErr)
