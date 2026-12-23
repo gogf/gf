@@ -11,12 +11,12 @@ package gins
 import (
 	"context"
 	"fmt"
+	"sync"
 
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/errors/gcode"
 	"github.com/gogf/gf/v2/errors/gerror"
 	"github.com/gogf/gf/v2/internal/consts"
-	"github.com/gogf/gf/v2/internal/instance"
 	"github.com/gogf/gf/v2/internal/intlog"
 	"github.com/gogf/gf/v2/os/gcfg"
 	"github.com/gogf/gf/v2/os/glog"
@@ -24,111 +24,107 @@ import (
 	"github.com/gogf/gf/v2/util/gutil"
 )
 
+// databaseInitializationMutex serializes cold configuration imports and DB initialization.
+var databaseInitializationMutex sync.Mutex
+
+// databaseLoggerState tracks logger initialization without caching DB instances.
+var databaseLoggerState struct {
+	sync.Mutex
+	dbs sync.Map
+}
+
 // Database returns an instance of database ORM object with specified configuration group name.
 // Note that it panics if any error occurs duration instance creating.
 func Database(name ...string) gdb.DB {
-	var (
-		ctx        = context.Background()
-		group      string
-		retryGroup string
-	)
-
-	// Use the effective group for both implicit and explicit cache lookups.
+	ctx := context.Background()
+	group := gdb.GetDefaultGroup()
 	if len(name) > 0 && name[0] != "" {
 		group = name[0]
-	} else {
-		group = gdb.GetDefaultGroup()
 	}
-	instanceKey := fmt.Sprintf("%s.%s", frameCoreComponentNameDatabase, group)
-	db := instance.GetOrSetFuncLock(instanceKey, func() any {
-		// It ignores returned error to avoid file no found error while it's not necessary.
-		var (
-			configMap     map[string]any
-			configNodeKey = consts.ConfigNodeNameDatabase
-		)
-		// It firstly searches the configuration of the instance name.
-		if configData, _ := Config().Data(ctx); len(configData) > 0 {
-			if v, _ := gutil.MapPossibleItemByKey(configData, consts.ConfigNodeNameDatabase); v != "" {
-				configNodeKey = v
-			}
+	if db, err := gdb.Instance(group); err == nil && isDatabaseInitialized(group, db) {
+		return db
+	}
+	databaseInitializationMutex.Lock()
+	defer databaseInitializationMutex.Unlock()
+	if db, err := gdb.Instance(group); err == nil && isDatabaseInitialized(group, db) {
+		return db
+	}
+	var (
+		configMap     map[string]any
+		configNodeKey = consts.ConfigNodeNameDatabase
+	)
+	// It ignores returned error to avoid file no found error while it's not necessary.
+	if configData, _ := Config().Data(ctx); len(configData) > 0 {
+		if v, _ := gutil.MapPossibleItemByKey(configData, consts.ConfigNodeNameDatabase); v != "" {
+			configNodeKey = v
 		}
-		if v, _ := Config().Get(ctx, configNodeKey); !v.IsEmpty() {
-			configMap = v.Map()
-		}
-		// No configuration found, it formats and panics error.
-		if len(configMap) == 0 && !gdb.IsConfigured() {
-			// File configuration object checks.
-			var err error
-			if fileConfig, ok := Config().GetAdapter().(*gcfg.AdapterFile); ok {
-				if _, err = fileConfig.GetFilePath(); err != nil {
-					panic(gerror.WrapCode(gcode.CodeMissingConfiguration, err,
-						`configuration not found, did you miss the configuration file or misspell the configuration file name`,
-					))
-				}
-			}
-			// Panic if nothing found in Config object or in gdb configuration.
-			if len(configMap) == 0 && !gdb.IsConfigured() {
-				panic(gerror.NewCodef(
-					gcode.CodeMissingConfiguration,
-					`database initialization failed: configuration missing for database node "%s"`,
-					consts.ConfigNodeNameDatabase,
+	}
+	if v, _ := Config().Get(ctx, configNodeKey); !v.IsEmpty() {
+		configMap = v.Map()
+	}
+	if len(configMap) == 0 && !gdb.IsConfigured() {
+		if fileConfig, ok := Config().GetAdapter().(*gcfg.AdapterFile); ok {
+			if _, err := fileConfig.GetFilePath(); err != nil {
+				panic(gerror.WrapCode(gcode.CodeMissingConfiguration, err,
+					`configuration not found, did you miss the configuration file or misspell the configuration file name`,
 				))
 			}
 		}
-
-		// An already configured group must not depend on unrelated file entries.
-		if len(configMap) > 0 && !hasDatabaseConfig(group) {
-			loadDatabaseConfig(ctx, configMap)
+		if len(configMap) == 0 && !gdb.IsConfigured() {
+			panic(gerror.NewCodef(
+				gcode.CodeMissingConfiguration,
+				`database initialization failed: configuration missing for database node "%s"`,
+				consts.ConfigNodeNameDatabase,
+			))
 		}
-
-		// NewByGroup resolves an empty argument again. Never cache a different
-		// group under the empty key if the default changed during initialization.
-		if db, err := gdb.NewByGroup(group); err == nil {
-			if group == "" {
-				retryGroup = db.GetGroup()
-			}
-			if retryGroup != "" {
-				if err := db.Close(ctx); err != nil {
-					panic(err)
-				}
-				return nil
-			}
-			// Initialize logger for ORM.
-			var (
-				loggerConfigMap map[string]any
-				loggerNodeName  = fmt.Sprintf("%s.%s", configNodeKey, consts.ConfigNodeNameLogger)
-			)
-			if v, _ := Config().Get(ctx, loggerNodeName); !v.IsEmpty() {
-				loggerConfigMap = v.Map()
-			}
-			if len(loggerConfigMap) == 0 {
-				if v, _ := Config().Get(ctx, configNodeKey); !v.IsEmpty() {
-					loggerConfigMap = v.Map()
-				}
-			}
-			if len(loggerConfigMap) > 0 {
-				if logger, ok := db.GetLogger().(*glog.Logger); ok {
-					if err = logger.SetConfigWithMap(loggerConfigMap); err != nil {
-						panic(err)
-					}
-				}
-			}
-			return db
-		} else {
-			// The new default may only exist in the file skipped for the original group.
-			if group == "" && gerror.Code(err) == gcode.CodeInvalidConfiguration {
-				if retryGroup = gdb.GetDefaultGroup(); retryGroup != "" {
-					return nil
-				}
-			}
-			panic(err)
-		}
-	})
-	// Retry once with an explicit non-empty name, outside the cache lock.
-	if retryGroup != "" {
-		return Database(retryGroup)
 	}
-	return db.(gdb.DB)
+	if len(name) > 0 && name[0] != "" {
+		group = name[0]
+	} else if group == "" {
+		group = gdb.GetDefaultGroup()
+	}
+	if len(configMap) > 0 && !hasDatabaseConfig(group) {
+		loadDatabaseConfig(ctx, configMap)
+	}
+	db, err := gdb.Instance(group)
+	if err != nil {
+		panic(err)
+	}
+	initializeDatabaseLogger(ctx, db, group, configNodeKey)
+	return db
+}
+
+// isDatabaseInitialized reports whether framework initialization completed for the DB instance.
+func isDatabaseInitialized(group string, db gdb.DB) bool {
+	cached, ok := databaseLoggerState.dbs.Load(group)
+	return ok && cached == db
+}
+
+// initializeDatabaseLogger applies framework logger configuration once per DB instance.
+func initializeDatabaseLogger(ctx context.Context, db gdb.DB, group, configNodeKey string) {
+	var loggerConfigMap map[string]any
+	loggerNodeName := fmt.Sprintf("%s.%s", configNodeKey, consts.ConfigNodeNameLogger)
+	if v, _ := Config().Get(ctx, loggerNodeName); !v.IsEmpty() {
+		loggerConfigMap = v.Map()
+	}
+	if len(loggerConfigMap) == 0 {
+		if v, _ := Config().Get(ctx, configNodeKey); !v.IsEmpty() {
+			loggerConfigMap = v.Map()
+		}
+	}
+	databaseLoggerState.Lock()
+	defer databaseLoggerState.Unlock()
+	if cached, ok := databaseLoggerState.dbs.Load(group); ok && cached == db {
+		return
+	}
+	if len(loggerConfigMap) > 0 {
+		if logger, ok := db.GetLogger().(*glog.Logger); ok {
+			if err := logger.SetConfigWithMap(loggerConfigMap); err != nil {
+				panic(err)
+			}
+		}
+	}
+	databaseLoggerState.dbs.Store(group, db)
 }
 
 // loadDatabaseConfig registers missing groups from a grouped or single-node configuration.

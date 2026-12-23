@@ -22,6 +22,7 @@ import (
 	"github.com/gogf/gf/v2/internal/instance"
 	"github.com/gogf/gf/v2/os/gcfg"
 	"github.com/gogf/gf/v2/os/gfile"
+	"github.com/gogf/gf/v2/os/glog"
 	"github.com/gogf/gf/v2/os/gtime"
 	"github.com/gogf/gf/v2/test/gtest"
 )
@@ -113,7 +114,10 @@ func Test_Database_DefaultGroupCache(t *testing.T) {
 		explicit := g.DB(gdb.DefaultGroupName)
 		t.Assert(g.DB().GetGroup(), reportGroup)
 		gdb.SetDefaultGroup(gdb.DefaultGroupName)
-		t.Assert(g.DB() == explicit, true)
+		current, err := gdb.Instance(gdb.DefaultGroupName)
+		t.AssertNil(err)
+		t.Assert(g.DB() == current, true)
+		t.Assert(g.DB() != explicit, true)
 	})
 }
 
@@ -197,4 +201,43 @@ func Test_Database_ConfigPrecedence(t *testing.T) {
 			})
 		})
 	}
+}
+
+// Test_Database_UnifiedInstance checks that the facade and gdb share the same cached instance.
+func Test_Database_UnifiedInstance(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		adapter, err := gcfg.NewAdapterContent(`{"database":{"logger":{"prefix":"db-test"}}}`)
+		t.AssertNil(err)
+		setupDatabase(t, gdb.Config{
+			gdb.DefaultGroupName: {{Type: testDBDriver}},
+			reportGroup:          {{Type: testDBDriver, Host: "program"}},
+		}, adapter)
+		gdb.SetDefaultGroup(reportGroup)
+
+		var (
+			workers = 64
+			dbs     = make(chan gdb.DB, workers)
+			group   sync.WaitGroup
+		)
+		for i := 0; i < workers; i++ {
+			group.Add(1)
+			go func() {
+				defer group.Done()
+				dbs <- g.DB(reportGroup)
+			}()
+		}
+		group.Wait()
+		close(dbs)
+		db := <-dbs
+		for concurrentDB := range dbs {
+			t.Assert(concurrentDB == db, true)
+		}
+		instanceDB, err := gdb.Instance(reportGroup)
+		t.AssertNil(err)
+		t.Assert(db == instanceDB, true)
+		t.Assert(db.GetConfig().Host, "program")
+		logger, ok := db.GetLogger().(*glog.Logger)
+		t.Assert(ok, true)
+		t.Assert(logger.GetConfig().Prefix, "db-test")
+	})
 }

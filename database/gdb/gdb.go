@@ -1050,6 +1050,9 @@ func newDBByConfigNode(node *ConfigNode, group string) (db DB, err error) {
 // which is DefaultGroupName in default.
 func Instance(name ...string) (DB, error) {
 	group := resolveGroup(name)
+	if db, ok := instances.Search(group); ok {
+		return db, nil
+	}
 	return instances.GetOrSetFuncLockWithError(group, func() (DB, error) {
 		return newByGroup(group)
 	})
