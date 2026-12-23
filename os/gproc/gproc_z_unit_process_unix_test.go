@@ -6,6 +6,9 @@
 
 //go:build !windows
 
+// This file tests that Process.Kill and Manager.KillAll reap the processes they kill, without
+// taking the exit status away from a goroutine that is already waiting.
+
 package gproc_test
 
 import (
