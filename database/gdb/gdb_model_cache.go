@@ -158,11 +158,21 @@ func (m *Model) saveSelectResultToCache(
 
 func (m *Model) makeSelectCacheKey(sql string, args ...any) string {
 	var (
+		ctx        = m.GetCtx()
 		table      = m.db.GetCore().guessPrimaryTableName(m.tables)
 		group      = m.db.GetGroup()
 		schema     = m.db.GetSchema()
 		customName = m.cacheOption.Name
 	)
+	if m.schema != "" {
+		schema = m.schema
+	}
+	if actualSchema, err := m.getActualSchema(ctx, schema); err == nil {
+		schema = actualSchema
+	}
+	if actualTable, err := m.getActualTable(ctx, table); err == nil {
+		table = actualTable
+	}
 	return genSelectCacheKey(
 		table,
 		group,
