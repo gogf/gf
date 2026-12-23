@@ -4,6 +4,9 @@
 // If a copy of the MIT was not distributed with this file,
 // You can obtain one at https://github.com/gogf/gf.
 
+// This file tests Result.Structs for slices of builtin types, which are refused, and for slices
+// of named non-struct types and of struct pointers, which are converted from records.
+
 package gdb
 
 import (
@@ -58,6 +61,21 @@ func Test_Result_Structs_BuiltinTypeSlice(t *testing.T) {
 		t.Assert(strings.Contains(err.Error(), `but got "*int"`), true)
 		t.Assert(len(ids), 0)
 	})
+	// The number of pointer levels does not matter.
+	gtest.C(t, func(t *gtest.T) {
+		var ids []**int
+		err := structsResult.Structs(&ids)
+		t.Assert(gerror.Code(err), gcode.CodeInvalidParameter)
+		t.Assert(strings.Contains(err.Error(), `but got "**int"`), true)
+		t.Assert(len(ids), 0)
+	})
+	gtest.C(t, func(t *gtest.T) {
+		var names []**string
+		err := structsResult.Structs(&names)
+		t.Assert(gerror.Code(err), gcode.CodeInvalidParameter)
+		t.Assert(strings.Contains(err.Error(), `but got "**string"`), true)
+		t.Assert(len(names), 0)
+	})
 	gtest.C(t, func(t *gtest.T) {
 		var names []string
 		t.AssertNE(structsResult.Structs(&names), nil)
@@ -83,6 +101,9 @@ func Test_Result_Structs_BuiltinTypeSlice(t *testing.T) {
 		var ids []uint64
 		t.AssertNE(Result{}.Structs(&ids), nil)
 		t.AssertNE(Result(nil).Structs(&ids), nil)
+
+		var pointers []**int
+		t.AssertNE(Result{}.Structs(&pointers), nil)
 	})
 }
 
@@ -101,6 +122,13 @@ func Test_Result_Structs_NamedTypeSlice(t *testing.T) {
 		t.Assert(len(names), 2)
 		t.Assert(*names[0], "john")
 		t.Assert(*names[1], "smith")
+	})
+	gtest.C(t, func(t *gtest.T) {
+		var names []**structsUnmarshalValueName
+		t.AssertNil(structsResult.Structs(&names))
+		t.Assert(len(names), 2)
+		t.Assert(**names[0], "john")
+		t.Assert(**names[1], "smith")
 	})
 	gtest.C(t, func(t *gtest.T) {
 		GetConverter().RegisterAnyConverterFunc(func(from any, to reflect.Value) error {

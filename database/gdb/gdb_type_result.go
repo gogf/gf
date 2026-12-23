@@ -212,11 +212,13 @@ func (r Result) Structs(pointer any) (err error) {
 		// so that the error does not depend on whether records are found.
 		// Named types are not checked, as they may convert records with
 		// UnmarshalValue or with a converter registered to GetConverter.
-		switch elemType.Kind() {
-		case reflect.Struct, reflect.Map, reflect.Pointer:
-			// Converted from records, *[]**struct included.
+		// The check removes every pointer level, so that *[]**int is refused
+		// and *[]**struct is not.
+		switch elemInfo := reflection.OriginTypeAndKind(elemType); elemInfo.OriginKind {
+		case reflect.Struct, reflect.Map:
+			// Converted from records.
 		default:
-			if elemType.PkgPath() == "" {
+			if elemInfo.OriginType.PkgPath() == "" {
 				return gerror.NewCodef(
 					gcode.CodeInvalidParameter,
 					`element of parameter "pointer" should be type of struct/*struct/map/*map, but got "%s"; `+
