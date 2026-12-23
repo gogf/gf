@@ -15,6 +15,8 @@ import (
 	"bytes"
 	"errors"
 	"os/exec"
+	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -98,6 +100,24 @@ func Test_Process_Kill_IgnoresInheritedPipe(t *testing.T) {
 		t.AssertNil(p.Kill())
 		t.AssertLT(time.Since(start), 3*time.Second)
 		assertReaped(t, pid)
+	})
+}
+
+// A process that is not a child of the current one cannot be waited for. Kill ignores that,
+// it does not report a killed process as an error.
+func Test_Process_Kill_NotChild(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		// The shell exits right away and leaves the grandchild behind.
+		out, err := exec.Command("sh", "-c", "sleep 60 >/dev/null 2>&1 & echo $!").Output()
+		t.AssertNil(err)
+		pid, err := strconv.Atoi(strings.TrimSpace(string(out)))
+		t.AssertNil(err)
+
+		manager := gproc.NewManager()
+		manager.AddProcess(pid)
+		t.Assert(manager.Size(), 1)
+		t.AssertNil(manager.GetProcess(pid).Kill())
+		t.Assert(manager.Size(), 0)
 	})
 }
 
