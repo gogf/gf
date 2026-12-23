@@ -133,3 +133,15 @@ func (c *Client) NoUrlEncode() *Client {
 	newClient.SetNoUrlEncode(true)
 	return newClient
 }
+
+// DisableAutoFileUpload is a chaining function that disables legacy "@file:" magic-prefix
+// file uploading for the next request and unconditionally URL-encodes string parameters.
+// Explicit UploadFile values continue to upload files normally.
+//
+// Legacy "@file:" prefix uploading is deprecated due to arbitrary local file exfiltration risks
+// and will be removed in a future major version.
+func (c *Client) DisableAutoFileUpload() *Client {
+	newClient := c.Clone()
+	newClient.SetAutoFileUpload(false)
+	return newClient
+}

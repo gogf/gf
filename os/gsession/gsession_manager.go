@@ -34,6 +34,10 @@ func New(ttl time.Duration, storage ...Storage) *Manager {
 // New creates or fetches the session for given session id.
 // The parameter `sessionId` is optional, it creates a new one if not it's passed
 // depending on Storage.New.
+//
+// Note: New treats an explicitly passed `sessionId` as server-trusted. When initializing
+// a session from untrusted client input (such as HTTP cookies or headers), use NewFromClient
+// instead to prevent session fixation attacks.
 func (m *Manager) New(ctx context.Context, sessionId ...string) *Session {
 	var id string
 	if len(sessionId) > 0 && sessionId[0] != "" {
@@ -43,6 +47,19 @@ func (m *Manager) New(ctx context.Context, sessionId ...string) *Session {
 		id:      id,
 		ctx:     ctx,
 		manager: m,
+	}
+}
+
+// NewFromClient creates a session associated with an untrusted client-supplied session id.
+// Unlike New or Session.SetId, if `sessionId` does not match an existing session in storage
+// (or is rejected by storage as an invalid parameter), Session initialization discards it
+// and generates a fresh session id to prevent session fixation attacks.
+func (m *Manager) NewFromClient(ctx context.Context, sessionId string) *Session {
+	return &Session{
+		id:           sessionId,
+		ctx:          ctx,
+		idFromClient: sessionId != "",
+		manager:      m,
 	}
 }
 
