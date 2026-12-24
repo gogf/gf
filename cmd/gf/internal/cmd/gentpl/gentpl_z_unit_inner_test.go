@@ -346,7 +346,7 @@ func Test_LoadTplTemplates_Source(t *testing.T) {
 
 		templates, err := loadTplTemplates()
 		t.AssertNil(err)
-		t.Assert(len(templates), 6)
+		t.Assert(len(templates), 5)
 		for _, tpl := range templates {
 			if tpl.RelativePath == "docs" {
 				t.Assert(gfile.Exists(tpl.source), true)

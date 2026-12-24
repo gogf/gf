@@ -136,7 +136,7 @@ func Test_Gen_Tpl_Sqlite3(t *testing.T) {
 
 		files, err := gfile.ScanDir(p.path, "*.go", true)
 		t.AssertNil(err)
-		t.Assert(len(files), 5)
+		t.Assert(len(files), 4)
 
 		entity := p.readOutput("internal/model/entity/table_user.gen.go")
 		t.Assert(gstr.Contains(entity, `package entity`), true)
@@ -155,15 +155,6 @@ func Test_Gen_Tpl_Sqlite3(t *testing.T) {
 			true,
 		)
 
-		controller := p.readOutput("internal/controller/table_user.gen.go")
-		t.Assert(gstr.Contains(controller, `"example.com/demo/internal/dao"`), true)
-		t.Assert(gstr.Contains(controller, "func (c *TableUserController) Create(r *ghttp.Request)"), true)
-		t.Assert(gstr.Contains(controller, "r.Context()"), true)
-		t.Assert(gstr.Contains(controller, "context.Context"), false)
-		t.Assert(gstr.Contains(controller, "filterTableUserData(r.GetMap())"), true)
-		t.Assert(gstr.Contains(controller, "primary key field id is required"), true)
-		t.Assert(gstr.Contains(controller, `delete(data, "id")`), true)
-
 		dao := p.readOutput("internal/dao/table_user.gen.go")
 		t.Assert(gstr.Contains(dao, `"example.com/demo/internal/dao/internal"`), true)
 		t.Assert(gstr.Contains(dao, `"example.com/demo/internal/model/entity"`), true)
@@ -175,6 +166,9 @@ func Test_Gen_Tpl_Sqlite3(t *testing.T) {
 
 		do := p.readOutput("internal/model/do/table_user.gen.go")
 		t.Assert(gstr.Contains(do, "orm:\"table:table_user, do:true\""), true)
+		t.Assert(gstr.Contains(do, "`orm:\"id\"`"), true)
+		t.Assert(gstr.Contains(do, "`orm:\"created_at\"`"), true)
+		t.Assert(gstr.Contains(do, "json:"), false)
 	})
 }
 
@@ -218,12 +212,6 @@ func Test_Gen_Tpl_NoPrimaryKey(t *testing.T) {
 		err := p.gen(CGenTplInput{Tables: "log"})
 		t.AssertNil(err)
 
-		controller := p.readOutput("internal/controller/log.gen.go")
-		t.Assert(gstr.Contains(controller, "func (c *LogController) Update(r *ghttp.Request)"), true)
-		t.Assert(gstr.Contains(controller, `where := filterLogData(r.Get("where").Map())`), true)
-		t.Assert(gstr.Contains(controller, `"msg", "code"`), true)
-		t.Assert(gstr.Contains(controller, "where parameter is required"), true)
-		t.Assert(gstr.Contains(controller, "delete(data"), false)
 		dao := p.readOutput("internal/dao/log.gen.go")
 		t.Assert(gstr.Contains(dao, "OrderDesc"), false)
 		t.Assert(gstr.Contains(dao, "List("), true)
@@ -240,7 +228,7 @@ func Test_Gen_Tpl_MultiTables(t *testing.T) {
 
 		files, err := gfile.ScanDir(p.path, "*.gen.go", true)
 		t.AssertNil(err)
-		t.Assert(len(files), 10)
+		t.Assert(len(files), 8)
 		t.Assert(gfile.Exists(filepath.Join(p.path, "internal", "model", "entity", "table_user.gen.go")), true)
 		t.Assert(gfile.Exists(filepath.Join(p.path, "internal", "model", "entity", "log.gen.go")), true)
 	})
@@ -282,8 +270,8 @@ func Test_Gen_Tpl_ExplicitImportPrefix(t *testing.T) {
 			ImportPrefix: `example.com/custom\internal\`,
 		})
 		t.AssertNil(err)
-		controller := p.readOutput("internal/controller/table_user.gen.go")
-		t.Assert(gstr.Contains(controller, `"example.com/custom/internal/dao"`), true)
+		dao := p.readOutput("internal/dao/table_user.gen.go")
+		t.Assert(gstr.Contains(dao, `"example.com/custom/internal/dao/internal"`), true)
 	})
 }
 
@@ -349,7 +337,6 @@ func Test_Gen_Tpl_Init(t *testing.T) {
 		t.AssertNil(err)
 
 		expected := []string{
-			"hack/template/controller/{{.table.Name}}.gen.tpl",
 			"hack/template/dao/internal/{{.table.Name}}.gen.tpl",
 			"hack/template/dao/{{.table.Name}}.gen.tpl",
 			"hack/template/model/do/{{.table.Name}}.gen.tpl",
@@ -369,7 +356,7 @@ func Test_Gen_Tpl_Init(t *testing.T) {
 		// Templates under hack/template are discovered after init.
 		templates, err := loadTplTemplates()
 		t.AssertNil(err)
-		t.Assert(len(templates), 5)
+		t.Assert(len(templates), 4)
 	})
 }
 
@@ -384,10 +371,10 @@ func Test_Gen_Tpl_PromptInitTemplates(t *testing.T) {
 		t.Assert(gfile.Exists(filepath.Join(p.path, "hack", "template", "model", "entity", "{{.table.Name}}.gen.tpl")), true)
 		files, err := gfile.ScanDir(p.path, "*.tpl", true)
 		t.AssertNil(err)
-		t.Assert(len(files), 5)
+		t.Assert(len(files), 4)
 		files, err = gfile.ScanDir(p.path, "*.gen.go", true)
 		t.AssertNil(err)
-		t.Assert(len(files), 5)
+		t.Assert(len(files), 4)
 	})
 	gtest.C(t, func(t *gtest.T) {
 		// Answer yes with an existing empty hack/template directory.
@@ -399,7 +386,7 @@ func Test_Gen_Tpl_PromptInitTemplates(t *testing.T) {
 		t.AssertNil(err)
 		files, err := gfile.ScanDir(p.path, "*.tpl", true)
 		t.AssertNil(err)
-		t.Assert(len(files), 5)
+		t.Assert(len(files), 4)
 	})
 	gtest.C(t, func(t *gtest.T) {
 		// Answer no: nothing is written, the builtin templates are used.
@@ -411,7 +398,7 @@ func Test_Gen_Tpl_PromptInitTemplates(t *testing.T) {
 		t.Assert(gfile.Exists(filepath.Join(p.path, "hack")), false)
 		files, err := gfile.ScanDir(p.path, "*.gen.go", true)
 		t.AssertNil(err)
-		t.Assert(len(files), 5)
+		t.Assert(len(files), 4)
 	})
 	gtest.C(t, func(t *gtest.T) {
 		// Empty input (EOF) is treated as no.
