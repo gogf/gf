@@ -71,8 +71,15 @@ func Test_Process_Kill_KeepsExitStatusForWaiter(t *testing.T) {
 			pid, err := p.Start(gctx.New())
 			t.AssertNil(err)
 
-			done := make(chan error, 1)
-			go func() { done <- p.Wait() }()
+			var (
+				started = make(chan struct{})
+				done    = make(chan error, 1)
+			)
+			go func() {
+				close(started)
+				done <- p.Wait()
+			}()
+			<-started
 			// Let the goroutine block in Wait.
 			time.Sleep(5 * time.Millisecond)
 			t.AssertNil(p.Kill())
@@ -80,6 +87,8 @@ func Test_Process_Kill_KeepsExitStatusForWaiter(t *testing.T) {
 			var exitErr *exec.ExitError
 			t.Assert(errors.As(<-done, &exitErr), true)
 			t.Assert(exitErr.Sys().(syscall.WaitStatus).Signal(), syscall.SIGKILL)
+			// Kill must not wait for the process again and release it, which resets the pid.
+			t.Assert(p.Pid(), pid)
 			assertReaped(t, pid)
 		}
 	})

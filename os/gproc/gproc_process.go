@@ -166,6 +166,12 @@ func (p *Process) Kill() (err error) {
 	if p.Process == nil {
 		return gerror.NewCode(gcode.CodeInvalidOperation, "kill process failed: process not started")
 	}
+	// It must decide who reaps the process before killing it. After that, a goroutine blocked
+	// in Wait might reap it and unlock at any moment, and it must not be waited for twice.
+	reap := p.waitMu.TryLock()
+	if reap {
+		defer p.waitMu.Unlock()
+	}
 	err = p.Process.Kill()
 	if err != nil {
 		err = gerror.Wrapf(err, `kill process failed for pid "%d"`, p.Process.Pid)
@@ -174,17 +180,18 @@ func (p *Process) Kill() (err error) {
 	if p.Manager != nil {
 		p.Manager.processes.Remove(p.Pid())
 	}
-	if !p.waitMu.TryLock() {
+	if !reap {
 		return nil
 	}
-	defer p.waitMu.Unlock()
 	// It must not call Release before Wait: waiting for a released process fails immediately
 	// without reaping it. It does not call Cmd.Wait either, which also waits for the output
 	// pipes, and these might be kept open by descendants of the process.
 	if _, err = p.Process.Wait(); err != nil {
 		// It ignores this error, just log it. The process might not be a child of current one.
 		intlog.Errorf(context.TODO(), `%+v`, err)
-		_ = p.Process.Release()
+		if err = p.Process.Release(); err != nil {
+			intlog.Errorf(context.TODO(), `%+v`, err)
+		}
 	}
 	return nil
 }
