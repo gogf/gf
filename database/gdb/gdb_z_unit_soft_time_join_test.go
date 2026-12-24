@@ -365,3 +365,24 @@ func Test_Model_SoftDelete_Join_RawTables(t *testing.T) {
 		}
 	})
 }
+
+// Test_isWrappedOnCondition checks the parenthesis test of an ON condition directly, including
+// the fallbacks for a comment, a quote or a parenthesis group that the tables string never closes.
+func Test_isWrappedOnCondition(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		for _, c := range []struct {
+			tables string
+			expect bool
+		}{
+			{`(y.id=x.id)`, true},
+			{`(y.id=x.id) LEFT JOIN c z ON (z.id=x.id)`, true},
+			{`(y.id=x.id) OR (y.parent_id=x.id)`, false},
+			{`(y.id=x.id /* unterminated`, false},
+			{`(y.id=x.id -- no newline`, false},
+			{`(y.id=x.id`, false},
+			{`(y.t=')`, false},
+		} {
+			t.Assert(isWrappedOnCondition(c.tables, 0), c.expect)
+		}
+	})
+}

@@ -343,7 +343,7 @@ func (m *softTimeMaintainer) getDeleteCondition(
 			// original condition cannot bypass the soft delete condition. Without an ON
 			// condition wrapped by one parenthesis group it stays in WHERE.
 			if leftJoinConditionInOn && loc[2] != -1 && loc[6] != -1 &&
-				gstr.SplitAndTrim(tables[loc[2]:loc[3]], " ")[0] == string(joinOperatorLeft) &&
+				strings.HasPrefix(tables[loc[2]:loc[3]], string(joinOperatorLeft)) &&
 				isWrappedOnCondition(tables, loc[1]-1) {
 				builder.WriteString(tables[last:loc[0]])
 				builder.WriteString(prefix + condition + ")" + sqlAnd + "(")
