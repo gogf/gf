@@ -75,6 +75,9 @@ func Test_TplFieldLocalType(t *testing.T) {
 					"json":      gdb.LocalTypeJson,
 					"jsonb":     gdb.LocalTypeJsonb,
 					"varchar":   gdb.LocalTypeString,
+					"uuid":      gdb.LocalTypeUUID,
+					"uuid_arr":  gdb.LocalTypeUUIDSlice,
+					"int128":    gdb.LocalTypeBigInt,
 				},
 			}
 		)
@@ -92,6 +95,9 @@ func Test_TplFieldLocalType(t *testing.T) {
 			{"json", "string", ""},
 			{"jsonb", "string", ""},
 			{"varchar", "string", ""},
+			{"uuid", "uuid.UUID", "github.com/google/uuid"},
+			{"uuid_arr", "[]uuid.UUID", "github.com/google/uuid"},
+			{"int128", "string", ""},
 		} {
 			localTypeName, importPath, err := tplFieldLocalType(ctx, db, c.fieldType)
 			t.AssertNil(err)
@@ -230,7 +236,9 @@ func Test_TplImportPrefixFromGoMod(t *testing.T) {
 			goModPath = filepath.Join(projPath, "go.mod")
 		)
 		t.AssertNil(gfile.Mkdir(projPath))
-		defer gfile.Remove(projPath)
+		defer func() {
+			t.AssertNil(gfile.Remove(projPath))
+		}()
 		t.AssertNil(gfile.PutContents(goModPath, "module example.com/demo\n\ngo 1.26.0\n"))
 
 		t.Assert(tplImportPrefixFromGoMod(goModPath, filepath.Join(projPath, "internal")), "example.com/demo/internal")
@@ -244,7 +252,9 @@ func Test_TplImportPrefixFromGoMod(t *testing.T) {
 		// Invalid go.mod.
 		badPath := gfile.Temp(guid.S())
 		t.AssertNil(gfile.Mkdir(badPath))
-		defer gfile.Remove(badPath)
+		defer func() {
+			t.AssertNil(gfile.Remove(badPath))
+		}()
 		t.AssertNil(gfile.PutContents(filepath.Join(badPath, "go.mod"), "module\n"))
 		t.Assert(tplImportPrefixFromGoMod(filepath.Join(badPath, "go.mod"), filepath.Join(badPath, "internal")), "")
 	})
@@ -257,12 +267,27 @@ func Test_OpenTplDB(t *testing.T) {
 		t.AssertNE(err, nil)
 		t.Assert(gstr.Contains(err.Error(), "database configuration failed"), true)
 
-		// No link and no database configuration.
+		// Configured group without link.
+		projPath := gfile.Temp(guid.S())
+		t.AssertNil(gfile.Mkdir(projPath))
+		defer func() {
+			t.AssertNil(gfile.Remove(projPath))
+		}()
 		savedConfig := gdb.GetAllConfig()
-		t.AssertNil(gdb.SetConfig(gdb.Config{}))
+		t.AssertNil(gdb.SetConfig(gdb.Config{
+			"tpl_test": gdb.ConfigGroup{
+				{Link: "sqlite::@file(" + filepath.ToSlash(filepath.Join(projPath, "db.sqlite3")) + ")"},
+			},
+		}))
 		defer func() {
 			t.AssertNil(gdb.SetConfig(savedConfig))
 		}()
+		db, err := openTplDB(CGenTplInput{Group: "tpl_test"})
+		t.AssertNil(err)
+		t.AssertNE(db, nil)
+
+		// No link and no database configuration.
+		t.AssertNil(gdb.SetConfig(gdb.Config{}))
 		_, err = openTplDB(CGenTplInput{Group: "default"})
 		t.AssertNE(err, nil)
 		t.Assert(gstr.Contains(err.Error(), "database initialization failed"), true)
@@ -307,12 +332,16 @@ func Test_LoadTplTemplates_Source(t *testing.T) {
 	gtest.C(t, func(t *gtest.T) {
 		projPath := gfile.Temp(guid.S())
 		t.AssertNil(gfile.Mkdir(projPath))
-		defer gfile.Remove(projPath)
+		defer func() {
+			t.AssertNil(gfile.Remove(projPath))
+		}()
 		t.AssertNil(gfile.PutContents(
 			filepath.Join(projPath, "hack", "template", "docs", "{{.table.Name}}.gen.tpl"), "package docs\n",
 		))
 		origWd := gfile.Pwd()
-		defer gfile.Chdir(origWd)
+		defer func() {
+			t.AssertNil(gfile.Chdir(origWd))
+		}()
 		t.AssertNil(gfile.Chdir(projPath))
 
 		templates, err := loadTplTemplates()

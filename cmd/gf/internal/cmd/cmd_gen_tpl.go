@@ -5,6 +5,7 @@
 // You can obtain one at https://github.com/gogf/gf.
 
 // This file registers the `gf gen tpl` command and its subcommands.
+
 package cmd
 
 import (

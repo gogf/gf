@@ -6,6 +6,7 @@
 
 // This file implements the `gf gen tpl init` command, which writes the
 // embedded builtin templates to the `<hack>/template` directory.
+
 package gentpl
 
 import (

@@ -6,6 +6,7 @@
 
 // This file defines the table and field metadata exposed to templates,
 // including table name filtering and local go type mapping.
+
 package gentpl
 
 import (
@@ -166,6 +167,18 @@ func tplFieldLocalType(ctx context.Context, db gdb.DB, fieldType string) (localT
 
 	case gdb.LocalTypeJson, gdb.LocalTypeJsonb:
 		localTypeName = "string"
+
+	case gdb.LocalTypeBigInt:
+		// gdb converts big integer values to string.
+		localTypeName = "string"
+
+	case gdb.LocalTypeUUID:
+		localTypeName = "uuid.UUID"
+		importPath = "github.com/google/uuid"
+
+	case gdb.LocalTypeUUIDSlice:
+		localTypeName = "[]uuid.UUID"
+		importPath = "github.com/google/uuid"
 	}
 	return localTypeName, importPath, nil
 }

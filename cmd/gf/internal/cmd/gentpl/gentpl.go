@@ -102,10 +102,13 @@ func (c CGenTpl) Tpl(ctx context.Context, in CGenTplInput) (out *CGenTplOutput, 
 	if err != nil {
 		return nil, err
 	}
-	if err = generateTplFiles(ctx, in.Path, importPrefix, tables, templates); err != nil {
+	generatedFiles, err := generateTplFiles(ctx, in.Path, importPrefix, tables, templates)
+	if err != nil {
 		return nil, err
 	}
-	utils.GoFmt(in.Path)
+	for _, generatedFile := range generatedFiles {
+		utils.GoFmt(generatedFile)
+	}
 	mlog.Print("done!")
 	return &CGenTplOutput{}, nil
 }

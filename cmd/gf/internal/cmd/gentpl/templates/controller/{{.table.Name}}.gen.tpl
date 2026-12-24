@@ -5,8 +5,6 @@
 package controller
 
 import (
-	"context"
-
 	"github.com/gogf/gf/v2/errors/gerror"
 	"github.com/gogf/gf/v2/frame/g"
 	"github.com/gogf/gf/v2/net/ghttp"
@@ -23,6 +21,21 @@ func New{{.table.NameCaseCamel}}Controller() *{{.table.NameCaseCamel}}Controller
 	return &{{.table.NameCaseCamel}}Controller{}
 }
 
+var {{.table.NameCaseCamelLower}}Fields = []string{
+	{{range $i, $field := .table.Fields}}{{if $i}}, {{end}}"{{$field.Name}}"{{end}},
+}
+
+// filter{{.table.NameCaseCamel}}Data keeps only the known fields of table {{.table.Name}}.
+func filter{{.table.NameCaseCamel}}Data(data g.Map) g.Map {
+	filtered := g.Map{}
+	for _, field := range {{.table.NameCaseCamelLower}}Fields {
+		if value, ok := data[field]; ok {
+			filtered[field] = value
+		}
+	}
+	return filtered
+}
+
 {{if $primaryKeys}}// get{{.table.NameCaseCamel}}Where builds the where condition from the primary key request parameters.
 func get{{.table.NameCaseCamel}}Where(r *ghttp.Request) (g.Map, error) {
 	where := g.Map{}
@@ -32,9 +45,9 @@ func get{{.table.NameCaseCamel}}Where(r *ghttp.Request) (g.Map, error) {
 	where["{{$field.Name}}"] = r.Get("{{$field.Name}}").String()
 	{{end}}return where, nil
 }
-{{else}}// get{{.table.NameCaseCamel}}Where reads the where condition from the "where" request parameter.
+{{else}}// get{{.table.NameCaseCamel}}Where builds the where condition from the "where" request parameters.
 func get{{.table.NameCaseCamel}}Where(r *ghttp.Request) (g.Map, error) {
-	where := r.Get("where").Map()
+	where := filter{{.table.NameCaseCamel}}Data(r.Get("where").Map())
 	if len(where) == 0 {
 		return nil, gerror.New("where parameter is required")
 	}
@@ -42,8 +55,8 @@ func get{{.table.NameCaseCamel}}Where(r *ghttp.Request) (g.Map, error) {
 }
 {{end}}
 // Create handles creating a record of table {{.table.Name}}.
-func (c *{{.table.NameCaseCamel}}Controller) Create(ctx context.Context, r *ghttp.Request) {
-	id, err := dao.{{.table.NameCaseCamel}}.Create(ctx, r.GetMap())
+func (c *{{.table.NameCaseCamel}}Controller) Create(r *ghttp.Request) {
+	id, err := dao.{{.table.NameCaseCamel}}.Create(r.Context(), filter{{.table.NameCaseCamel}}Data(r.GetMap()))
 	if err != nil {
 		r.Response.WriteJson(g.Map{"code": -1, "message": err.Error()})
 		return
@@ -52,15 +65,15 @@ func (c *{{.table.NameCaseCamel}}Controller) Create(ctx context.Context, r *ghtt
 }
 
 // Update handles updating records of table {{.table.Name}} by the where condition.
-func (c *{{.table.NameCaseCamel}}Controller) Update(ctx context.Context, r *ghttp.Request) {
+func (c *{{.table.NameCaseCamel}}Controller) Update(r *ghttp.Request) {
 	where, err := get{{.table.NameCaseCamel}}Where(r)
 	if err != nil {
 		r.Response.WriteJson(g.Map{"code": -1, "message": err.Error()})
 		return
 	}
-	data := r.GetMap()
+	data := filter{{.table.NameCaseCamel}}Data(r.GetMap())
 	{{range $field := $primaryKeys}}delete(data, "{{$field.Name}}")
-	{{end}}rows, err := dao.{{.table.NameCaseCamel}}.Update(ctx, where, data)
+	{{end}}rows, err := dao.{{.table.NameCaseCamel}}.Update(r.Context(), where, data)
 	if err != nil {
 		r.Response.WriteJson(g.Map{"code": -1, "message": err.Error()})
 		return
@@ -69,13 +82,13 @@ func (c *{{.table.NameCaseCamel}}Controller) Update(ctx context.Context, r *ghtt
 }
 
 // Delete handles deleting records of table {{.table.Name}} by the where condition.
-func (c *{{.table.NameCaseCamel}}Controller) Delete(ctx context.Context, r *ghttp.Request) {
+func (c *{{.table.NameCaseCamel}}Controller) Delete(r *ghttp.Request) {
 	where, err := get{{.table.NameCaseCamel}}Where(r)
 	if err != nil {
 		r.Response.WriteJson(g.Map{"code": -1, "message": err.Error()})
 		return
 	}
-	rows, err := dao.{{.table.NameCaseCamel}}.Delete(ctx, where)
+	rows, err := dao.{{.table.NameCaseCamel}}.Delete(r.Context(), where)
 	if err != nil {
 		r.Response.WriteJson(g.Map{"code": -1, "message": err.Error()})
 		return
@@ -84,13 +97,13 @@ func (c *{{.table.NameCaseCamel}}Controller) Delete(ctx context.Context, r *ghtt
 }
 
 // Get handles retrieving one record of table {{.table.Name}} by the where condition.
-func (c *{{.table.NameCaseCamel}}Controller) Get(ctx context.Context, r *ghttp.Request) {
+func (c *{{.table.NameCaseCamel}}Controller) Get(r *ghttp.Request) {
 	where, err := get{{.table.NameCaseCamel}}Where(r)
 	if err != nil {
 		r.Response.WriteJson(g.Map{"code": -1, "message": err.Error()})
 		return
 	}
-	record, err := dao.{{.table.NameCaseCamel}}.Get(ctx, where)
+	record, err := dao.{{.table.NameCaseCamel}}.Get(r.Context(), where)
 	if err != nil {
 		r.Response.WriteJson(g.Map{"code": -1, "message": err.Error()})
 		return
@@ -99,7 +112,7 @@ func (c *{{.table.NameCaseCamel}}Controller) Get(ctx context.Context, r *ghttp.R
 }
 
 // List handles retrieving records of table {{.table.Name}} with pagination and field filters.
-func (c *{{.table.NameCaseCamel}}Controller) List(ctx context.Context, r *ghttp.Request) {
+func (c *{{.table.NameCaseCamel}}Controller) List(r *ghttp.Request) {
 	page := r.GetQuery("page", 1).Int()
 	size := r.GetQuery("size", 10).Int()
 	if page < 1 {
@@ -112,16 +125,14 @@ func (c *{{.table.NameCaseCamel}}Controller) List(ctx context.Context, r *ghttp.
 		size = 100
 	}
 	where := g.Map{}
-	for _, field := range []string{
-		{{range $i, $field := .table.Fields}}{{if $i}}, {{end}}"{{$field.Name}}"{{end}},
-	} {
+	for _, field := range {{.table.NameCaseCamelLower}}Fields {
 		value := r.GetQuery(field)
 		if value.IsEmpty() {
 			continue
 		}
 		where[field] = value.String()
 	}
-	records, total, err := dao.{{.table.NameCaseCamel}}.List(ctx, where, page, size)
+	records, total, err := dao.{{.table.NameCaseCamel}}.List(r.Context(), where, page, size)
 	if err != nil {
 		r.Response.WriteJson(g.Map{"code": -1, "message": err.Error()})
 		return

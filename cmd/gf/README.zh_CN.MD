@@ -68,6 +68,7 @@ go install github.com/gogf/gf/cmd/gf/v2@v2.5.5 # 特定版本(应该 >= v2.5.5)
 | `gf gen pb` | 解析`proto`文件，生成`protobuf`代码 |
 | `gf gen pbentity` | 生成`protobuf3`格式的`entity`消息文件 |
 | `gf gen enums` | 解析项目中的`Go`文件，生成枚举定义文件 |
+| `gf gen tpl` | 根据数据库表与模板生成`Go`代码；`gf gen tpl init` 可将内置模板导出到`hack/template`进行自定义 |
 
 ### 2.3 环境与辅助
 

@@ -157,6 +157,10 @@ func Test_Gen_Tpl_Sqlite3(t *testing.T) {
 
 		controller := p.readOutput("internal/controller/table_user.gen.go")
 		t.Assert(gstr.Contains(controller, `"example.com/demo/internal/dao"`), true)
+		t.Assert(gstr.Contains(controller, "func (c *TableUserController) Create(r *ghttp.Request)"), true)
+		t.Assert(gstr.Contains(controller, "r.Context()"), true)
+		t.Assert(gstr.Contains(controller, "context.Context"), false)
+		t.Assert(gstr.Contains(controller, "filterTableUserData(r.GetMap())"), true)
 		t.Assert(gstr.Contains(controller, "primary key field id is required"), true)
 		t.Assert(gstr.Contains(controller, `delete(data, "id")`), true)
 
@@ -215,6 +219,9 @@ func Test_Gen_Tpl_NoPrimaryKey(t *testing.T) {
 		t.AssertNil(err)
 
 		controller := p.readOutput("internal/controller/log.gen.go")
+		t.Assert(gstr.Contains(controller, "func (c *LogController) Update(r *ghttp.Request)"), true)
+		t.Assert(gstr.Contains(controller, `where := filterLogData(r.Get("where").Map())`), true)
+		t.Assert(gstr.Contains(controller, `"msg", "code"`), true)
 		t.Assert(gstr.Contains(controller, "where parameter is required"), true)
 		t.Assert(gstr.Contains(controller, "delete(data"), false)
 		dao := p.readOutput("internal/dao/log.gen.go")
@@ -328,10 +335,14 @@ func Test_Gen_Tpl_Init(t *testing.T) {
 	gtest.C(t, func(t *gtest.T) {
 		projPath := gfile.Temp(guid.S())
 		t.AssertNil(gfile.Mkdir(projPath))
-		defer gfile.Remove(projPath)
+		defer func() {
+			t.AssertNil(gfile.Remove(projPath))
+		}()
 
 		origWd := gfile.Pwd()
-		defer gfile.Chdir(origWd)
+		defer func() {
+			t.AssertNil(gfile.Chdir(origWd))
+		}()
 		t.AssertNil(gfile.Chdir(projPath))
 
 		_, err := CGenTpl{}.Init(context.Background(), CGenTplInitInput{})

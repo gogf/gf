@@ -64,9 +64,13 @@ func Test_Gen_Tpl_InitCommand(t *testing.T) {
 
 		projPath := gfile.Temp(guid.S())
 		t.AssertNil(gfile.Mkdir(projPath))
-		defer gfile.Remove(projPath)
+		defer func() {
+			t.AssertNil(gfile.Remove(projPath))
+		}()
 		origWd := gfile.Pwd()
-		defer gfile.Chdir(origWd)
+		defer func() {
+			t.AssertNil(gfile.Chdir(origWd))
+		}()
 		t.AssertNil(gfile.Chdir(projPath))
 
 		command, err := gcmd.NewFromObject(Gen)
