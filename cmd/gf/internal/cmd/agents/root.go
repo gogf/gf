@@ -13,6 +13,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // skipInvalidProjectMessage is printed when the working tree is not an
@@ -28,6 +29,56 @@ func DiscoverProjectRoot() (string, bool, error) {
 	}
 	root, found := DiscoverProjectRootFrom(current)
 	return root, found, nil
+}
+
+// DiscoverProjectRootWithin walks upward from start like DiscoverProjectRootFrom,
+// but never ascends above boundary when boundary is non-empty.
+func DiscoverProjectRootWithin(start, boundary string) (string, bool, error) {
+	current, err := filepath.Abs(start)
+	if err != nil {
+		return "", false, err
+	}
+	if resolved, evalErr := filepath.EvalSymlinks(current); evalErr == nil {
+		current = resolved
+	}
+	if boundary != "" {
+		boundary, err = filepath.Abs(boundary)
+		if err != nil {
+			return "", false, err
+		}
+		if resolved, evalErr := filepath.EvalSymlinks(boundary); evalErr == nil {
+			boundary = resolved
+		}
+		if !pathWithinBoundary(boundary, current) {
+			return "", false, nil
+		}
+	}
+	for {
+		if isAgentsProjectRoot(current) {
+			return current, true, nil
+		}
+		if boundary != "" && filepath.Clean(current) == filepath.Clean(boundary) {
+			break
+		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			break
+		}
+		if boundary != "" && !pathWithinBoundary(boundary, parent) {
+			break
+		}
+		current = parent
+	}
+	return "", false, nil
+}
+
+// pathWithinBoundary reports whether path is equal to or below boundary.
+func pathWithinBoundary(boundary, path string) bool {
+	relative, err := filepath.Rel(boundary, path)
+	if err != nil || filepath.IsAbs(relative) {
+		return false
+	}
+	return relative == "." || (relative != ".." && !strings.HasPrefix(relative, ".."+string(os.PathSeparator)))
 }
 
 // DiscoverProjectRootFrom walks upward from start looking for .agents/ and AGENTS.md.

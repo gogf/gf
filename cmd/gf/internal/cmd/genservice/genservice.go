@@ -25,6 +25,7 @@ import (
 	"github.com/gogf/gf/v2/util/gtag"
 
 	"github.com/gogf/gf/cmd/gf/v2/internal/utility/mlog"
+	"github.com/gogf/gf/cmd/gf/v2/internal/utility/pathguard"
 	"github.com/gogf/gf/cmd/gf/v2/internal/utility/utils"
 )
 
@@ -127,6 +128,12 @@ func (c CGenService) Service(ctx context.Context, in CGenServiceInput) (out *CGe
 // generate parses source packages and writes service files.
 // The watch-file path calls it again, so the deprecation notice is printed only once.
 func (c CGenService) generate(ctx context.Context, in CGenServiceInput) (out *CGenServiceOutput, err error) {
+	if err = pathguard.ValidatePath(in.DstFolder); err != nil {
+		return nil, err
+	}
+	if err = pathguard.ValidatePath(in.SrcFolder); err != nil {
+		return nil, err
+	}
 	in.SrcFolder = filepath.ToSlash(in.SrcFolder)
 	in.SrcFolder = gstr.TrimRight(in.SrcFolder, `/`)
 	in.WatchFile = filepath.ToSlash(in.WatchFile)
@@ -322,7 +329,7 @@ func (c CGenService) generate(ctx context.Context, in CGenServiceInput) (out *CG
 				utils.IsFileDoNotEdit(relativeFilePath) {
 
 				mlog.Printf(`remove no longer used service file: %s`, relativeFilePath)
-				if err = gfile.RemoveFile(file); err != nil {
+				if err = pathguard.RemoveFile(file); err != nil {
 					return nil, err
 				}
 			}
@@ -402,7 +409,7 @@ func (c CGenService) checkAndUpdateMain(srcFolder string) (err error) {
 		return err
 	}
 	mlog.Print(`update main.go`)
-	err = gfile.PutContents(mainFilePath, mainFileContent)
+	err = pathguard.WriteFile(mainFilePath, mainFileContent)
 	utils.GoFmt(mainFilePath)
 	return
 }

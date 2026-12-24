@@ -8,11 +8,14 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gogf/gf/v2/container/gtype"
@@ -24,6 +27,8 @@ import (
 	"github.com/gogf/gf/v2/os/gtimer"
 	"github.com/gogf/gf/v2/util/gtag"
 
+	"github.com/gogf/gf/cmd/gf/v2/internal/runstate"
+	"github.com/gogf/gf/cmd/gf/v2/internal/utility/cmdline"
 	"github.com/gogf/gf/cmd/gf/v2/internal/utility/mlog"
 )
 
@@ -39,12 +44,38 @@ type watchPath struct {
 }
 
 type cRunApp struct {
-	File           string   // Go run file name.
-	Path           string   // Directory storing built binary.
-	Options        string   // Extra "go run" options.
-	Args           string   // Custom arguments.
-	WatchPaths     []string // Watch paths for live reload.
-	IgnorePatterns []string // Custom ignore patterns.
+	File           string            // Go run file name.
+	Path           string            // Directory storing built binary.
+	Options        string            // Extra "go run" options.
+	Args           string            // Custom arguments.
+	WatchPaths     []string          // Watch paths for live reload.
+	IgnorePatterns []string          // Custom ignore patterns.
+	WorkspaceRoot  string            // WorkspaceRoot is the canonical project root.
+	State          *runstate.Manager // State stores structured runtime state.
+	Control        bool              // Control enables the local loopback control endpoint.
+
+	processMu     sync.Mutex                                                                                                       // processMu protects process, generation and stopping.
+	process       runProcess                                                                                                       // process is the current application process.
+	generation    uint64                                                                                                           // generation identifies the active process start.
+	stopping      bool                                                                                                             // stopping reports whether the session is shutting down.
+	stopOnce      sync.Once                                                                                                        // stopOnce ensures shutdown cleanup runs once.
+	buildMu       sync.Mutex                                                                                                       // buildMu serializes rebuilds with shutdown.
+	outputPath    string                                                                                                           // outputPath is the built binary path.
+	controlServer *runstate.ControlServer                                                                                          // controlServer is the optional local control endpoint.
+	lock          *runstate.Lock                                                                                                   // lock is the workspace single-instance lock.
+	cancel        context.CancelFunc                                                                                               // cancel stops pending timers and builds on shutdown.
+	stopCh        chan struct{}                                                                                                    // stopCh is closed when the run session stops.
+	buildFunc     func(ctx context.Context, outputPath string) (runstate.BuildResult, error)                                       // buildFunc overrides go build in tests.
+	startFunc     func(ctx context.Context, binary string, args []string, callbacks runstate.ProcessCallbacks) (runProcess, error) // startFunc overrides process startup in tests.
+}
+
+// runProcess is the subset of a managed application process used by the run loop.
+type runProcess interface {
+	PID() int
+	Done() <-chan struct{}
+	Wait() (int, error)
+	Terminate(ctx context.Context, grace time.Duration) error
+	Kill() error
 }
 
 const (
@@ -60,16 +91,23 @@ gf run main.go -i ".git,node_modules"
 	cRunDc = `
 The "run" command is used for running go codes with hot-compiled-like feature,
 which compiles and runs the go codes asynchronously when codes change.
+Application stdin is closed and application stdout/stderr are streamed through pipes
+(not a TTY) to the terminal and the run log buffer; build failures keep the previous
+application process running and are reported in run status.
+With --control, a loopback-only control endpoint guarded by a random bearer token
+is published in a discovery file under the system temp directory (mode 0600) for
+structured status, logs and stop requests; it does not isolate other processes
+running as the same OS user, and a crashed session may leave a stale discovery
+file that is overwritten by a later session.
 `
 	cRunFileBrief          = `building file path.`
 	cRunPathBrief          = `output directory path for built binary file. it's "./" in default`
 	cRunExtraBrief         = `the same options as "go run"/"go build" except some options as follows defined`
 	cRunArgsBrief          = `custom arguments for your process`
 	cRunWatchPathsBrief    = `watch additional paths for live reload, separated by ",". i.e. "internal,api"`
-	cRunIgnorePatternBrief = `custom ignore patterns for watch, separated by ",". i.e. ".git,node_modules". default patterns: node_modules, vendor, .*, _*. Glob syntax: "*" matches any chars, "?" matches single char, "[abc]" matches char class. Note: patterns match directory names only, not paths`
+	cRunIgnorePatternBrief = `custom ignore patterns for watch, separated by ",". i.e. ".git,node_modules". default patterns: node_modules, vendor, .*, _*, tmp, temp. Glob syntax: "*" matches any chars, "?" matches single char, "[abc]" matches char class. Note: patterns match directory names only, not paths`
+	cRunControlBrief       = `enable loopback control endpoint for structured runtime status, logs and stop requests`
 )
-
-var process *gproc.Process
 
 func init() {
 	gtag.Sets(g.MapStrStr{
@@ -83,6 +121,7 @@ func init() {
 		`cRunArgsBrief`:          cRunArgsBrief,
 		`cRunWatchPathsBrief`:    cRunWatchPathsBrief,
 		`cRunIgnorePatternBrief`: cRunIgnorePatternBrief,
+		`cRunControlBrief`:       cRunControlBrief,
 	})
 }
 
@@ -95,6 +134,7 @@ type (
 		Args           string   `name:"args"           short:"a"  brief:"{cRunArgsBrief}"`
 		WatchPaths     []string `name:"watchPaths"     short:"w"  brief:"{cRunWatchPathsBrief}"`
 		IgnorePatterns []string `name:"ignorePatterns" short:"i"  brief:"{cRunIgnorePatternBrief}"`
+		Control        bool     `name:"control"        brief:"{cRunControlBrief}"`
 	}
 	cRunOutput struct{}
 )
@@ -123,6 +163,13 @@ func (c cRun) Index(ctx context.Context, in cRunInput) (out *cRunOutput, err err
 		mlog.Printf("ignorePatterns: %v", in.IgnorePatterns)
 	}
 
+	root := runstate.CanonicalRoot(".")
+	manager := runstate.NewManager(root)
+	lock, lockErr := runstate.AcquireLock(root, manager.Status().SessionID)
+	if lockErr != nil {
+		mlog.Fatalf(`%v`, lockErr)
+	}
+	runCtx, cancel := context.WithCancel(ctx)
 	app := &cRunApp{
 		File:           in.File,
 		Path:           filepath.FromSlash(in.Path),
@@ -130,10 +177,36 @@ func (c cRun) Index(ctx context.Context, in cRunInput) (out *cRunOutput, err err
 		Args:           in.Args,
 		WatchPaths:     in.WatchPaths,
 		IgnorePatterns: in.IgnorePatterns,
+		WorkspaceRoot:  root,
+		State:          manager,
+		Control:        in.Control,
+		lock:           lock,
+		cancel:         cancel,
+		stopCh:         make(chan struct{}),
+	}
+	if in.Control {
+		controlServer, controlErr := runstate.StartControl(runstate.ControlOptions{
+			Root:    root,
+			Manager: manager,
+			Stop: func(stopCtx context.Context) error {
+				app.Stop(stopCtx)
+				return nil
+			},
+		})
+		if controlErr != nil {
+			if releaseErr := lock.Release(); releaseErr != nil {
+				mlog.Printf("release run lock error: %v", releaseErr)
+			}
+			cancel()
+			mlog.Fatalf(`start run control server error: %v`, controlErr)
+		}
+		app.controlServer = controlServer
 	}
 	dirty := gtype.NewBool()
 
 	outputPath := app.genOutputPath()
+	app.outputPath = outputPath
+	ignorePatterns := app.effectiveIgnorePatterns()
 	callbackFunc := func(event *gfsnotify.Event) {
 		if !event.IsWrite() && !event.IsCreate() && !event.IsRemove() && !event.IsRename() {
 			return
@@ -143,6 +216,9 @@ func (c cRun) Index(ctx context.Context, in cRunInput) (out *cRunOutput, err err
 		if gfile.ExtName(event.Path) != "go" {
 			return
 		}
+		if shouldIgnoreWatchEvent(event.Path, root, outputPath, ignorePatterns) {
+			return
+		}
 
 		// Variable `dirty` is used for running the changes only one in one second.
 		if !dirty.Cas(false, true) {
@@ -150,7 +226,7 @@ func (c cRun) Index(ctx context.Context, in cRunInput) (out *cRunOutput, err err
 		}
 
 		// With some delay in case of multiple code changes in very short interval.
-		gtimer.SetTimeout(ctx, 1500*gtime.MS, func(ctx context.Context) {
+		gtimer.SetTimeout(runCtx, 1500*gtime.MS, func(ctx context.Context) {
 			defer dirty.Set(false)
 			mlog.Printf(`watched file changes: %s`, event.String())
 			app.Run(ctx, outputPath)
@@ -163,104 +239,361 @@ func (c cRun) Index(ctx context.Context, in cRunInput) (out *cRunOutput, err err
 		option := gfsnotify.WatchOption{NoRecursive: !wp.Recursive}
 		_, err = gfsnotify.Add(wp.Path, callbackFunc, option)
 		if err != nil {
+			if releaseErr := lock.Release(); releaseErr != nil {
+				mlog.Printf("release run lock error: %v", releaseErr)
+			}
+			cancel()
 			mlog.Fatal(err)
 		}
 	}
 
-	go app.Run(ctx, outputPath)
+	go app.Run(runCtx, outputPath)
 
-	gproc.AddSigHandlerShutdown(func(sig os.Signal) {
-		app.End(ctx, sig, outputPath)
+	gproc.AddSigHandlerShutdown(func(_ os.Signal) {
+		app.Stop(ctx)
 		os.Exit(0)
 	})
-	gproc.Listen()
-
-	select {}
+	go gproc.Listen()
+	<-app.stopCh
+	return &cRunOutput{}, nil
 }
 
+// Run rebuilds and starts the application.
 func (app *cRunApp) Run(ctx context.Context, outputPath string) {
-	// Rebuild and run the codes.
-	mlog.Printf("build: %s", app.File)
+	app.Rebuild(ctx, outputPath)
+}
 
-	// In case of `pipe: too many open files` error.
-	// Build the app.
-	buildCommand := fmt.Sprintf(
-		`go build -o %s %s %s`,
-		outputPath,
-		app.Options,
-		app.File,
-	)
-	mlog.Print(buildCommand)
-	result, err := gproc.ShellExec(ctx, buildCommand)
-	if err != nil {
-		mlog.Printf("build error: \n%s%s", result, err.Error())
+// Rebuild builds the Go program and restarts the application process.
+func (app *cRunApp) Rebuild(ctx context.Context, outputPath string) {
+	app.buildMu.Lock()
+	defer app.buildMu.Unlock()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if outputPath != "" {
+		app.outputPath = outputPath
+	}
+	state := app.stateManager()
+	if app.isStopping() {
 		return
 	}
-	// Kill the old process if build successfully.
-	if process != nil {
-		if err := process.Kill(); err != nil {
-			mlog.Debugf("kill process error: %s", err.Error())
+	previousStatus := state.Status()
+	state.BeginBuild(time.Now())
+	mlog.Printf("build: %s", app.File)
+	state.AppendLog("run", "info", fmt.Sprintf("build: %s", app.File))
+
+	buildResult, buildErr := app.buildBinary(ctx, outputPath)
+	if !buildResult.Success {
+		if buildResult.ExitCode == 0 && buildErr != nil {
+			buildResult.ExitCode = -1
 		}
+		if len(buildResult.Errors) == 0 {
+			buildResult.Errors = runstate.ParseBuildErrors(buildResult.Output)
+		}
+		state.CompleteBuild(buildResult)
+		appendBuildOutputLogs(state, buildResult.Output)
+		if previousStatus.PID > 0 && app.processAlive() {
+			state.RestoreProcessAfterBuildFailure(previousStatus.PID, previousStatus.Port)
+		}
+		errorText := "build failed"
+		if buildErr != nil {
+			errorText = buildErr.Error()
+		}
+		mlog.Printf("build error: \n%s%s", buildResult.Output, errorText)
+		state.AppendLog("run", "error", "build failed")
+		return
 	}
-	// Run the binary file.
-	runCommand := fmt.Sprintf(`%s %s`, outputPath, app.Args)
+	if app.isStopping() {
+		return
+	}
+	state.CompleteBuild(buildResult)
+	appendBuildOutputLogs(state, buildResult.Output)
+	if stopErr := app.stopCurrentProcess(ctx, 5*time.Second); stopErr != nil {
+		state.AppendLog("run", "error", fmt.Sprintf("stop previous application failed: %v", stopErr))
+	}
+	if app.isStopping() {
+		return
+	}
+	args, splitErr := cmdline.Split(app.Args)
+	if splitErr != nil {
+		state.MarkProcessExited(-1, splitErr.Error())
+		state.AppendLog("run", "error", fmt.Sprintf("parse application arguments failed: %v", splitErr))
+		return
+	}
+	runCommand := strings.TrimSpace(outputPath + " " + app.Args)
 	mlog.Print(runCommand)
-	if runtime.GOOS == "windows" {
-		// Special handling for windows platform.
-		// DO NOT USE "cmd /c" command.
-		process = gproc.NewProcess(outputPath, strings.Fields(app.Args))
-	} else {
-		process = gproc.NewProcessCmd(runCommand, nil)
+	state.AppendLog("run", "info", "run: "+runCommand)
+	port := runstate.DetectPortFromArgs(args)
+	generation := app.prepareGeneration()
+	if generation == 0 {
+		return
 	}
-	if pid, err := process.Start(ctx); err != nil {
-		mlog.Printf("build running error: %s", err.Error())
-	} else {
-		mlog.Printf("build running pid: %d", pid)
+	callbacks := runstate.ProcessCallbacks{
+		OnLine: func(stream, line string) {
+			app.handleApplicationLine(stream, line)
+		},
+		OnExit: func(exitCode int, exitErr error) {
+			app.handleProcessExit(generation, exitCode, exitErr)
+		},
+	}
+	proc, startErr := app.startApplication(ctx, outputPath, args, callbacks)
+	if startErr != nil {
+		state.MarkProcessExited(-1, startErr.Error())
+		state.AppendLog("run", "error", fmt.Sprintf("start application failed: %v", startErr))
+		mlog.Printf("build running error: %s", startErr.Error())
+		return
+	}
+	if !app.attachProcess(proc, generation) {
+		if killErr := proc.Kill(); killErr != nil {
+			state.AppendLog("run", "error", fmt.Sprintf("kill stopped application failed: %v", killErr))
+		}
+		return
+	}
+	state.MarkProcessStarted(proc.PID(), port)
+	mlog.Printf("build running pid: %d", proc.PID())
+	state.AppendLog("run", "info", fmt.Sprintf("build running pid: %d", proc.PID()))
+	if app.isStopping() {
+		if stopErr := app.stopCurrentProcess(context.Background(), 5*time.Second); stopErr != nil {
+			state.AppendLog("run", "error", fmt.Sprintf("stop application failed: %v", stopErr))
+		}
 	}
 }
 
-func (app *cRunApp) End(ctx context.Context, sig os.Signal, outputPath string) {
-	// Delete the binary file.
-	// firstly, kill the process.
-	if process != nil {
-		if sig != nil && runtime.GOOS != "windows" {
-			if err := process.Signal(sig); err != nil {
-				mlog.Debugf("send signal to process error: %s", err.Error())
-				if err := process.Kill(); err != nil {
-					mlog.Debugf("kill process error: %s", err.Error())
-				}
-			} else {
-				waitCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-				defer cancel()
-				done := make(chan error, 1)
-				go func() {
-					select {
-					case <-waitCtx.Done():
-						done <- waitCtx.Err()
-					case done <- process.Wait():
-					}
-				}()
-				err := <-done
-				if err != nil {
-					mlog.Debugf("process wait error: %s", err.Error())
-					if err := process.Kill(); err != nil {
-						mlog.Debugf("kill process error: %s", err.Error())
-					}
-				} else {
-					mlog.Debug("process exited gracefully")
-				}
-			}
-		} else {
-			if err := process.Kill(); err != nil {
-				mlog.Debugf("kill process error: %s", err.Error())
-			}
+// buildBinary runs go build and captures structured output and diagnostics.
+func (app *cRunApp) buildBinary(ctx context.Context, outputPath string) (runstate.BuildResult, error) {
+	if app.buildFunc != nil {
+		return app.buildFunc(ctx, outputPath)
+	}
+	started := time.Now()
+	extraArgs, splitErr := cmdline.Split(app.Options)
+	if splitErr != nil {
+		finished := time.Now()
+		result := runstate.BuildResult{
+			ExitCode:   -1,
+			StartedAt:  started,
+			FinishedAt: finished,
+			Output:     splitErr.Error(),
+		}
+		result.DurationMs = finished.Sub(started).Milliseconds()
+		return result, splitErr
+	}
+	args := []string{"build", "-o", outputPath}
+	args = append(args, extraArgs...)
+	args = append(args, app.File)
+	command := exec.CommandContext(ctx, "go", args...)
+	command.Dir = app.workspaceRoot()
+	output, err := command.CombinedOutput()
+	result := runstate.BuildResult{
+		StartedAt:  started,
+		FinishedAt: time.Now(),
+		Output:     string(output),
+	}
+	result.DurationMs = result.FinishedAt.Sub(result.StartedAt).Milliseconds()
+	if err != nil {
+		result.ExitCode = -1
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			result.ExitCode = exitErr.ExitCode()
+		}
+		result.Errors = runstate.ParseBuildErrors(result.Output)
+		return result, err
+	}
+	result.Success = true
+	result.ExitCode = 0
+	return result, nil
+}
+
+// startApplication starts the built binary using the injectable starter in tests.
+func (app *cRunApp) startApplication(ctx context.Context, binary string, args []string, callbacks runstate.ProcessCallbacks) (runProcess, error) {
+	if app.startFunc != nil {
+		return app.startFunc(ctx, binary, args, callbacks)
+	}
+	return runstate.StartProcess(ctx, binary, args, callbacks)
+}
+
+// appendBuildOutputLogs records build output lines in structured logs.
+func appendBuildOutputLogs(state *runstate.Manager, output string) {
+	trimmed := strings.TrimRight(output, "\r\n")
+	if trimmed == "" {
+		return
+	}
+	for _, line := range strings.Split(trimmed, "\n") {
+		state.AppendLog("build", "output", strings.TrimRight(line, "\r"))
+	}
+}
+
+// handleApplicationLine records application output, detects the listen port and mirrors output.
+func (app *cRunApp) handleApplicationLine(stream, line string) {
+	state := app.stateManager()
+	state.AppendLog("app", stream, line)
+	if port := runstate.DetectPortFromLine(line); port > 0 {
+		state.SetPort(port)
+	}
+	writer := os.Stdout
+	if stream == "stderr" {
+		writer = os.Stderr
+	}
+	if _, err := fmt.Fprintln(writer, line); err != nil {
+		state.AppendLog("run", "error", fmt.Sprintf("write application output failed: %v", err))
+	}
+}
+
+// handleProcessExit updates status when the active application exits unexpectedly.
+func (app *cRunApp) handleProcessExit(generation uint64, exitCode int, exitErr error) {
+	app.processMu.Lock()
+	if app.stopping || app.generation != generation {
+		app.processMu.Unlock()
+		return
+	}
+	app.process = nil
+	app.processMu.Unlock()
+	message := applicationExitMessage(exitCode, exitErr)
+	state := app.stateManager()
+	state.AppendLog("run", "error", message)
+	state.MarkProcessExited(exitCode, message)
+}
+
+// applicationExitMessage formats an application exit description.
+func applicationExitMessage(exitCode int, exitErr error) string {
+	if exitErr != nil {
+		return fmt.Sprintf("application exited: %v", exitErr)
+	}
+	return fmt.Sprintf("application exited with code %d", exitCode)
+}
+
+// stateManager returns the run state manager, creating one when absent in tests.
+func (app *cRunApp) stateManager() *runstate.Manager {
+	if app.State == nil {
+		app.State = runstate.NewManager(app.workspaceRoot())
+	}
+	return app.State
+}
+
+// workspaceRoot returns the canonical workspace root.
+func (app *cRunApp) workspaceRoot() string {
+	if app.WorkspaceRoot != "" {
+		return runstate.CanonicalRoot(app.WorkspaceRoot)
+	}
+	return runstate.CanonicalRoot(".")
+}
+
+// isStopping reports whether shutdown has started.
+func (app *cRunApp) isStopping() bool {
+	app.processMu.Lock()
+	defer app.processMu.Unlock()
+	return app.stopping
+}
+
+// prepareGeneration reserves a process generation identifier.
+func (app *cRunApp) prepareGeneration() uint64 {
+	app.processMu.Lock()
+	defer app.processMu.Unlock()
+	if app.stopping {
+		return 0
+	}
+	app.generation++
+	return app.generation
+}
+
+// attachProcess associates a started process with the active generation.
+func (app *cRunApp) attachProcess(proc runProcess, generation uint64) bool {
+	select {
+	case <-proc.Done():
+		return false
+	default:
+	}
+	app.processMu.Lock()
+	defer app.processMu.Unlock()
+	if app.stopping || app.generation != generation {
+		return false
+	}
+	app.process = proc
+	return true
+}
+
+// processAlive reports whether an attached application process is still running.
+func (app *cRunApp) processAlive() bool {
+	app.processMu.Lock()
+	proc := app.process
+	app.processMu.Unlock()
+	if proc == nil {
+		return false
+	}
+	select {
+	case <-proc.Done():
+		return false
+	default:
+		return true
+	}
+}
+
+// stopCurrentProcess terminates the currently attached application process.
+func (app *cRunApp) stopCurrentProcess(ctx context.Context, grace time.Duration) error {
+	app.processMu.Lock()
+	proc := app.process
+	app.process = nil
+	app.generation++
+	app.processMu.Unlock()
+	if proc == nil {
+		return nil
+	}
+	return proc.Terminate(ctx, grace)
+}
+
+// Stop shuts down the application, control server, discovery file, lock and binary.
+func (app *cRunApp) Stop(ctx context.Context) {
+	app.stopOnce.Do(func() {
+		app.stop(ctx)
+	})
+}
+
+// stop performs the shutdown sequence exactly once.
+func (app *cRunApp) stop(ctx context.Context) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	app.processMu.Lock()
+	app.stopping = true
+	cancel := app.cancel
+	app.processMu.Unlock()
+	state := app.stateManager()
+	// Gracefully terminate the running application before canceling the run context,
+	// because context cancellation kills the child process immediately with SIGKILL.
+	if stopErr := app.stopCurrentProcess(ctx, 5*time.Second); stopErr != nil {
+		mlog.Printf("stop application error: %v", stopErr)
+		state.AppendLog("run", "error", fmt.Sprintf("stop application failed: %v", stopErr))
+	}
+	if cancel != nil {
+		cancel()
+	}
+	// Wait for any in-flight rebuild to finish before stopping shared runtime state.
+	app.buildMu.Lock()
+	state.MarkStopped()
+	state.AppendLog("run", "info", "stopped")
+	app.buildMu.Unlock()
+	if app.controlServer != nil {
+		if closeErr := app.controlServer.Close(ctx); closeErr != nil {
+			mlog.Printf("close control server error: %v", closeErr)
+			state.AppendLog("run", "error", fmt.Sprintf("close control server failed: %v", closeErr))
 		}
 	}
-	if err := gfile.RemoveFile(outputPath); err != nil {
-		mlog.Printf("delete binary file error: %s", err.Error())
-	} else {
-		mlog.Printf("deleted binary file: %s", outputPath)
+	if app.outputPath != "" {
+		if removeErr := gfile.RemoveFile(app.outputPath); removeErr != nil {
+			mlog.Printf("delete binary file error: %s", removeErr.Error())
+		} else {
+			mlog.Printf("deleted binary file: %s", app.outputPath)
+		}
 	}
+	if app.lock != nil {
+		if releaseErr := app.lock.Release(); releaseErr != nil {
+			mlog.Printf("release run lock error: %v", releaseErr)
+		}
+	}
+	app.processMu.Lock()
+	if app.stopCh != nil {
+		close(app.stopCh)
+	}
+	app.processMu.Unlock()
 }
 
 func (app *cRunApp) genOutputPath() (outputPath string) {
@@ -427,8 +760,57 @@ func (app *cRunApp) collectWatchPaths(dir string, ignorePatterns []string, watch
 var defaultIgnorePatterns = []string{
 	"node_modules",
 	"vendor",
-	".*", // All hidden directories (covers .git, .svn, .hg, .idea, .vscode, etc.)
-	"_*", // Directories starting with underscore
+	".*",   // All hidden directories (covers .git, .svn, .hg, .idea, .vscode, .codebuddy, .claude, .cursor)
+	"_*",   // Directories starting with underscore
+	"tmp",  // Temporary working directories
+	"temp", // Temporary working directories
+}
+
+// defaultIgnoredWatchFiles contains temporary file name patterns ignored by the watcher.
+var defaultIgnoredWatchFiles = []string{
+	"*.tmp",
+	"*.temp",
+	"*~",
+	"*.swp",
+	"*.swo",
+}
+
+// effectiveIgnorePatterns returns custom ignore patterns or the defaults.
+func (app *cRunApp) effectiveIgnorePatterns() []string {
+	if len(app.IgnorePatterns) > 0 {
+		return app.IgnorePatterns
+	}
+	return defaultIgnorePatterns
+}
+
+// shouldIgnoreWatchEvent reports whether a file event should be ignored to avoid
+// hot-reload loops from output binaries, temporary files, generated directories
+// and hidden agent working directories.
+func shouldIgnoreWatchEvent(eventPath, root, outputPath string, ignorePatterns []string) bool {
+	if outputPath != "" {
+		eventAbs, eventErr := filepath.Abs(eventPath)
+		outputAbs, outputErr := filepath.Abs(outputPath)
+		if eventErr == nil && outputErr == nil && eventAbs == outputAbs {
+			return true
+		}
+	}
+	baseName := filepath.Base(eventPath)
+	for _, pattern := range defaultIgnoredWatchFiles {
+		if matched, err := filepath.Match(pattern, baseName); err == nil && matched {
+			return true
+		}
+	}
+	relative, err := filepath.Rel(root, eventPath)
+	if err != nil || relative == "." || strings.HasPrefix(relative, "..") {
+		return false
+	}
+	parts := strings.Split(filepath.ToSlash(relative), "/")
+	for index := 0; index < len(parts)-1; index++ {
+		if isIgnoredDirName(parts[index], ignorePatterns) {
+			return true
+		}
+	}
+	return false
 }
 
 // isIgnoredDirName checks if a directory name matches any ignored pattern.

@@ -17,6 +17,7 @@ import (
 	"github.com/gogf/gf/v2/util/gtag"
 
 	"github.com/gogf/gf/cmd/gf/v2/internal/utility/mlog"
+	"github.com/gogf/gf/cmd/gf/v2/internal/utility/pathguard"
 )
 
 const (
@@ -78,6 +79,14 @@ type (
 )
 
 func (c CGenCtrl) Ctrl(ctx context.Context, in CGenCtrlInput) (out *CGenCtrlOutput, err error) {
+	if err = pathguard.ValidatePath(in.DstFolder); err != nil {
+		return nil, err
+	}
+	if in.SdkPath != "" {
+		if err = pathguard.ValidatePath(in.SdkPath); err != nil {
+			return nil, err
+		}
+	}
 	if in.WatchFile != "" {
 		err = c.generateByWatchFile(
 			in.WatchFile, in.SdkPath, in.SdkStdVersion, in.SdkNoV1, in.Clear, in.Merge,
@@ -141,6 +150,9 @@ func (c CGenCtrl) generateByWatchFile(watchFile, sdkPath string, sdkStdVersion, 
 		module              = gfile.Basename(apiModuleFolderPath)
 		dstModuleFolderPath = gfile.Join(projectRootPath, "internal", "controller", module)
 	)
+	if err = pathguard.ValidatePath(dstModuleFolderPath); err != nil {
+		return err
+	}
 	return c.generateByModule(
 		apiModuleFolderPath, dstModuleFolderPath, sdkPath, sdkStdVersion, sdkNoV1, clear, merge,
 	)

@@ -32,6 +32,7 @@ import (
 
 	"github.com/gogf/gf/cmd/gf/v2/internal/consts"
 	"github.com/gogf/gf/cmd/gf/v2/internal/utility/mlog"
+	"github.com/gogf/gf/cmd/gf/v2/internal/utility/pathguard"
 	"github.com/gogf/gf/cmd/gf/v2/internal/utility/utils"
 )
 
@@ -296,6 +297,9 @@ func doGenPbEntityForArray(ctx context.Context, index int, in CGenPbEntityInput)
 			mlog.Fatalf(`invalid configuration of "%s": %+v`, CGenPbEntityConfig, err)
 		}
 	}
+	if err = pathguard.ValidatePath(in.Path); err != nil {
+		mlog.Fatalf("%v", err)
+	}
 	if in.Package == "" {
 		mlog.Debug(`package parameter is empty, trying calculating the package path using go.mod`)
 		modName := utils.GetImportPath(gfile.Pwd())
@@ -423,7 +427,7 @@ func generatePbEntityContentFile(ctx context.Context, in CGenPbEntityInternalInp
 		"{OptionContent}": in.Option,
 		"{EntityMessage}": entityMessageDefine,
 	})
-	if err := gfile.PutContents(path, strings.TrimSpace(entityContent)); err != nil {
+	if err := pathguard.WriteFile(path, strings.TrimSpace(entityContent)); err != nil {
 		mlog.Fatalf("writing content to '%s' failed: %v", path, err)
 	} else {
 		mlog.Print("generated:", gfile.RealPath(path))

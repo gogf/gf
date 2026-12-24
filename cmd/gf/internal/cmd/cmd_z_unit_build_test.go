@@ -7,12 +7,15 @@
 package cmd
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/gogf/gf/v2/os/gfile"
 	"github.com/gogf/gf/v2/os/gproc"
 	"github.com/gogf/gf/v2/test/gtest"
 	"github.com/gogf/gf/v2/text/gstr"
+
+	"github.com/gogf/gf/cmd/gf/v2/internal/utility/pathguard"
 )
 
 func Test_Build_Single(t *testing.T) {
@@ -116,6 +119,28 @@ func Test_Build_Single_VarMap(t *testing.T) {
 		t.AssertNil(err)
 		t.Assert(gstr.Contains(result, `a: 1`), true)
 		t.Assert(gstr.Contains(result, `b: 2`), true)
+	})
+}
+
+func Test_Build_PathGuardRejectsOutsideRoot(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		buildPath := gtest.DataPath(`build`, `single`)
+		pwd := gfile.Pwd()
+		defer gfile.Chdir(pwd)
+		t.AssertNil(gfile.Chdir(buildPath))
+		t.Setenv(pathguard.EnvAllowedRoot, buildPath)
+
+		f := cBuild{}
+		for _, input := range []cBuildInput{
+			{File: cBuildDefaultFile, Output: "../outside-bin"},
+			{File: cBuildDefaultFile, Path: "../outside-dir"},
+			{File: cBuildDefaultFile, Name: "../outside-name"},
+			{File: cBuildDefaultFile, PackDst: "../outside-pack.go"},
+		} {
+			_, err := f.Index(ctx, input)
+			t.AssertNE(err, nil)
+			t.Assert(strings.Contains(err.Error(), "outside the allowed root"), true)
+		}
 	})
 }
 

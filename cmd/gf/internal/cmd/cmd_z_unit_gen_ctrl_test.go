@@ -17,6 +17,7 @@ import (
 	"github.com/gogf/gf/v2/util/gutil"
 
 	"github.com/gogf/gf/cmd/gf/v2/internal/cmd/genctrl"
+	"github.com/gogf/gf/cmd/gf/v2/internal/utility/pathguard"
 )
 
 func Test_Gen_Ctrl_Default(t *testing.T) {
@@ -684,5 +685,44 @@ type DictTypeAddRes struct {
 		t.Assert(gstr.Count(content, "type ControllerV1 struct{}"), 1)
 		t.Assert(gstr.Count(content, "func NewV1("), 1)
 		t.Assert(gstr.Contains(content, "func NewV1() dict.IDictV1"), true)
+	})
+}
+
+// Test_Gen_Ctrl_DryRunMissingDst verifies dry-run generation records the planned
+// controller files without failing when the destination module folder is absent.
+func Test_Gen_Ctrl_DryRunMissingDst(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		var (
+			path      = gfile.Temp(guid.S())
+			apiFolder = gtest.DataPath("genctrl", "default", "api")
+			planFile  = gfile.Temp(guid.S() + ".plan")
+			dstFolder = filepath.Join(path, "internal", "controller")
+			in        = genctrl.CGenCtrlInput{
+				SrcFolder: apiFolder,
+				DstFolder: dstFolder,
+			}
+		)
+		defer func() {
+			t.AssertNil(gfile.RemoveAll(path))
+			t.AssertNil(gfile.Remove(planFile))
+		}()
+		t.AssertNil(gutil.FillStructWithDefault(&in))
+		t.Setenv(pathguard.EnvDryRun, "1")
+		t.Setenv(pathguard.EnvPlanFile, planFile)
+
+		_, err := genctrl.CGenCtrl{}.Ctrl(ctx, in)
+		t.AssertNil(err)
+
+		entries, err := pathguard.ReadPlanFile(planFile)
+		t.AssertNil(err)
+		t.Assert(gfile.Exists(filepath.Join(dstFolder, "article")), false)
+		expectedPath := filepath.ToSlash(filepath.Join(dstFolder, "article", "article.go"))
+		plannedCreate := false
+		for _, entry := range entries {
+			if entry.Path == expectedPath && entry.Action == pathguard.ActionCreate {
+				plannedCreate = true
+			}
+		}
+		t.Assert(plannedCreate, true)
 	})
 }

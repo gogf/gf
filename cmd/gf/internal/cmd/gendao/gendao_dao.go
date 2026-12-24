@@ -23,6 +23,7 @@ import (
 
 	"github.com/gogf/gf/cmd/gf/v2/internal/consts"
 	"github.com/gogf/gf/cmd/gf/v2/internal/utility/mlog"
+	"github.com/gogf/gf/cmd/gf/v2/internal/utility/pathguard"
 	"github.com/gogf/gf/cmd/gf/v2/internal/utility/utils"
 )
 
@@ -131,7 +132,7 @@ func generateDaoIndex(in generateDaoIndexInput) {
 		if err != nil {
 			mlog.Fatalf("parsing template content failed: %v", err)
 		}
-		if err = gfile.PutContents(path, strings.TrimSpace(indexContent)); err != nil {
+		if err = pathguard.WriteFile(path, strings.TrimSpace(indexContent)); err != nil {
 			mlog.Fatalf("writing content to '%s' failed: %v", path, err)
 		} else {
 			utils.GoFmt(path)
@@ -174,7 +175,7 @@ func generateDaoInternal(in generateDaoInternalInput) {
 	}
 	path := filepath.FromSlash(gfile.Join(in.DirPathDaoInternal, in.FileName+".go"))
 	in.genItems.AppendGeneratedFilePath(path)
-	if err := gfile.PutContents(path, strings.TrimSpace(modelContent)); err != nil {
+	if err := pathguard.WriteFile(path, strings.TrimSpace(modelContent)); err != nil {
 		mlog.Fatalf("writing content to '%s' failed: %v", path, err)
 	} else {
 		utils.GoFmt(path)
