@@ -54,6 +54,37 @@ func (s *customSizeOnlyStorage) Set(_ context.Context, sessionId, key string, va
 	return nil
 }
 
+// failingNewStorage implements Storage whose New method returns a non-disabled backend error.
+type failingNewStorage struct {
+	StorageBase
+}
+
+// New returns an internal storage error to verify session ID creation error propagation.
+func (s *failingNewStorage) New(_ context.Context, _ time.Duration) (string, error) {
+	return "", gerror.NewCode(gcode.CodeInternalError, "storage id generation failed")
+}
+
+// Test_Session_StorageNewError verifies that non-ErrorDisabled errors from Storage.New
+// are propagated by both Session.Id (lazy init) and Session.RegenerateId.
+func Test_Session_StorageNewError(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		manager := New(time.Hour, &failingNewStorage{})
+
+		// Lazy initialization without a pre-existing ID fails when Storage.New returns an error.
+		s1 := manager.New(ctx)
+		id, err := s1.Id()
+		t.AssertNE(err, nil)
+		t.Assert(id, "")
+
+		// RegenerateId on an already initialized session propagates Storage.New errors.
+		s2 := manager.New(ctx)
+		t.AssertNil(s2.SetId("preset-server-session-id"))
+		newId, err := s2.RegenerateId(true)
+		t.AssertNE(err, nil)
+		t.Assert(newId, "")
+	})
+}
+
 func Test_NewSessionId(t *testing.T) {
 	gtest.C(t, func(t *gtest.T) {
 		id1 := NewSessionId()

@@ -146,7 +146,15 @@ func Test_SearchFile_PathConfinement(t *testing.T) {
 		t.AssertNil(err)
 		t.Assert(res, "hello gf")
 
-		// Real-path resolution on symlinked root directories (e.g. /var -> /private/var on macOS).
+		// Real-path resolution on symlinked root directories across all platforms.
+		symlinkTemplatesDir := filepath.Join(baseDir, "templates-symlink")
+		if symlinkErr := os.Symlink(templatesDir, symlinkTemplatesDir); symlinkErr == nil {
+			symlinkView := gview.New(symlinkTemplatesDir)
+			symlinkView.SetDisableAbsolutePath(true)
+			res, err = symlinkView.Parse(context.Background(), insideFile, g.Map{"name": "gf"})
+			t.AssertNil(err)
+			t.Assert(res, "hello gf")
+		}
 		if realInsideFile, evalErr := filepath.EvalSymlinks(insideFile); evalErr == nil && realInsideFile != insideFile {
 			res, err = view.Parse(context.Background(), realInsideFile, g.Map{"name": "gf"})
 			t.AssertNil(err)
@@ -179,9 +187,18 @@ func Test_SearchFile_SymlinkEscapeBlocked(t *testing.T) {
 
 	gtest.C(t, func(t *gtest.T) {
 		view := gview.New(templatesDir)
+
+		// Even with DisableAbsolutePath at its default false, passing an escaping symlink's
+		// absolute path must still be blocked by os.OpenRoot in readFileUnderRoot.
+		for _, name := range []string{"escape_rel.html", "escape_abs.html", escapeRel} {
+			res, err := view.Parse(context.Background(), name, g.Map{"name": "gf"})
+			t.AssertNE(err, nil)
+			t.Assert(res, "")
+		}
+
 		view.SetDisableAbsolutePath(true)
 
-		// Direct Parse of escaping symlinks must fail.
+		// Direct Parse of escaping symlinks must fail when DisableAbsolutePath is true.
 		for _, name := range []string{"escape_rel.html", "escape_abs.html", escapeRel, escapeAbs} {
 			res, err := view.Parse(context.Background(), name, g.Map{"name": "gf"})
 			t.AssertNE(err, nil)

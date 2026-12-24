@@ -13,6 +13,7 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
+	"net/url"
 	"os"
 	"slices"
 
@@ -54,23 +55,41 @@ func isMultipartUploadMediaType(mediaType string) bool {
 	return mediaType == "" || mediaType == httpHeaderContentTypeMultipart
 }
 
+// canContainUploadFile reports whether data could potentially hold an UploadFile value
+// without converting primitive scalars, raw payloads, or primitive maps via gconv.Map.
+func canContainUploadFile(data any) bool {
+	switch data.(type) {
+	case nil,
+		string, []byte, io.Reader, url.Values,
+		bool,
+		int, int8, int16, int32, int64,
+		uint, uint8, uint16, uint32, uint64, uintptr,
+		float32, float64,
+		map[string]string, map[string][]string,
+		map[string]bool,
+		map[string]int, map[string]uint,
+		map[string]float32, map[string]float64,
+		map[any]string, map[any]int, map[any]uint,
+		map[any]float32, map[any]float64:
+		return false
+	default:
+		return true
+	}
+}
+
 // extractMultipartParams inspects structured request parameters (map or struct) and separates
 // form fields from explicit UploadFile items.
 func extractMultipartParams(
 	data any,
 ) (fields map[string]any, files map[string][]*UploadFile, hasFiles bool) {
-	switch v := data.(type) {
-	case nil, string, []byte, io.Reader:
+	if slice, ok := data.([]any); ok {
+		if len(slice) == 0 {
+			return nil, nil, false
+		}
+		data = slice[0]
+	}
+	if !canContainUploadFile(data) {
 		return nil, nil, false
-	case []any:
-		if len(v) == 0 {
-			return nil, nil, false
-		}
-		data = v[0]
-		switch data.(type) {
-		case nil, string, []byte, io.Reader:
-			return nil, nil, false
-		}
 	}
 	m := gconv.Map(data, gconv.MapOption{
 		OmitEmpty: true,
@@ -79,24 +98,24 @@ func extractMultipartParams(
 		return nil, nil, false
 	}
 	for k, v := range m {
-		if empty.IsNil(v) {
-			continue
-		}
 		if uploadFiles, ok := extractUploadFilesFromValue(v); ok {
 			if files == nil {
 				files = make(map[string][]*UploadFile)
 			}
 			files[k] = append(files[k], uploadFiles...)
-			hasFiles = true
+		}
+	}
+	if len(files) == 0 {
+		return nil, nil, false
+	}
+	for k, v := range m {
+		if _, ok := files[k]; ok || empty.IsNil(v) {
 			continue
 		}
 		if fields == nil {
 			fields = make(map[string]any)
 		}
 		fields[k] = v
-	}
-	if !hasFiles {
-		return nil, nil, false
 	}
 	return fields, files, true
 }
@@ -220,38 +239,36 @@ func writeUploadFile(writer *multipart.Writer, fieldName string, uploadFile *Upl
 	if path == "" {
 		return gerror.NewCode(gcode.CodeInvalidParameter, `upload file path cannot be empty`)
 	}
-	if !gfile.Exists(path) {
-		return gerror.NewCodef(gcode.CodeInvalidParameter, `"%s" does not exist`, path)
+	f, err := os.Open(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return gerror.NewCodef(gcode.CodeInvalidParameter, `"%s" does not exist`, path)
+		}
+		return gerror.Wrapf(err, `os.Open failed for name "%s"`, path)
+	}
+	defer func() {
+		if closeErr := f.Close(); closeErr != nil && err == nil {
+			err = gerror.Wrapf(closeErr, `close file descriptor failed for "%s"`, path)
+		}
+	}()
+	if stat, statErr := f.Stat(); statErr == nil && stat.IsDir() {
+		return gerror.NewCodef(gcode.CodeInvalidParameter, `"%s" is a directory`, path)
 	}
 	formFileName := uploadFile.Filename
 	if formFileName == "" {
 		formFileName = gfile.Basename(path)
 	}
-	var (
-		file io.Writer
-		f    *os.File
-	)
 	// CreateFormFile sets the part content type to "application/octet-stream".
-	if file, err = writer.CreateFormFile(fieldName, formFileName); err != nil {
+	file, err := writer.CreateFormFile(fieldName, formFileName)
+	if err != nil {
 		return gerror.Wrapf(
 			err, `CreateFormFile failed with "%s", "%s"`, fieldName, formFileName,
 		)
 	}
-	if f, err = gfile.Open(path); err != nil {
-		return err
-	}
 	if _, err = io.Copy(file, f); err != nil {
-		if closeErr := f.Close(); closeErr != nil {
-			return gerror.Wrapf(
-				err, `io.Copy failed from "%s" to form "%s" (close failed: %v)`, path, fieldName, closeErr,
-			)
-		}
 		return gerror.Wrapf(
 			err, `io.Copy failed from "%s" to form "%s"`, path, fieldName,
 		)
-	}
-	if err = f.Close(); err != nil {
-		return gerror.Wrapf(err, `close file descriptor failed for "%s"`, path)
 	}
 	return nil
 }

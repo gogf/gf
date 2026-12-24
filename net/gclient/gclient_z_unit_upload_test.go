@@ -293,7 +293,24 @@ func Test_Client_UploadFile_Explicit(t *testing.T) {
 		})
 		t.AssertNE(err, nil)
 
-		// Empty slices and nil pointer do not trigger upload.
+		// Directory path and path with invalid NUL byte must return errors.
+		_, err = c.Post(ctx, "/single", g.Map{
+			"file": gclient.NewUploadFile(dir),
+		})
+		t.AssertNE(err, nil)
+
+		_, err = c.Post(ctx, "/single", g.Map{
+			"file": gclient.NewUploadFile("bad\x00path.txt"),
+		})
+		t.AssertNE(err, nil)
+
+		// Invalid HTTP method with explicit UploadFile triggers http.NewRequest error handling.
+		_, err = c.DoRequest(ctx, "INVALID METHOD", "/single", g.Map{
+			"file": gclient.NewUploadFileFromReader("ok.txt", strings.NewReader("data")),
+		})
+		t.AssertNE(err, nil)
+
+		// Empty slices, nil pointer, empty map, and primitive maps do not trigger upload.
 		t.Assert(c.PostContent(ctx, "/multi", g.Map{
 			"files": []*gclient.UploadFile{nil},
 		}), "no-files")
@@ -304,6 +321,8 @@ func Test_Client_UploadFile_Explicit(t *testing.T) {
 		t.Assert(c.PostContent(ctx, "/single", g.Map{
 			"file": nilUpload,
 		}), "no-file")
+		t.Assert(c.PostContent(ctx, "/single", g.Map{}), "no-file")
+		t.Assert(c.PostContent(ctx, "/single", map[string]string{"field": "plain"}), "no-file")
 		t.Assert(c.PostContent(ctx, "/single", []any{}), "no-file")
 		t.Assert(c.PostContent(ctx, "/single", []any{"plain"}), "no-file")
 	})

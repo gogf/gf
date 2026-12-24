@@ -422,10 +422,11 @@ func (view *View) searchFile(
 					}
 
 					for _, tryFolder := range resourceTryFolders {
-						tempPath = strings.TrimRight(searchPath, `\/`) + `/` + strings.TrimRight(tryFolder, `\/`) + `/` + file
+						folderPath := strings.TrimRight(searchPath, `\/`) + `/` + strings.Trim(tryFolder, `\/`)
+						tempPath = folderPath + `/` + trimmedFile
 						if tmpFile := gres.Get(tempPath); tmpFile != nil {
 							found.path = tmpFile.Name()
-							found.folder = searchPath + tryFolder
+							found.folder = folderPath
 							found.resource = tmpFile
 							return
 						}
@@ -441,7 +442,7 @@ func (view *View) searchFile(
 					found.path = tmpFile.Name()
 					found.folder = tryFolder
 					found.resource = tmpFile
-					return
+					return found, nil
 				}
 			}
 		}
@@ -456,10 +457,10 @@ func (view *View) searchFile(
 		)
 		view.searchPaths.RLockFunc(func(array []string) {
 			for _, searchPath := range array {
-				searchPath = filepath.Clean(searchPath)
-				if searchPath == "" {
+				if strings.TrimSpace(searchPath) == "" {
 					continue
 				}
+				searchPath = filepath.Clean(searchPath)
 				// Allow an absolute template path when it resolves inside this searchPath.
 				if isAbs {
 					if relPath, ok := relativePathUnderRoot(searchPath, file); ok {
@@ -534,14 +535,23 @@ func (view *View) searchFile(
 }
 
 // relativePathUnderRoot checks whether `absFile` lies strictly inside `root` (or `root` after
-// resolving symbolic links on the root directory itself, such as /var -> /private/var on macOS)
-// and returns the relative path within `root`.
+// resolving symbolic links on the root directory or parent path components, such as
+// /var -> /private/var on macOS) and returns the relative path within `root`.
 func relativePathUnderRoot(root, absFile string) (string, bool) {
 	if relPath, err := filepath.Rel(root, absFile); err == nil && filepath.IsLocal(relPath) {
 		return relPath, true
 	}
-	if realRoot, err := filepath.EvalSymlinks(root); err == nil && realRoot != root {
+	realRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", false
+	}
+	if realRoot != root {
 		if relPath, relErr := filepath.Rel(realRoot, absFile); relErr == nil && filepath.IsLocal(relPath) {
+			return relPath, true
+		}
+	}
+	if realFile, fileErr := filepath.EvalSymlinks(absFile); fileErr == nil {
+		if relPath, relErr := filepath.Rel(realRoot, realFile); relErr == nil && filepath.IsLocal(relPath) {
 			return relPath, true
 		}
 	}
