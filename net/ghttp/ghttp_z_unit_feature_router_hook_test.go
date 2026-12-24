@@ -8,9 +8,11 @@ package ghttp_test
 
 import (
 	"fmt"
+	"net/http"
 	"testing"
 	"time"
 
+	"github.com/gogf/gf/v2/errors/gerror"
 	"github.com/gogf/gf/v2/frame/g"
 	"github.com/gogf/gf/v2/net/ghttp"
 	"github.com/gogf/gf/v2/test/gtest"
@@ -219,5 +221,78 @@ func Test_Issue4178(t *testing.T) {
 
 		t.Assert(client.GetContent(ctx, "/field/100"), "12-100")
 		t.Assert(client.GetContent(ctx, "/name/100"), "12-100")
+	})
+}
+
+// It checks that the client gets status 500 if a hook handler panics, no matter whether the
+// request already has an error.
+func Test_Router_Hook_Panic(t *testing.T) {
+	for _, hook := range []ghttp.HookName{
+		ghttp.HookBeforeServe,
+		ghttp.HookAfterServe,
+		ghttp.HookBeforeOutput,
+	} {
+		s := g.Server(guid.S())
+		s.BindHookHandler("/*", hook, func(r *ghttp.Request) {
+			r.Response.ClearBuffer()
+			panic("hook panic")
+		})
+		s.BindHandler("/ok", func(r *ghttp.Request) {
+			r.Response.Write("ok")
+		})
+		s.BindHandler("/error", func(r *ghttp.Request) {
+			r.SetError(gerror.New("handler error"))
+		})
+		s.SetDumpRouterMap(false)
+		s.SetErrorLogEnabled(false)
+		s.Start()
+
+		time.Sleep(100 * time.Millisecond)
+		gtest.C(t, func(t *gtest.T) {
+			client := g.Client()
+			client.SetPrefix(fmt.Sprintf("http://127.0.0.1:%d", s.GetListenedPort()))
+
+			for _, path := range []string{"/ok", "/error"} {
+				res, err := client.Get(ctx, path)
+				t.AssertNil(err)
+				t.Assert(res.StatusCode, http.StatusInternalServerError)
+				t.Assert(res.ReadAllString(), "hook panic")
+				t.AssertNil(res.Close())
+			}
+		})
+		gtest.AssertNil(s.Shutdown())
+	}
+}
+
+// It checks that a panic after the output does not change the response already sent.
+func Test_Router_Hook_Panic_AfterOutput(t *testing.T) {
+	s := g.Server(guid.S())
+	s.BindHookHandler("/*", ghttp.HookAfterOutput, func(r *ghttp.Request) {
+		panic("hook panic")
+	})
+	s.BindHandler("/ok", func(r *ghttp.Request) {
+		r.Response.Write("ok")
+	})
+	s.BindHandler("/error", func(r *ghttp.Request) {
+		r.Response.Write("sent")
+		r.SetError(gerror.New("handler error"))
+	})
+	s.SetDumpRouterMap(false)
+	s.SetErrorLogEnabled(false)
+	s.Start()
+	defer s.Shutdown()
+
+	time.Sleep(100 * time.Millisecond)
+	gtest.C(t, func(t *gtest.T) {
+		client := g.Client()
+		client.SetPrefix(fmt.Sprintf("http://127.0.0.1:%d", s.GetListenedPort()))
+
+		for path, content := range map[string]string{"/ok": "ok", "/error": "sent"} {
+			res, err := client.Get(ctx, path)
+			t.AssertNil(err)
+			t.Assert(res.StatusCode, http.StatusOK)
+			t.Assert(res.ReadAllString(), content)
+			t.AssertNil(res.Close())
+		}
 	})
 }

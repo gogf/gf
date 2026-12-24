@@ -10,6 +10,7 @@ package ghttp_test
 
 import (
 	"fmt"
+	"net/http"
 	"testing"
 	"time"
 
@@ -61,5 +62,33 @@ func Test_StatusHandler_Multi(t *testing.T) {
 		client.SetPrefix(fmt.Sprintf("http://127.0.0.1:%d", s.GetListenedPort()))
 
 		t.Assert(client.GetContent(ctx, "/502"), "12")
+	})
+}
+
+// It checks that a panic in the custom status handler of a failed request gets a response.
+func Test_StatusHandler_Panic(t *testing.T) {
+	s := g.Server(guid.S())
+	s.BindStatusHandler(http.StatusInternalServerError, func(r *ghttp.Request) {
+		r.Response.ClearBuffer()
+		panic("status handler panic")
+	})
+	s.BindHandler("/", func(r *ghttp.Request) {
+		panic("handler panic")
+	})
+	s.SetDumpRouterMap(false)
+	s.SetErrorLogEnabled(false)
+	s.Start()
+	defer s.Shutdown()
+
+	time.Sleep(100 * time.Millisecond)
+	gtest.C(t, func(t *gtest.T) {
+		client := g.Client()
+		client.SetPrefix(fmt.Sprintf("http://127.0.0.1:%d", s.GetListenedPort()))
+
+		res, err := client.Get(ctx, "/")
+		t.AssertNil(err)
+		defer res.Close()
+		t.Assert(res.StatusCode, http.StatusInternalServerError)
+		t.Assert(res.ReadAllString(), http.StatusText(http.StatusInternalServerError))
 	})
 }
