@@ -120,6 +120,16 @@ func (d *Driver) ConvertValueForLocal(ctx context.Context, fieldType string, fie
 			return value, nil
 		}
 	}
+	// timestamp without time zone has no offset in the text lib/pq parses.
+	// pq then keeps offset 0 unless the session zone has that same offset, so a
+	// configured Timezone such as Asia/Shanghai never reaches gtime.Unix.
+	// Relabel the same wall clock into that zone. An unset Timezone is left as
+	// scanned, and a civil time the zone skips is left as scanned too.
+	if location := d.zonelessTimestampLocation(); location != nil && isZonelessTimestamp(fieldType) {
+		if scanned, ok := fieldValue.(time.Time); ok {
+			fieldValue = relabelWallClock(scanned, location)
+		}
+	}
 
 	localType, err := d.CheckLocalTypeForField(ctx, fieldType, fieldValue)
 	if err != nil {
@@ -219,6 +229,53 @@ func (d *Driver) ConvertValueForLocal(ctx context.Context, fieldType string, fie
 	default:
 		return d.Core.ConvertValueForLocal(ctx, fieldType, fieldValue)
 	}
+}
+
+// isZonelessTimestamp reports a PostgreSQL timestamp that stores a wall clock
+// and no offset. timestamptz is not one of these.
+func isZonelessTimestamp(fieldType string) bool {
+	typeName, _, _ := strings.Cut(strings.ToLower(strings.TrimSpace(fieldType)), "(")
+	switch strings.TrimSpace(typeName) {
+	case "timestamp", "timestamp without time zone":
+		return true
+	default:
+		return false
+	}
+}
+
+// zonelessTimestampLocation is the configured Timezone, or nil when it is unset
+// or not a loadable name. Nil leaves the scanned value unchanged.
+func (d *Driver) zonelessTimestampLocation() *time.Location {
+	if d == nil || d.Core == nil {
+		return nil
+	}
+	config := d.GetConfig()
+	if config == nil || config.Timezone == "" {
+		return nil
+	}
+	location, err := time.LoadLocation(config.Timezone)
+	if err != nil {
+		return nil
+	}
+	return location
+}
+
+// relabelWallClock returns t as the same civil time in location.
+// It returns t unchanged when that civil time does not exist there,
+// as in the hour a daylight-saving transition skips.
+func relabelWallClock(t time.Time, location *time.Location) time.Time {
+	relabelled := time.Date(
+		t.Year(), t.Month(), t.Day(),
+		t.Hour(), t.Minute(), t.Second(), t.Nanosecond(),
+		location,
+	)
+	if y, month, day := relabelled.Date(); y != t.Year() || month != t.Month() || day != t.Day() {
+		return t
+	}
+	if hour, minute, second := relabelled.Clock(); hour != t.Hour() || minute != t.Minute() || second != t.Second() {
+		return t
+	}
+	return relabelled
 }
 
 // isTimeTZFieldType reports whether the database field type is timetz.
