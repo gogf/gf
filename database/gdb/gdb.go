@@ -968,10 +968,19 @@ func New(node ConfigNode) (db DB, err error) {
 // The parameter `name` specifies the configuration group name,
 // which is DefaultGroupName in default.
 func NewByGroup(group ...string) (db DB, err error) {
-	groupName := configs.group
-	if len(group) > 0 && group[0] != "" {
-		groupName = group[0]
+	return newByGroup(resolveGroup(group))
+}
+
+// resolveGroup treats both an omitted name and an empty argument as the default.
+func resolveGroup(names []string) string {
+	if len(names) > 0 && names[0] != "" {
+		return names[0]
 	}
+	return GetDefaultGroup()
+}
+
+// newByGroup uses the resolved cache key verbatim, even when the default is empty.
+func newByGroup(groupName string) (db DB, err error) {
 	configs.RLock()
 	defer configs.RUnlock()
 
@@ -1042,12 +1051,12 @@ func newDBByConfigNode(node *ConfigNode, group string) (db DB, err error) {
 // The parameter `name` specifies the configuration group name,
 // which is DefaultGroupName in default.
 func Instance(name ...string) (DB, error) {
-	group := configs.group
-	if len(name) > 0 && name[0] != "" {
-		group = name[0]
+	group := resolveGroup(name)
+	if db, ok := instances.Search(group); ok {
+		return db, nil
 	}
 	return instances.GetOrSetFuncLockWithError(group, func() (DB, error) {
-		return NewByGroup(group)
+		return newByGroup(group)
 	})
 }
 
