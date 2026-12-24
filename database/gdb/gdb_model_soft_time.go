@@ -9,6 +9,7 @@ package gdb
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/gogf/gf/v2/container/garray"
@@ -18,7 +19,6 @@ import (
 	"github.com/gogf/gf/v2/internal/utils"
 	"github.com/gogf/gf/v2/os/gcache"
 	"github.com/gogf/gf/v2/os/gtime"
-	"github.com/gogf/gf/v2/text/gregex"
 	"github.com/gogf/gf/v2/text/gstr"
 	"github.com/gogf/gf/v2/util/gutil"
 )
@@ -60,8 +60,15 @@ type iSoftTimeMaintainer interface {
 	// GetFieldValue generates value for create/update/delete operations.
 	GetFieldValue(ctx context.Context, localType LocalType, isDeleted bool) any
 
-	// GetDeleteCondition returns WHERE condition for soft delete query.
+	// GetDeleteCondition returns the WHERE condition for soft delete of the write statements
+	// like update and delete, in which all the conditions of the tables stay in the WHERE clause.
 	GetDeleteCondition(ctx context.Context) string
+
+	// GetDeleteConditionForSelect returns the WHERE condition for soft delete of the select
+	// statements and the table expression to select from, in which the soft delete condition of
+	// each LEFT JOIN table is moved into its ON clause. Both are computed from the tables of the
+	// Model without the partition clause, which the caller applies to the returned expression.
+	GetDeleteConditionForSelect(ctx context.Context) (whereCondition string, tableExpression string)
 
 	// GetDeleteData returns UPDATE statement data for soft delete.
 	GetDeleteData(ctx context.Context, prefix, fieldName string, localType LocalType) (holder string, value any)
@@ -208,43 +215,180 @@ func searchFieldNameFromMap(fieldsMap map[string]*TableField, key string) string
 	return ""
 }
 
-// GetDeleteCondition returns WHERE condition for soft delete query.
+// GetDeleteCondition returns the WHERE condition of soft delete for the write statements like
+// update and delete: the soft delete conditions of all the tables of the Model, including the
+// joined ones, stay in the WHERE clause.
 // It supports multiple tables string like:
 // "user u, user_detail ud"
 // "user u LEFT JOIN user_detail ud ON(ud.uid=u.uid)"
 // "user LEFT JOIN user_detail ON(user_detail.uid=user.uid)"
 // "user u LEFT JOIN user_detail ud ON(ud.uid=u.uid) LEFT JOIN user_stats us ON(us.uid=u.uid)".
 func (m *softTimeMaintainer) GetDeleteCondition(ctx context.Context) string {
-	if m.unscoped {
-		return ""
-	}
-	conditionArray := garray.NewStrArray()
-	if gstr.Contains(m.tables, " JOIN ") {
-		// Base table.
-		tableMatch, _ := gregex.MatchString(`(.+?) [A-Z]+ JOIN`, m.tables)
-		conditionArray.Append(m.getConditionOfTableStringForSoftDeleting(ctx, tableMatch[1]))
-		// Multiple joined tables, exclude the sub query sql which contains char '(' and ')'.
-		tableMatches, _ := gregex.MatchAllString(`JOIN ([^()]+?) ON`, m.tables)
-		for _, match := range tableMatches {
-			conditionArray.Append(m.getConditionOfTableStringForSoftDeleting(ctx, match[1]))
+	whereCondition, _ := m.getDeleteCondition(ctx, false)
+	return whereCondition
+}
+
+// GetDeleteConditionForSelect returns the WHERE condition of soft delete for the select statements
+// and the table expression to select from, both computed from the tables of the Model without the
+// partition clause: the soft delete condition of each LEFT JOIN table is moved from the WHERE
+// clause into its ON clause, keeping the rows of the main table that have no matching row in the
+// joined table. A raw SQL Model has no table to rewrite, so its table expression is unchanged.
+// It changes no attribute of the Model, so the same Model can be reused across statements like
+// Count and All.
+func (m *softTimeMaintainer) GetDeleteConditionForSelect(
+	ctx context.Context,
+) (whereCondition string, tableExpression string) {
+	return m.getDeleteCondition(ctx, m.rawSql == "")
+}
+
+const (
+	// softDeletingJoinKeywords matches the optional join type words before the JOIN keyword. The
+	// words are upper case like the " JOIN " keyword checked by getDeleteCondition, and a bare
+	// JOIN without any type word is accepted.
+	softDeletingJoinKeywords = `(?:NATURAL\s+)?(?:(?:LEFT|RIGHT|INNER|CROSS|FULL)(?:\s+OUTER)?\s+)?JOIN\s`
+)
+
+var (
+	// softDeletingBaseTablePattern matches the base table of a tables string with joins: group 1
+	// is the base table with its alias.
+	softDeletingBaseTablePattern = regexp.MustCompile(`^(.+?)\s+` + softDeletingJoinKeywords)
+
+	// softDeletingJoinPrefixPattern matches the prefix of a join clause up to the opening
+	// parenthesis of its ON condition: group 1 is the join operator with its OUTER keyword (empty
+	// for a bare JOIN), group 2 is the joined table with its alias, and group 3 is the opening
+	// parenthesis of the ON condition, empty if the condition is not parenthesized. Sub-query
+	// joins are excluded as their table contains char '(' or ')'.
+	softDeletingJoinPrefixPattern = regexp.MustCompile(
+		`\b((?:LEFT|RIGHT|INNER|CROSS|FULL)(?:\s+OUTER)?\s+)?JOIN\s+([^()]+?)\s+ON(\s*\()?`,
+	)
+
+	// softDeletingNextJoinPattern matches the start of the next join clause.
+	softDeletingNextJoinPattern = regexp.MustCompile(`^\s*` + softDeletingJoinKeywords)
+)
+
+// isWrappedOnCondition checks whether the parenthesis at tables[open] wraps the whole ON condition,
+// which ends where the tables expression ends or the next join clause starts. A condition like
+// "(a=b) OR (c=d)" is not wrapped as a whole.
+func isWrappedOnCondition(tables string, open int) bool {
+	var (
+		depth int
+		quote byte
+	)
+	for i := open; i < len(tables); i++ {
+		c := tables[i]
+		if quote != 0 {
+			if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		// Skip the SQL comments, whose parentheses and keywords are not part of the condition.
+		if c == '/' && i+1 < len(tables) && tables[i+1] == '*' {
+			end := strings.Index(tables[i+2:], "*/")
+			if end == -1 {
+				return false
+			}
+			i += end + 3
+			continue
+		}
+		if c == '-' && i+1 < len(tables) && tables[i+1] == '-' {
+			end := strings.IndexByte(tables[i:], '\n')
+			if end == -1 {
+				return false
+			}
+			i += end
+			continue
+		}
+		switch c {
+		case '\'', '"', '`':
+			quote = c
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 {
+				rest := tables[i+1:]
+				return strings.TrimSpace(rest) == "" || softDeletingNextJoinPattern.MatchString(rest)
+			}
 		}
 	}
-	if conditionArray.Len() == 0 && gstr.Contains(m.tables, ",") {
+	return false
+}
+
+// getDeleteCondition builds the soft delete condition of the tables of the Model. If
+// leftJoinConditionInOn is true, the condition of each LEFT JOIN table whose ON condition is
+// wrapped by one parenthesis group is appended to the ON condition in the returned table
+// expression instead of the returned WHERE condition.
+func (m *softTimeMaintainer) getDeleteCondition(
+	ctx context.Context, leftJoinConditionInOn bool,
+) (whereCondition string, tableExpression string) {
+	var tables = m.tables
+	tableExpression = tables
+	if m.unscoped {
+		return "", tableExpression
+	}
+	conditionArray := garray.NewStrArray()
+	if gstr.Contains(tables, " JOIN ") {
+		// Base table.
+		if tableMatch := softDeletingBaseTablePattern.FindStringSubmatch(tables); len(tableMatch) > 1 {
+			conditionArray.Append(m.getConditionOfTableStringForSoftDeleting(ctx, tableMatch[1]))
+		}
+		// Multiple joined tables, exclude the sub query sql which contains char '(' and ')'.
+		var (
+			builder strings.Builder
+			last    int
+			changed bool
+		)
+		for _, loc := range softDeletingJoinPrefixPattern.FindAllStringSubmatchIndex(tables, -1) {
+			var (
+				prefix = tables[loc[0]:loc[1]]
+				table  = tables[loc[4]:loc[5]]
+			)
+			condition := m.getConditionOfTableStringForSoftDeleting(ctx, table)
+			if condition == "" {
+				continue
+			}
+			// A LEFT JOIN keeps the rows of the main table without a matching joined row, so
+			// its condition belongs to the ON clause. Both the soft delete condition and the
+			// original condition keep their own parenthesis groups, so an OR branch of the
+			// original condition cannot bypass the soft delete condition. Without an ON
+			// condition wrapped by one parenthesis group it stays in WHERE.
+			if leftJoinConditionInOn && loc[2] != -1 && loc[6] != -1 &&
+				strings.HasPrefix(tables[loc[2]:loc[3]], string(joinOperatorLeft)) &&
+				isWrappedOnCondition(tables, loc[1]-1) {
+				builder.WriteString(tables[last:loc[0]])
+				builder.WriteString(prefix + condition + ")" + sqlAnd + "(")
+				last = loc[1]
+				changed = true
+				continue
+			}
+			conditionArray.Append(condition)
+		}
+		// Use the builder output only if a JOIN clause is rewritten, otherwise keep the original.
+		if changed {
+			builder.WriteString(tables[last:])
+			tableExpression = builder.String()
+		}
+		// The tables have joins, so there is no other base table or single table to check.
+		conditionArray.FilterEmpty()
+		return conditionArray.Join(sqlAnd), tableExpression
+	}
+	if gstr.Contains(tables, ",") {
 		// Multiple base tables.
-		for _, s := range gstr.SplitAndTrim(m.tables, ",") {
+		for _, s := range gstr.SplitAndTrim(tables, ",") {
 			conditionArray.Append(m.getConditionOfTableStringForSoftDeleting(ctx, s))
 		}
 	}
 	conditionArray.FilterEmpty()
 	if conditionArray.Len() > 0 {
-		return conditionArray.Join(sqlAnd)
+		return conditionArray.Join(sqlAnd), tableExpression
 	}
 	// Only one table.
 	fieldName, fieldType := m.GetFieldInfo(ctx, "", m.tablesInit, SoftTimeFieldDelete)
 	if fieldName != "" {
-		return m.buildDeleteCondition(ctx, "", fieldName, fieldType)
+		return m.buildDeleteCondition(ctx, "", fieldName, fieldType), tableExpression
 	}
-	return ""
+	return "", tableExpression
 }
 
 // getConditionOfTableStringForSoftDeleting does something as its name describes.
