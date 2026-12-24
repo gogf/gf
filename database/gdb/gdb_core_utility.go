@@ -16,6 +16,7 @@ import (
 	"github.com/gogf/gf/v2/errors/gerror"
 	"github.com/gogf/gf/v2/text/gregex"
 	"github.com/gogf/gf/v2/text/gstr"
+	"github.com/gogf/gf/v2/util/gutil"
 )
 
 // GetDB returns the underlying DB.
@@ -140,14 +141,32 @@ func (c *Core) TableFields(ctx context.Context, table string, schema ...string) 
 	return
 }
 
+// normalizeTableFieldsName lets a dialect define the cache identity without changing the SQL identifier.
+func (c *Core) normalizeTableFieldsName(ctx context.Context, table, schema string) (string, bool, error) {
+	if wrapper, ok := c.db.(*DriverWrapperDB); ok {
+		if dialect, ok := wrapper.DB.(interface {
+			TableFieldsCacheName(context.Context, string, string) (string, error)
+		}); ok {
+			name, err := dialect.TableFieldsCacheName(ctx, table, schema)
+			return name, true, err
+		}
+	}
+	return table, false, nil
+}
+
 // ClearTableFields removes the cached table fields of the table in every schema of current
 // configuration group, including the soft time metadata derived from them.
-// The optional schema parameter is accepted for compatibility and is not used.
+// The optional schema is used only to validate and normalize the table name for dialects that require it.
 func (c *Core) ClearTableFields(ctx context.Context, table string, schema ...string) (err error) {
+	database := gutil.GetOrDefaultStr(c.db.GetSchema(), schema...)
+	name, _, err := c.normalizeTableFieldsName(ctx, table, database)
+	if err != nil {
+		return err
+	}
 	var (
-		softTimePrefix = genSoftTimeFieldNameTypeCacheKeyPrefix(table)
+		softTimePrefix = genSoftTimeFieldNameTypeCacheKeyPrefix(name)
 		groupPrefix    = fmt.Sprintf(`%s%s@`, cachePrefixTableFields, c.db.GetGroup())
-		tableSuffix    = `#` + table
+		tableSuffix    = `#` + name
 		removedKeys    = make([]any, 0)
 	)
 	keys, err := c.innerMemCache.KeyStrings(ctx)

@@ -73,7 +73,7 @@ func (s *Stmt) QueryRowContext(ctx context.Context, args ...any) *sql.Row {
 		Link:          s.link,
 		Sql:           s.sql,
 		Args:          args,
-		Type:          SqlTypeStmtQueryContext,
+		Type:          SqlTypeStmtQueryRowContext,
 		IsTransaction: s.link.IsTransaction(),
 	})
 	if err != nil {

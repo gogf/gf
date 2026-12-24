@@ -12,6 +12,7 @@ package gdb
 import (
 	"context"
 	"database/sql"
+	"strings"
 	"testing"
 
 	"github.com/gogf/gf/v2/container/gtype"
@@ -192,6 +193,62 @@ func Test_Core_ClearTableFields_ClearsTableFieldsOfEverySchema(t *testing.T) {
 		_, s2Type := db.Model("user").Schema("s2").softTimeMaintainer().GetFieldInfo(ctx, "", "user", SoftTimeFieldDelete)
 		t.Assert(defaultType, LocalTypeInt)
 		t.Assert(s2Type, LocalTypeDatetime)
+	})
+}
+
+// normalizedMetadataFakeDB models a dialect that stores catalog names in lowercase.
+type normalizedMetadataFakeDB struct {
+	*metadataFakeDB
+}
+
+func (d *normalizedMetadataFakeDB) TableFieldsCacheName(_ context.Context, table, _ string) (string, error) {
+	return strings.ToLower(strings.Trim(table, "`")), nil
+}
+
+// Test_Core_ClearTableFields_NormalizedName checks that alternate spellings share cache invalidation.
+func Test_Core_ClearTableFields_NormalizedName(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		ctx := context.Background()
+		db := newMetadataFakeDB(map[string]string{"default": "datetime", "s2": "int(11)"})
+		db.chars = [2]string{"`", "`"}
+		db.Core.db = &DriverWrapperDB{DB: &normalizedMetadataFakeDB{metadataFakeDB: db}}
+
+		_, defaultType := db.Model("USER").softTimeMaintainer().GetFieldInfo(ctx, "", "`USER`", SoftTimeFieldDelete)
+		_, s2Type := db.Model("user").Schema("s2").softTimeMaintainer().GetFieldInfo(ctx, "", "user", SoftTimeFieldDelete)
+		t.Assert(defaultType, LocalTypeDatetime)
+		t.Assert(s2Type, LocalTypeInt)
+		t.Assert(len(metadataCacheKeys(t, db, cachePrefixTableFields)), 2)
+		t.Assert(len(metadataCacheKeys(t, db, cachePrefixSoftTimeField)), 2)
+
+		t.AssertNil(db.ClearTableFields(ctx, "`User`", "s2"))
+		t.Assert(len(metadataCacheKeys(t, db, cachePrefixTableFields)), 0)
+		t.Assert(len(metadataCacheKeys(t, db, cachePrefixSoftTimeField)), 0)
+	})
+}
+
+// Test_Core_ClearTableFields_LogicalShardName checks that logical names evict each shard's soft time entry.
+func Test_Core_ClearTableFields_LogicalShardName(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		ctx := context.Background()
+		db := newMetadataFakeDB(nil)
+		model := db.Model("user").Sharding(ShardingConfig{
+			Table: ShardingTableConfig{Enable: true, Prefix: "user_", Rule: &DefaultShardingRule{TableCount: 2}},
+		})
+		t.AssertNil(db.SetTableFields(ctx, "user_0", map[string]*TableField{
+			"deleted_at": {Name: "deleted_at", Type: "datetime"},
+		}))
+		t.AssertNil(db.SetTableFields(ctx, "user_1", map[string]*TableField{
+			"deleted_at": {Name: "deleted_at", Type: "int(11)"},
+		}))
+
+		_, firstType := model.ShardingValue(0).softTimeMaintainer().GetFieldInfo(ctx, "", "user", SoftTimeFieldDelete)
+		_, secondType := model.ShardingValue(1).softTimeMaintainer().GetFieldInfo(ctx, "", "user", SoftTimeFieldDelete)
+		t.Assert(firstType, LocalTypeDatetime)
+		t.Assert(secondType, LocalTypeInt)
+		t.Assert(len(metadataCacheKeys(t, db, cachePrefixSoftTimeField)), 2)
+
+		t.AssertNil(db.ClearTableFields(ctx, "user"))
+		t.Assert(len(metadataCacheKeys(t, db, cachePrefixSoftTimeField)), 0)
 	})
 }
 

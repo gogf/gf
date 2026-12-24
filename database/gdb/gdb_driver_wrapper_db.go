@@ -9,10 +9,8 @@ package gdb
 import (
 	"context"
 	"database/sql"
-	"fmt"
 
 	"github.com/gogf/gf/v2/container/gvar"
-	"github.com/gogf/gf/v2/encoding/gjson"
 	"github.com/gogf/gf/v2/errors/gcode"
 	"github.com/gogf/gf/v2/errors/gerror"
 	"github.com/gogf/gf/v2/internal/intlog"
@@ -26,13 +24,9 @@ type DriverWrapperDB struct {
 	DB
 }
 
-// Open creates and returns an underlying sql.DB object for pgsql.
-// https://pkg.go.dev/github.com/lib/pq
+// Open creates and returns the underlying connection pool.
 func (d *DriverWrapperDB) Open(node *ConfigNode) (db *sql.DB, err error) {
-	var ctx = d.GetCtx()
-	intlog.PrintFunc(ctx, func() string {
-		return fmt.Sprintf(`open new connection:%s`, gjson.MustEncode(node))
-	})
+	intlog.Printf(d.GetCtx(), `open new connection for driver %q`, node.Type)
 	return d.DB.Open(node)
 }
 
@@ -61,23 +55,23 @@ func (d *DriverWrapperDB) TableFields(
 	if table == "" {
 		return nil, nil
 	}
-	charL, charR := d.GetChars()
-	table = gstr.Trim(table, charL+charR)
-	if gstr.Contains(table, " ") {
-		return nil, gerror.NewCode(
-			gcode.CodeInvalidParameter,
-			"function TableFields supports only single table operations",
-		)
+	database := gutil.GetOrDefaultStr(d.GetSchema(), schema...)
+	name, normalized, err := d.GetCore().normalizeTableFieldsName(ctx, table, database)
+	if err != nil {
+		return nil, err
+	}
+	if !normalized {
+		charL, charR := d.GetChars()
+		table = gstr.Trim(table, charL+charR)
+		if gstr.Contains(table, " ") {
+			return nil, gerror.NewCode(gcode.CodeInvalidParameter, "function TableFields supports only single table operations")
+		}
+		name = table
 	}
 	var (
 		innerMemCache = d.GetCore().GetInnerMemCache()
-		// prefix:group@schema#table
-		cacheKey = genTableFieldsCacheKey(
-			d.GetGroup(),
-			gutil.GetOrDefaultStr(d.GetSchema(), schema...),
-			table,
-		)
-		cacheFunc = func(ctx context.Context) (any, error) {
+		cacheKey      = genTableFieldsCacheKey(d.GetGroup(), database, name)
+		cacheFunc     = func(ctx context.Context) (any, error) {
 			return d.DB.TableFields(
 				context.WithValue(ctx, ctxKeyInternalProducedSQL, struct{}{}),
 				table, schema...,
