@@ -34,6 +34,10 @@ const (
 		msg TEXT,
 		code INTEGER
 	)`
+	tplTestCreateShardUsersSql = `CREATE TABLE users_%s (
+		id INTEGER PRIMARY KEY,
+		name TEXT
+	)`
 )
 
 // tplTestProject is a temporary go project with a sqlite database.
@@ -157,18 +161,21 @@ func Test_Gen_Tpl_Sqlite3(t *testing.T) {
 
 		dao := p.readOutput("internal/dao/table_user.gen.go")
 		t.Assert(gstr.Contains(dao, `"example.com/demo/internal/dao/internal"`), true)
-		t.Assert(gstr.Contains(dao, `"example.com/demo/internal/model/entity"`), true)
-		t.Assert(gstr.Contains(dao, "OrderDesc(d.Columns().Id)"), true)
+		t.Assert(gstr.Contains(dao, "Create("), false)
 
 		daoInternal := p.readOutput("internal/dao/internal/table_user.gen.go")
 		t.Assert(gstr.Contains(daoInternal, `"table_user"`), true)
 		t.Assert(gstr.Contains(daoInternal, `"default"`), true)
+		t.Assert(gstr.Contains(daoInternal, "handlers []gdb.ModelHandler"), true)
+		t.Assert(gstr.Contains(daoInternal, "NewTableUserDao(handlers ...gdb.ModelHandler)"), true)
+		t.Assert(gstr.Contains(daoInternal, "for _, handler := range dao.handlers"), true)
 
 		do := p.readOutput("internal/model/do/table_user.gen.go")
 		t.Assert(gstr.Contains(do, "orm:\"table:table_user, do:true\""), true)
 		t.Assert(gstr.Contains(do, "`orm:\"id\"`"), true)
 		t.Assert(gstr.Contains(do, "`orm:\"created_at\"`"), true)
 		t.Assert(gstr.Contains(do, "json:"), false)
+		t.Assert(gfile.Exists(filepath.Join(p.path, "internal", "dao", "table_user.custom.go")), false)
 	})
 }
 
@@ -204,6 +211,66 @@ func Test_Gen_Tpl_TemplateOverride(t *testing.T) {
 	})
 }
 
+func Test_Gen_Tpl_Sharding(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		p := newTplTestProject(t, true,
+			fmt.Sprintf(tplTestCreateShardUsersSql, "0001"),
+			fmt.Sprintf(tplTestCreateShardUsersSql, "0002"),
+			tplTestCreateLogSql,
+		)
+		defer p.close()
+
+		err := p.gen(CGenTplInput{ShardingPattern: []string{"users_?"}})
+		t.AssertNil(err)
+
+		files, err := gfile.ScanDir(p.path, "*.gen.go", true)
+		t.AssertNil(err)
+		t.Assert(len(files), 8)
+		t.Assert(gfile.Exists(filepath.Join(p.path, "internal", "dao", "users.gen.go")), true)
+		t.Assert(gfile.Exists(filepath.Join(p.path, "internal", "dao", "users.custom.go")), true)
+		t.Assert(gfile.Exists(filepath.Join(p.path, "internal", "dao", "users_0001.gen.go")), false)
+		t.Assert(gfile.Exists(filepath.Join(p.path, "internal", "dao", "log.custom.go")), false)
+
+		dao := p.readOutput("internal/dao/users.gen.go")
+		t.Assert(gstr.Contains(dao, "internal.NewUsersDao(usersModelHandlers()...)"), true)
+		daoLog := p.readOutput("internal/dao/log.gen.go")
+		t.Assert(gstr.Contains(daoLog, "internal.NewLogDao()"), true)
+		t.Assert(gstr.Contains(daoLog, "ModelHandlers"), false)
+
+		custom := p.readOutput("internal/dao/users.custom.go")
+		t.Assert(gstr.Contains(custom, "func usersModelHandlers() []gdb.ModelHandler"), true)
+		t.Assert(gstr.Contains(custom, "func usersShardingHandler(m *gdb.Model) *gdb.Model"), true)
+		t.Assert(gstr.Contains(custom, `Prefix: "users_"`), true)
+		t.Assert(gstr.Contains(custom, "[]gdb.ModelHandler{usersShardingHandler}"), true)
+
+		entity := p.readOutput("internal/model/entity/users.gen.go")
+		t.Assert(gstr.Contains(entity, "type Users struct"), true)
+		daoInternal := p.readOutput("internal/dao/internal/users.gen.go")
+		t.Assert(gstr.Contains(daoInternal, `"users"`), true)
+		t.Assert(gstr.Contains(daoInternal, "users_0001"), false)
+
+		// The custom file is generated once and never overwritten.
+		customPath := filepath.Join(p.path, "internal", "dao", "users.custom.go")
+		t.AssertNil(gfile.PutContents(customPath, "package dao\n\n// custom marker\n"))
+		err = p.gen(CGenTplInput{ShardingPattern: []string{"users_?"}})
+		t.AssertNil(err)
+		t.Assert(gfile.GetContents(customPath), "package dao\n\n// custom marker\n")
+	})
+	gtest.C(t, func(t *gtest.T) {
+		// Without sharding pattern, physical tables are generated as normal tables.
+		p := newTplTestProject(t, true,
+			fmt.Sprintf(tplTestCreateShardUsersSql, "0001"),
+			fmt.Sprintf(tplTestCreateShardUsersSql, "0002"),
+		)
+		defer p.close()
+
+		err := p.gen(CGenTplInput{Tables: "users_0001"})
+		t.AssertNil(err)
+		t.Assert(gfile.Exists(filepath.Join(p.path, "internal", "dao", "users_0001.gen.go")), true)
+		t.Assert(gfile.Exists(filepath.Join(p.path, "internal", "dao", "users_0001.custom.go")), false)
+	})
+}
+
 func Test_Gen_Tpl_NoPrimaryKey(t *testing.T) {
 	gtest.C(t, func(t *gtest.T) {
 		p := newTplTestProject(t, true, tplTestCreateLogSql)
@@ -213,8 +280,10 @@ func Test_Gen_Tpl_NoPrimaryKey(t *testing.T) {
 		t.AssertNil(err)
 
 		dao := p.readOutput("internal/dao/log.gen.go")
-		t.Assert(gstr.Contains(dao, "OrderDesc"), false)
-		t.Assert(gstr.Contains(dao, "List("), true)
+		t.Assert(gstr.Contains(dao, "logDao"), true)
+		t.Assert(gstr.Contains(dao, "Create("), false)
+		daoInternal := p.readOutput("internal/dao/internal/log.gen.go")
+		t.Assert(gstr.Contains(daoInternal, "NewLogDao(handlers ...gdb.ModelHandler)"), true)
 	})
 }
 
@@ -338,6 +407,7 @@ func Test_Gen_Tpl_Init(t *testing.T) {
 
 		expected := []string{
 			"hack/template/dao/internal/{{.table.Name}}.gen.tpl",
+			"hack/template/dao/{{.table.Name}}.custom.tpl",
 			"hack/template/dao/{{.table.Name}}.gen.tpl",
 			"hack/template/model/do/{{.table.Name}}.gen.tpl",
 			"hack/template/model/entity/{{.table.Name}}.gen.tpl",
@@ -356,7 +426,7 @@ func Test_Gen_Tpl_Init(t *testing.T) {
 		// Templates under hack/template are discovered after init.
 		templates, err := loadTplTemplates()
 		t.AssertNil(err)
-		t.Assert(len(templates), 4)
+		t.Assert(len(templates), 5)
 	})
 }
 
@@ -371,7 +441,7 @@ func Test_Gen_Tpl_PromptInitTemplates(t *testing.T) {
 		t.Assert(gfile.Exists(filepath.Join(p.path, "hack", "template", "model", "entity", "{{.table.Name}}.gen.tpl")), true)
 		files, err := gfile.ScanDir(p.path, "*.tpl", true)
 		t.AssertNil(err)
-		t.Assert(len(files), 4)
+		t.Assert(len(files), 5)
 		files, err = gfile.ScanDir(p.path, "*.gen.go", true)
 		t.AssertNil(err)
 		t.Assert(len(files), 4)
@@ -386,7 +456,7 @@ func Test_Gen_Tpl_PromptInitTemplates(t *testing.T) {
 		t.AssertNil(err)
 		files, err := gfile.ScanDir(p.path, "*.tpl", true)
 		t.AssertNil(err)
-		t.Assert(len(files), 4)
+		t.Assert(len(files), 5)
 	})
 	gtest.C(t, func(t *gtest.T) {
 		// Answer no: nothing is written, the builtin templates are used.

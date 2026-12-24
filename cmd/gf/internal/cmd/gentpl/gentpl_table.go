@@ -56,6 +56,10 @@ type Table struct {
 	Fields TableFields
 	// Imports are the additional go imports required by the mapped field types.
 	Imports []string
+	// Sharding reports whether the table is generated from a sharding table group.
+	Sharding bool
+	// ShardingPrefix is the table name prefix of the sharding table group.
+	ShardingPrefix string
 }
 
 // Tables is the slice type of Table.
@@ -92,15 +96,106 @@ func loadTplTables(ctx context.Context, db gdb.DB, in CGenTplInput, importPrefix
 	if len(tableNames) == 0 {
 		return nil, gerror.New(`no tables matched`)
 	}
-	tables := make(Tables, 0, len(tableNames))
-	for _, tableName := range tableNames {
-		table, err := newTplTable(ctx, db, tableName, in.Group, importPrefix)
+	tableGroups, err := groupTplShardingTables(tableNames, in.ShardingPattern)
+	if err != nil {
+		return nil, err
+	}
+	tables := make(Tables, 0, len(tableGroups))
+	for _, group := range tableGroups {
+		table, err := newTplTable(ctx, db, group.tableName, in.Group, importPrefix)
 		if err != nil {
 			return nil, err
 		}
+		table.Name = group.name
+		table.Sharding = group.sharding
+		table.ShardingPrefix = group.shardingPrefix
 		tables = append(tables, table)
 	}
 	return tables, nil
+}
+
+// tplTableGroup is the logical table generation unit, sharding tables with the
+// same logical name are merged into a single group.
+type tplTableGroup struct {
+	tableName      string
+	name           string
+	sharding       bool
+	shardingPrefix string
+}
+
+// tplShardingPattern is a compiled sharding pattern.
+type tplShardingPattern struct {
+	pattern string
+	name    string
+	regex   *regexp.Regexp
+}
+
+// groupTplShardingTables groups tables matched by the sharding patterns into
+// logical tables, matching patterns with longer length in priority.
+func groupTplShardingTables(tableNames, shardingPatterns []string) ([]tplTableGroup, error) {
+	patterns, err := parseTplShardingPatterns(shardingPatterns)
+	if err != nil {
+		return nil, err
+	}
+	var (
+		groups = make([]tplTableGroup, 0, len(tableNames))
+		seen   = make(map[string]struct{})
+	)
+	for _, tableName := range tableNames {
+		var (
+			group = tplTableGroup{tableName: tableName, name: tableName}
+			skip  bool
+		)
+		for _, pattern := range patterns {
+			if !pattern.regex.MatchString(tableName) {
+				continue
+			}
+			if _, ok := seen[pattern.name]; ok {
+				skip = true
+				break
+			}
+			seen[pattern.name] = struct{}{}
+			group.name = pattern.name
+			group.sharding = true
+			group.shardingPrefix = pattern.name + "_"
+			break
+		}
+		if skip {
+			continue
+		}
+		groups = append(groups, group)
+	}
+	return groups, nil
+}
+
+// parseTplShardingPatterns compiles sharding patterns, in which '?' matches
+// any non-empty table name suffix or segment.
+func parseTplShardingPatterns(shardingPatterns []string) ([]tplShardingPattern, error) {
+	patterns := make([]tplShardingPattern, 0, len(shardingPatterns))
+	for _, pattern := range shardingPatterns {
+		pattern = strings.TrimSpace(pattern)
+		if pattern == "" {
+			continue
+		}
+		name := strings.Trim(strings.ReplaceAll(pattern, "?", ""), "_.-")
+		if name == "" {
+			return nil, gerror.Newf(`invalid sharding pattern "%s": empty table name`, pattern)
+		}
+		regPattern := strings.ReplaceAll(regexp.QuoteMeta(pattern), `\?`, `.+`)
+		reg, err := regexp.Compile(`^` + regPattern + `$`)
+		if err != nil {
+			return nil, gerror.Wrapf(err, `invalid sharding pattern "%s"`, pattern)
+		}
+		patterns = append(patterns, tplShardingPattern{
+			pattern: pattern,
+			name:    name,
+			regex:   reg,
+		})
+	}
+	slices.SortFunc(patterns, func(a, b tplShardingPattern) int {
+		return cmp.Compare(len(b.pattern), len(a.pattern))
+	})
+	return patterns, nil
 }
 
 // newTplTable loads and returns the metadata of given table.

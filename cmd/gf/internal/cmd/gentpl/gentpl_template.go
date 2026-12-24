@@ -31,11 +31,12 @@ import (
 var builtinTemplatesFS embed.FS
 
 const (
-	tplHackDirName     = "hack"
-	tplTemplateDirName = "template"
-	tplFileExt         = ".tpl"
-	builtinTplDir      = "templates"
-	tplSourceBuiltin   = "builtin"
+	tplHackDirName      = "hack"
+	tplTemplateDirName  = "template"
+	tplFileExt          = ".tpl"
+	builtinTplDir       = "templates"
+	tplSourceBuiltin    = "builtin"
+	tplCustomFileSuffix = ".custom.go"
 )
 
 // TemplateFile describes the template file metadata available in template data as `tpl`.
@@ -196,9 +197,17 @@ func generateTplFiles(
 				)
 			}
 			generatedFiles[outputKey] = generatedBy
+			isCustomFile := strings.HasSuffix(fileName, tplCustomFileSuffix)
+			if isCustomFile && gfile.Exists(outputFile) {
+				mlog.Printf(`skipped, already exists: %s`, gfile.RealPath(outputFile))
+				continue
+			}
 			content, err := view.ParseContent(ctx, tpl.content, data)
 			if err != nil {
 				return nil, gerror.Wrapf(err, `parsing template "%s" failed for table "%s"`, tpl.FileName, table.Name)
+			}
+			if isCustomFile && strings.TrimSpace(content) == "" {
+				continue
 			}
 			if err = gfile.PutContents(outputFile, content); err != nil {
 				return nil, gerror.Wrapf(err, `writing file "%s" failed`, outputFile)

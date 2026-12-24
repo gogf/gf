@@ -36,13 +36,14 @@ type (
 	}
 	// CGenTplInput is the input for `gf gen tpl`.
 	CGenTplInput struct {
-		g.Meta       `name:"tpl" config:"{CGenTplConfig}" brief:"{CGenTplBrief}" eg:"{CGenTplEg}"`
-		Path         string `name:"path"         short:"p" brief:"{CGenTplBriefPath}"         d:"internal"`
-		Link         string `name:"link"         short:"l" brief:"{CGenTplBriefLink}"`
-		Group        string `name:"group"        short:"g" brief:"{CGenTplBriefGroup}"        d:"default"`
-		Tables       string `name:"tables"       short:"t" brief:"{CGenTplBriefTables}"`
-		TablesEx     string `name:"tablesEx"     short:"x" brief:"{CGenTplBriefTablesEx}"`
-		ImportPrefix string `name:"importPrefix" short:"i" brief:"{CGenTplBriefImportPrefix}"`
+		g.Meta          `name:"tpl" config:"{CGenTplConfig}" brief:"{CGenTplBrief}" eg:"{CGenTplEg}"`
+		Path            string   `name:"path"         short:"p" brief:"{CGenTplBriefPath}"         d:"internal"`
+		Link            string   `name:"link"         short:"l" brief:"{CGenTplBriefLink}"`
+		Group           string   `name:"group"        short:"g" brief:"{CGenTplBriefGroup}"        d:"default"`
+		Tables          string   `name:"tables"          short:"t"  brief:"{CGenTplBriefTables}"`
+		TablesEx        string   `name:"tablesEx"        short:"x"  brief:"{CGenTplBriefTablesEx}"`
+		ShardingPattern []string `name:"shardingPattern" short:"sp" brief:"{CGenTplBriefShardingPattern}"`
+		ImportPrefix    string   `name:"importPrefix"    short:"i"  brief:"{CGenTplBriefImportPrefix}"`
 	}
 	// CGenTplOutput is the output for `gf gen tpl`.
 	CGenTplOutput struct{}
@@ -56,25 +57,27 @@ gf gen tpl -l "mysql:root:12345678@tcp(127.0.0.1:3306)/test"
 gf gen tpl -l "mysql:root:12345678@tcp(127.0.0.1:3306)/test" -t user,user_detail
 gf gen tpl init
 `
-	CGenTplBriefPath         = `output directory path for generated go files`
-	CGenTplBriefLink         = `database configuration, the same as the ORM configuration of GoFrame`
-	CGenTplBriefGroup        = `database configuration group name`
-	CGenTplBriefTables       = `generate files only for given tables, multiple table names separated with ','`
-	CGenTplBriefTablesEx     = `generate files excluding given tables, multiple table names separated with ','`
-	CGenTplBriefImportPrefix = `import path of the output directory, it is detected from go.mod in default`
+	CGenTplBriefPath            = `output directory path for generated go files`
+	CGenTplBriefLink            = `database configuration, the same as the ORM configuration of GoFrame`
+	CGenTplBriefGroup           = `database configuration group name`
+	CGenTplBriefTables          = `generate files only for given tables, multiple table names separated with ','`
+	CGenTplBriefTablesEx        = `generate files excluding given tables, multiple table names separated with ','`
+	CGenTplBriefShardingPattern = `sharding pattern for table name, e.g. "users_?" will merge tables "users_001,users_002,..." into "users"`
+	CGenTplBriefImportPrefix    = `import path of the output directory, it is detected from go.mod in default`
 )
 
 func init() {
 	gtag.Sets(g.MapStrStr{
-		`CGenTplConfig`:            CGenTplConfig,
-		`CGenTplBrief`:             CGenTplBrief,
-		`CGenTplEg`:                CGenTplEg,
-		`CGenTplBriefPath`:         CGenTplBriefPath,
-		`CGenTplBriefLink`:         CGenTplBriefLink,
-		`CGenTplBriefGroup`:        CGenTplBriefGroup,
-		`CGenTplBriefTables`:       CGenTplBriefTables,
-		`CGenTplBriefTablesEx`:     CGenTplBriefTablesEx,
-		`CGenTplBriefImportPrefix`: CGenTplBriefImportPrefix,
+		`CGenTplConfig`:               CGenTplConfig,
+		`CGenTplBrief`:                CGenTplBrief,
+		`CGenTplEg`:                   CGenTplEg,
+		`CGenTplBriefPath`:            CGenTplBriefPath,
+		`CGenTplBriefLink`:            CGenTplBriefLink,
+		`CGenTplBriefGroup`:           CGenTplBriefGroup,
+		`CGenTplBriefTables`:          CGenTplBriefTables,
+		`CGenTplBriefTablesEx`:        CGenTplBriefTablesEx,
+		`CGenTplBriefShardingPattern`: CGenTplBriefShardingPattern,
+		`CGenTplBriefImportPrefix`:    CGenTplBriefImportPrefix,
 	})
 }
 

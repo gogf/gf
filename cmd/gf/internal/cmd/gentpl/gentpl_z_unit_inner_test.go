@@ -111,6 +111,31 @@ func Test_TplFieldLocalType(t *testing.T) {
 	})
 }
 
+func Test_GroupTplShardingTables(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		groups, err := groupTplShardingTables(
+			[]string{"a_1", "a_2", "a_b_1", "a_b_2", "a_c_1", "log"},
+			[]string{"a_?", "a_b_?", "a_c_?"},
+		)
+		t.AssertNil(err)
+		t.Assert(len(groups), 4)
+		t.Assert(groups[0], tplTableGroup{tableName: "a_1", name: "a", sharding: true, shardingPrefix: "a_"})
+		t.Assert(groups[1], tplTableGroup{tableName: "a_b_1", name: "a_b", sharding: true, shardingPrefix: "a_b_"})
+		t.Assert(groups[2], tplTableGroup{tableName: "a_c_1", name: "a_c", sharding: true, shardingPrefix: "a_c_"})
+		t.Assert(groups[3], tplTableGroup{tableName: "log", name: "log"})
+
+		groups, err = groupTplShardingTables([]string{"a_1", "log"}, nil)
+		t.AssertNil(err)
+		t.Assert(len(groups), 2)
+		t.Assert(groups[0], tplTableGroup{tableName: "a_1", name: "a_1"})
+		t.Assert(groups[1], tplTableGroup{tableName: "log", name: "log"})
+
+		_, err = groupTplShardingTables([]string{"a_1"}, []string{"?"})
+		t.AssertNE(err, nil)
+		t.Assert(gstr.Contains(err.Error(), "invalid sharding pattern"), true)
+	})
+}
+
 func Test_NewTplTable(t *testing.T) {
 	gtest.C(t, func(t *gtest.T) {
 		var (
@@ -346,7 +371,7 @@ func Test_LoadTplTemplates_Source(t *testing.T) {
 
 		templates, err := loadTplTemplates()
 		t.AssertNil(err)
-		t.Assert(len(templates), 5)
+		t.Assert(len(templates), 6)
 		for _, tpl := range templates {
 			if tpl.RelativePath == "docs" {
 				t.Assert(gfile.Exists(tpl.source), true)

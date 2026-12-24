@@ -43,7 +43,7 @@ func Test_Gen_Tpl_Help(t *testing.T) {
 		t.Assert(strings.Contains(tplHelp, "init"), true)
 		t.Assert(strings.Contains(tplHelp, "write the builtin templates to the hack/template directory"), true)
 		for _, option := range []string{
-			"--path", "--link", "--group", "--tables", "--tablesEx", "--importPrefix",
+			"--path", "--link", "--group", "--tables", "--tablesEx", "--shardingPattern", "--importPrefix",
 		} {
 			t.Assert(strings.Contains(tplHelp, option), true)
 		}
