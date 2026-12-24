@@ -320,7 +320,7 @@ func (c *Converter) doMapConvert(
 		// []string{"k1","v1","k2"}      => map[string]any{"k1":"v1", "k2":nil}
 		case reflect.Slice, reflect.Array:
 			length := reflectValue.Len()
-			dataMap = make(map[string]any)
+			dataMap = make(map[string]any, (length+1)/2)
 			for i := 0; i < length; i += 2 {
 				s, err := c.String(reflectValue.Index(i).Interface())
 				if err != nil && !option.ContinueOnError {
@@ -438,7 +438,7 @@ func (c *Converter) doMapConvertForMapOrStructValue(in doMapConvertForMapOrStruc
 		return dataMap, nil
 
 	case reflect.Struct:
-		var dataMap = make(map[string]any)
+		var dataMap = make(map[string]any, reflectValue.NumField())
 		// Map converting interface check.
 		if v, ok := in.Value.(localinterface.IMapStrAny); ok {
 			// Value copy, in case of concurrent safety.
@@ -616,12 +616,15 @@ func (c *Converter) doMapConvertForMapOrStructValue(in doMapConvertForMapOrStruc
 					dataMap[mapKey] = array
 				case reflect.Map:
 					var (
-						mapIter   = rvAttrField.MapRange()
-						nestedMap = make(map[string]any)
+						mapIter     = rvAttrField.MapRange()
+						nestedMap   = make(map[string]any, rvAttrField.Len())
+						keyIsString = rvAttrField.Type().Key() == stringMapKeyType
 					)
 					for mapIter.Next() {
-						s, err := c.String(mapIter.Key().Interface())
-						if err != nil && !in.Option.ContinueOnError {
+						var s string
+						if keyIsString {
+							s = mapIter.Key().String()
+						} else if s, err = c.String(mapIter.Key().Interface()); err != nil && !in.Option.ContinueOnError {
 							return nil, err
 						}
 						nestedMap[s], err = c.doMapConvertForMapOrStructValue(
