@@ -8,8 +8,10 @@ package gdb
 
 import (
 	"context"
+	"encoding/base64"
 	"time"
 
+	"github.com/gogf/gf/v2/container/gvar"
 	"github.com/gogf/gf/v2/internal/intlog"
 )
 
@@ -31,10 +33,76 @@ type CacheOption struct {
 	Force bool
 }
 
+// cacheBinaryValueKey is the key of the marker shape that wraps a `[]byte` value for
+// serialization, for example `{"__gfBytes":"AAAA"}`.
+const cacheBinaryValueKey = "__gfBytes"
+
 // selectCacheItem is the cache item for SELECT statement result.
 type selectCacheItem struct {
 	Result            Result // Sql result of SELECT statement.
 	FirstResultColumn string // The first column name of result, for Value/Count functions.
+}
+
+// encodeBinaryValues wraps the `[]byte` values of result into the marker shape, and returns
+// a copy so that the result returned to the caller is not polluted.
+func encodeBinaryValues(result Result) Result {
+	var hasBinary bool
+	for _, row := range result {
+		for _, value := range row {
+			if _, ok := value.Val().([]byte); ok {
+				hasBinary = true
+				break
+			}
+		}
+		if hasBinary {
+			break
+		}
+	}
+	if !hasBinary {
+		return result
+	}
+	var encoded = make(Result, len(result))
+	for i, row := range result {
+		var newRow = make(Record, len(row))
+		for columnName, value := range row {
+			if bytesValue, ok := value.Val().([]byte); ok {
+				newRow[columnName] = gvar.New(map[string]any{
+					cacheBinaryValueKey: base64.StdEncoding.EncodeToString(bytesValue),
+				})
+			} else {
+				newRow[columnName] = value
+			}
+		}
+		encoded[i] = newRow
+	}
+	return encoded
+}
+
+// restoreBinaryValues unwraps the marker shape back to `[]byte` values, so that the result
+// read from cache is the same as the one read from database. Other values keep as they are.
+func (item *selectCacheItem) restoreBinaryValues(ctx context.Context) {
+	for _, row := range item.Result {
+		for columnName, value := range row {
+			marker, ok := value.Val().(map[string]any)
+			if !ok || len(marker) != 1 {
+				continue
+			}
+			encoded, ok := marker[cacheBinaryValueKey].(string)
+			if !ok {
+				continue
+			}
+			bytesValue, err := base64.StdEncoding.DecodeString(encoded)
+			if err != nil {
+				intlog.Printf(
+					ctx,
+					`restore binary value of column "%s" failed: %+v`,
+					columnName, err,
+				)
+				continue
+			}
+			row[columnName] = gvar.New(bytesValue)
+		}
+	}
 }
 
 // Cache sets the cache feature for the model. It caches the result of the sql, which means
@@ -96,6 +164,11 @@ func (m *Model) getSelectResultFromCache(ctx context.Context, sql string, args .
 		if err = v.Scan(&cacheItem); err != nil {
 			return nil, err
 		}
+		if cacheItem == nil {
+			intlog.Printf(ctx, `invalid select cache value of key "%s", fall back to database`, cacheKey)
+			return nil, nil
+		}
+		cacheItem.restoreBinaryValues(ctx)
 		return cacheItem.Result, nil
 	}
 	return
@@ -144,7 +217,7 @@ func (m *Model) saveSelectResultToCache(
 	var (
 		core      = m.db.GetCore()
 		cacheItem = &selectCacheItem{
-			Result: result,
+			Result: encodeBinaryValues(result),
 		}
 	)
 	if internalData := core.getInternalColumnFromCtx(ctx); internalData != nil {

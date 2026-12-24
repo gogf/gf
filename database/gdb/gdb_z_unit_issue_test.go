@@ -7,9 +7,12 @@
 package gdb
 
 import (
+	"context"
+	"reflect"
 	"testing"
 
 	"github.com/gogf/gf/v2/container/gvar"
+	"github.com/gogf/gf/v2/internal/json"
 	"github.com/gogf/gf/v2/test/gtest"
 )
 
@@ -214,4 +217,130 @@ func Test_Issue4401(t *testing.T) {
 		var out Bad
 		t.AssertNE(GetConverter().Struct(map[string]any{"ids": 123}, &out), nil)
 	})
+}
+
+// Test_SelectCacheItem_BinaryColumns verifies that the binary column values read from cache
+// are the same as the ones read from database, for the cache adapters that serialize the
+// result, for example the redis adapter.
+// See https://github.com/gogf/gf/issues/2790
+func Test_SelectCacheItem_BinaryColumns(t *testing.T) {
+	// cacheBinaryColumn is the destination struct of the cached result.
+	type cacheBinaryColumn struct {
+		Id   int
+		Test []byte
+		Name string
+	}
+	var (
+		// The `name` value of the first row is valid base64 on purpose.
+		resultFromDatabase = Result{
+			{"id": gvar.New(1), "test": gvar.New([]byte{0, 0, 0}), "name": gvar.New("AAAA")},
+			{"id": gvar.New(2), "test": gvar.New([]byte{17, 17, 17}), "name": gvar.New("smith")},
+		}
+		expected = []cacheBinaryColumn{
+			{Id: 1, Test: []byte{0, 0, 0}, Name: "AAAA"},
+			{Id: 2, Test: []byte{17, 17, 17}, Name: "smith"},
+		}
+		restoreCases = []struct {
+			name     string
+			value    any
+			expected any
+		}{
+			{
+				name:     "marker shape is restored to binary",
+				value:    map[string]any{cacheBinaryValueKey: "AAAA"},
+				expected: []byte{0, 0, 0},
+			},
+			{
+				name:     "plain base64 string keeps as it is",
+				value:    "AAAA",
+				expected: "AAAA",
+			},
+			{
+				name:     "bare base64 string written by older versions keeps as it is",
+				value:    "ERER",
+				expected: "ERER",
+			},
+			{
+				name:     "binary value of memory adapter is not decoded again",
+				value:    []byte("AAAA"),
+				expected: []byte("AAAA"),
+			},
+			{
+				name:     "marker with extra keys keeps as it is",
+				value:    map[string]any{cacheBinaryValueKey: "AAAA", "other": 1},
+				expected: map[string]any{cacheBinaryValueKey: "AAAA", "other": 1},
+			},
+			{
+				name:     "marker whose value is not in base64 keeps as it is",
+				value:    map[string]any{cacheBinaryValueKey: "not base64!"},
+				expected: map[string]any{cacheBinaryValueKey: "not base64!"},
+			},
+			{
+				name:     "nil value keeps as it is",
+				value:    nil,
+				expected: nil,
+			},
+		}
+	)
+
+	// The result read from cache is the same as the one read from database.
+	gtest.C(t, func(t *gtest.T) {
+		var fromDatabase []cacheBinaryColumn
+		t.AssertNil(resultFromDatabase.Structs(&fromDatabase))
+		t.AssertEQ(fromDatabase, expected)
+
+		// The binary values are wrapped, and the original result is not polluted.
+		var encodedResult = encodeBinaryValues(resultFromDatabase)
+		t.Assert(reflect.DeepEqual(resultFromDatabase[0]["test"].Val(), []byte{0, 0, 0}), true)
+		t.Assert(reflect.DeepEqual(
+			encodedResult[0]["test"].Val(), map[string]any{cacheBinaryValueKey: "AAAA"},
+		), true)
+		t.Assert(encodedResult[0]["name"].Val(), "AAAA")
+
+		// The cache item serialized by the cache adapter, and read back from cache.
+		encoded, err := json.Marshal(&selectCacheItem{Result: encodedResult})
+		t.AssertNil(err)
+		t.Assert(string(encoded), `{"Result":[`+
+			`{"id":1,"name":"AAAA","test":{"__gfBytes":"AAAA"}},`+
+			`{"id":2,"name":"smith","test":{"__gfBytes":"ERER"}}`+
+			`],"FirstResultColumn":""}`)
+
+		// The cache item read back from cache, the same as scanning the cached value.
+		var cached selectCacheItem
+		t.AssertNil(gvar.New(string(encoded)).Scan(&cached))
+		cached.restoreBinaryValues(context.Background())
+		var fromCache []cacheBinaryColumn
+		t.AssertNil(cached.Result.Structs(&fromCache))
+		t.AssertEQ(fromCache, expected)
+	})
+
+	// A cached value that cannot be decoded leaves the cache item nil, which the cache
+	// reading treats as a cache miss instead of an error.
+	gtest.C(t, func(t *gtest.T) {
+		var (
+			nilItem *selectCacheItem
+			item    *selectCacheItem
+		)
+		t.AssertNil(gvar.New(nilItem).Scan(&item))
+		t.AssertNil(item)
+	})
+
+	// The cached format of a result without binary values keeps as before.
+	gtest.C(t, func(t *gtest.T) {
+		var encodedResult = encodeBinaryValues(Result{{"name": gvar.New("john")}})
+		encoded, err := json.Marshal(&selectCacheItem{Result: encodedResult})
+		t.AssertNil(err)
+		t.Assert(string(encoded), `{"Result":[{"name":"john"}],"FirstResultColumn":""}`)
+	})
+
+	// The binary values restored from cache.
+	for _, c := range restoreCases {
+		t.Run("Restore/"+c.name, func(t *testing.T) {
+			gtest.C(t, func(t *gtest.T) {
+				var item = &selectCacheItem{Result: Result{{"test": gvar.New(c.value)}}}
+				item.restoreBinaryValues(context.Background())
+				t.Assert(reflect.DeepEqual(item.Result[0]["test"].Val(), c.expected), true)
+			})
+		})
+	}
 }

@@ -131,7 +131,7 @@ jobs:
             services="mssql oracle dm oceanbase"
             ;;
           drivers-2)
-            services="mysql mariadb postgres clickhouse gaussdb tidb"
+            services="mysql mariadb postgres clickhouse gaussdb tidb redis"
             ;;
           *)
             echo "Unknown group '${{ matrix.group }}': add its services here." >&2
