@@ -88,6 +88,10 @@ func Test_PosR(t *testing.T) {
 		t.Assert(gstr.PosR(s1, "zz"), -1)
 		t.Assert(gstr.PosR(s1, "ab"), 7)
 		t.Assert(gstr.PosR(s2, "ab", -2), 12)
+		// The cut is clamped to the haystack length at -1, and stops before the
+		// trailing "ab" at -3.
+		t.Assert(gstr.PosR(s2, "ab", -1), 12)
+		t.Assert(gstr.PosR(s2, "ab", -3), 0)
 		t.Assert(gstr.PosR("hello world", "wo", -5), 6)
 		t.Assert(gstr.PosR(s1, "ef"), 11)
 		t.Assert(gstr.PosR(s1, "abd", 0), -1)
@@ -127,9 +131,15 @@ func Test_PosRI(t *testing.T) {
 		t.Assert(gstr.PosRI(s1, "zz"), -1)
 		t.Assert(gstr.PosRI(s1, "AB"), 7)
 		t.Assert(gstr.PosRI(s2, "AB", -2), 12)
+		// The cut is clamped to the haystack length at -1, and stops before the
+		// trailing "ab" at -3.
+		t.Assert(gstr.PosRI(s2, "AB", -1), 12)
+		t.Assert(gstr.PosRI(s2, "AB", -3), 0)
 		t.Assert(gstr.PosRI("Hello World", "wo", -5), 6)
 		// strings.ToLower grows Ⱥ (2 bytes) to ⱥ (3 bytes).
-		t.Assert(gstr.PosRI("Hello ȺWorld", "Ⱥ", -5), 6)
+		t.Assert(gstr.PosRI("Hello ȺWorld", "Ⱥ", -7), 6)
+		// The cut uses the original needle length, so the trailing Ⱥ is excluded.
+		t.Assert(gstr.PosRI("ȺaȺ", "Ⱥ", -3), 0)
 		t.Assert(gstr.PosRI(s1, "EF"), 11)
 		t.Assert(gstr.PosRI(s1, "abd", 0), -1)
 		t.Assert(gstr.PosRI(s1, "e", -5), 4)
