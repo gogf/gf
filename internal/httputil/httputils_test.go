@@ -92,39 +92,57 @@ func TestBuildParams_SpecialCharacters(t *testing.T) {
 	})
 }
 
-// TestBuildParams_FileUploadMarker tests that @file: prefix is not URL encoded.
+// TestBuildParams_FileUploadMarker tests that legacy @file: prefix compatibility is preserved
+// in BuildParams, while BuildParamsStrict unconditionally URL-encodes @file: values.
 func TestBuildParams_FileUploadMarker(t *testing.T) {
-	// Test @file: with path is not encoded.
+	// BuildParams keeps @file: unencoded by default for v2 backward compatibility.
 	gtest.C(t, func(t *gtest.T) {
 		data := g.Map{
 			"file": "@file:/path/to/file.txt",
 		}
 		params := httputil.BuildParams(data)
-		// @file: should NOT be encoded
 		t.Assert(gstr.Contains(params, "file=@file:/path/to/file.txt"), true)
 	})
 
-	// Test @file: without path is not encoded.
+	// Test @file: without path is not encoded in legacy BuildParams.
 	gtest.C(t, func(t *gtest.T) {
 		data := g.Map{
 			"name": "@file:",
 		}
 		params := httputil.BuildParams(data)
-		// @file: alone should NOT be encoded
 		t.Assert(gstr.Contains(params, "name=@file:"), true)
 	})
 
-	// Test @file: with path does not affect other fields encoding.
+	// Test @file: with path does not affect other fields encoding in BuildParams.
 	gtest.C(t, func(t *gtest.T) {
 		data := g.Map{
 			"file":  "@file:/path/to/file.txt",
 			"field": "value=1&b=2",
 		}
 		params := httputil.BuildParams(data)
-		// @file: should NOT be encoded
 		t.Assert(gstr.Contains(params, "@file:/path/to/file.txt"), true)
-		// Other field's special characters SHOULD be encoded
 		t.Assert(gstr.Contains(params, "field=value%3D1%26b%3D2"), true)
+	})
+
+	// BuildParamsStrict unconditionally URL-encodes @file: values and special characters.
+	gtest.C(t, func(t *gtest.T) {
+		data := g.Map{
+			"file":  "@file:/path/to/file.txt&injected=1",
+			"field": "value=1&b=2",
+		}
+		params := httputil.BuildParamsStrict(data)
+		t.Assert(gstr.Contains(params, "file=%40file%3A%2Fpath%2Fto%2Ffile.txt%26injected%3D1"), true)
+		t.Assert(gstr.Contains(params, "field=value%3D1%26b%3D2"), true)
+		t.Assert(gstr.Contains(params, "@file:"), false)
+	})
+
+	// BuildParamsStrict keeps values literal only when noUrlEncode is true.
+	gtest.C(t, func(t *gtest.T) {
+		data := g.Map{
+			"file": "@file:/path/to/file.txt",
+		}
+		params := httputil.BuildParamsStrict(data, true)
+		t.Assert(gstr.Contains(params, "file=@file:/path/to/file.txt"), true)
 	})
 }
 

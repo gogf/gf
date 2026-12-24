@@ -189,6 +189,18 @@ func (c *Client) SetNoUrlEncode(noUrlEncode bool) *Client {
 	return c
 }
 
+// SetAutoFileUpload enables or disables legacy "@file:" magic-prefix file uploading.
+//
+// Legacy "@file:" string interpretation is enabled by default in v2 for backward compatibility,
+// but is deprecated because forwarding user-controlled string parameters starting with "@file:"
+// allows arbitrary local file exfiltration. Call SetAutoFileUpload(false) (or DisableAutoFileUpload)
+// and migrate file uploads to explicit UploadFile values; implicit "@file:" handling will be
+// removed in a future major version.
+func (c *Client) SetAutoFileUpload(enabled bool) *Client {
+	c.disableAutoFileUpload = !enabled
+	return c
+}
+
 // SetProxy set proxy for the client.
 // This func will do nothing when the parameter `proxyURL` is empty or in wrong pattern.
 // The correct pattern is like `http://USER:PASSWORD@IP:PORT` or `socks5://USER:PASSWORD@IP:PORT`.

@@ -11,6 +11,8 @@ import (
 	"context"
 	"fmt"
 	htmltpl "html/template"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	texttpl "text/template"
@@ -38,9 +40,18 @@ const (
 
 // fileCacheItem is the cache item for the template file.
 type fileCacheItem struct {
-	path    string
-	folder  string
-	content string
+	path     string
+	folder   string
+	rootPath string
+	content  string
+}
+
+// searchFileResult holds the resolved template file location and confinement root.
+type searchFileResult struct {
+	path     string
+	folder   string
+	rootPath string
+	resource *gres.File
 }
 
 var (
@@ -108,7 +119,12 @@ type Option = Options
 
 // Options for template parsing.
 type Options struct {
-	File    string // Template file path in absolute or relative to searching paths.
+	// File is the template file path relative to configured searching paths.
+	// Note: passing arbitrary absolute paths outside configured searching paths is deprecated
+	// due to arbitrary file read risks when template names are user-influenced and is kept only
+	// for v2 backward compatibility (disable via Config.DisableAbsolutePath / SetDisableAbsolutePath(true)).
+	// It will be removed in a future major version.
+	File    string
 	Content string // Template content, it ignores `File` if `Content` is given.
 	Orphan  bool   // If true, the `File` is considered as a single file parsing without files recursively parsing from its folder.
 	Params  Params // Template parameters map.
@@ -132,38 +148,40 @@ func (view *View) ParseWithOptions(ctx context.Context, opts Options) (result st
 	// It caches the file, folder, and content to enhance performance.
 	r := view.fileCacheMap.GetOrSetFuncLock(opts.File, func() *fileCacheItem {
 		var (
-			path     string
-			folder   string
-			content  string
-			resource *gres.File
+			found   *searchFileResult
+			content string
 		)
-		// Searching the absolute file path for `file`.
-		path, folder, resource, err = view.searchFile(ctx, opts.File)
+		// Searching the absolute file path for `file` strictly within configured search paths.
+		found, err = view.searchFile(ctx, opts.File)
 		if err != nil {
 			return nil
 		}
-		if resource != nil {
-			content = string(resource.Content())
+		if found.resource != nil {
+			content = string(found.resource.Content())
 		} else {
-			content = gfile.GetContentsWithCache(path)
+			content, err = readFileUnderRoot(ctx, found.rootPath, found.path)
+			if err != nil {
+				return nil
+			}
 		}
 		// Monitor template files changes using fsnotify asynchronously.
-		if resource == nil {
-			if _, err = gfsnotify.AddOnce(
-				"gview.Parse:"+folder, folder, func(event *gfsnotify.Event) {
+		if found.resource == nil {
+			if _, addErr := gfsnotify.AddOnce(
+				"gview.Parse:"+found.folder, found.folder, func(_ *gfsnotify.Event) {
 					// CLEAR THEM ALL.
 					view.fileCacheMap.Clear()
 					templates.Clear()
 					gfsnotify.Exit()
 				},
-			); err != nil {
-				intlog.Errorf(ctx, `%+v`, err)
+			); addErr != nil {
+				intlog.Errorf(ctx, `%+v`, addErr)
 			}
 		}
 		return &fileCacheItem{
-			path:    path,
-			folder:  folder,
-			content: content,
+			path:     found.path,
+			folder:   found.folder,
+			rootPath: found.rootPath,
+			content:  content,
 		}
 	})
 	if r == nil {
@@ -179,7 +197,7 @@ func (view *View) ParseWithOptions(ctx context.Context, opts Options) (result st
 	}
 	// Get the template object instance for `folder`.
 	var tpl any
-	tpl, err = view.getTemplate(r.path, r.folder, fmt.Sprintf(`*%s`, gfile.Ext(r.path)))
+	tpl, err = view.getTemplate(ctx, r.path, r.folder, r.rootPath, fmt.Sprintf(`*%s`, gfile.Ext(r.path)))
 	if err != nil {
 		return "", err
 	}
@@ -284,7 +302,7 @@ func (view *View) getBuiltInParams() map[string]any {
 // It uses template cache to enhance performance, that is, it will return the same template object
 // with the same given `path`. It will also automatically refresh the template cache
 // if the template files under `path` changes (recursively).
-func (view *View) getTemplate(filePath, folderPath, pattern string) (tpl any, err error) {
+func (view *View) getTemplate(ctx context.Context, filePath, folderPath, rootPath, pattern string) (tpl any, err error) {
 	var (
 		mapKey  = fmt.Sprintf("%s_%v", filePath, view.config.Delimiters)
 		mapFunc = func() any {
@@ -329,14 +347,19 @@ func (view *View) getTemplate(filePath, folderPath, pattern string) (tpl any, er
 			// Secondly, checking the file system,
 			// and then automatically parsing all its sub-files recursively.
 			var files []string
-			files, err = gfile.ScanDir(folderPath, pattern, true)
+			files, err = gfile.ScanDirFile(folderPath, pattern, true)
 			if err != nil {
 				return nil
 			}
 			if view.config.AutoEncode {
 				t := tpl.(*htmltpl.Template)
 				for _, file := range files {
-					if _, err = t.Parse(gfile.GetContents(file)); err != nil {
+					var fileContent string
+					if fileContent, err = readFileUnderRoot(ctx, rootPath, file); err != nil {
+						err = view.formatTemplateObjectCreatingError(file, tplName, err)
+						return nil
+					}
+					if _, err = t.Parse(fileContent); err != nil {
 						err = view.formatTemplateObjectCreatingError(file, tplName, err)
 						return nil
 					}
@@ -344,7 +367,12 @@ func (view *View) getTemplate(filePath, folderPath, pattern string) (tpl any, er
 			} else {
 				t := tpl.(*texttpl.Template)
 				for _, file := range files {
-					if _, err = t.Parse(gfile.GetContents(file)); err != nil {
+					var fileContent string
+					if fileContent, err = readFileUnderRoot(ctx, rootPath, file); err != nil {
+						err = view.formatTemplateObjectCreatingError(file, tplName, err)
+						return nil
+					}
+					if _, err = t.Parse(fileContent); err != nil {
 						err = view.formatTemplateObjectCreatingError(file, tplName, err)
 						return nil
 					}
@@ -368,33 +396,38 @@ func (view *View) formatTemplateObjectCreatingError(filePath, tplName string, er
 	return nil
 }
 
-// searchFile returns the absolute path of the `file` and its template folder path.
-// The returned `folder` is the template folder path, not the folder of the template file `path`.
-func (view *View) searchFile(ctx context.Context, file string) (path string, folder string, resource *gres.File, err error) {
+// searchFile resolves the template file location, its template folder path,
+// and the configured search root path that confines disk reads.
+// The returned `folder` is the template folder path, not necessarily the folder of `path`.
+func (view *View) searchFile(
+	ctx context.Context, file string,
+) (res *searchFileResult, err error) {
 	var (
+		found       = &searchFileResult{}
 		tempPath    string
 		trimmedFile = strings.TrimLeft(file, `\/`)
 	)
 	// Firstly checking the resource manager.
 	if !gres.IsEmpty() {
 		// Search folders.
-		if path == "" {
+		if found.path == "" {
 			view.searchPaths.RLockFunc(func(array []string) {
 				for _, searchPath := range array {
 					tempPath = strings.TrimRight(searchPath, `\/`) + `/` + trimmedFile
 					if tmpFile := gres.Get(tempPath); tmpFile != nil {
-						path = tmpFile.Name()
-						folder = searchPath
-						resource = tmpFile
+						found.path = tmpFile.Name()
+						found.folder = searchPath
+						found.resource = tmpFile
 						return
 					}
 
 					for _, tryFolder := range resourceTryFolders {
-						tempPath = strings.TrimRight(searchPath, `\/`) + `/` + strings.TrimRight(tryFolder, `\/`) + `/` + file
+						folderPath := strings.TrimRight(searchPath, `\/`) + `/` + strings.Trim(tryFolder, `\/`)
+						tempPath = folderPath + `/` + trimmedFile
 						if tmpFile := gres.Get(tempPath); tmpFile != nil {
-							path = tmpFile.Name()
-							folder = searchPath + tryFolder
-							resource = tmpFile
+							found.path = tmpFile.Name()
+							found.folder = folderPath
+							found.resource = tmpFile
 							return
 						}
 					}
@@ -402,47 +435,79 @@ func (view *View) searchFile(ctx context.Context, file string) (path string, fol
 			})
 		}
 		// Try folders.
-		if path == "" {
+		if found.path == "" {
 			for _, tryFolder := range resourceTryFolders {
 				tempPath = strings.TrimRight(tryFolder, `\/`) + `/` + trimmedFile
 				if tmpFile := gres.Get(tempPath); tmpFile != nil {
-					path = tmpFile.Name()
-					folder = tryFolder
-					resource = tmpFile
-					return
+					found.path = tmpFile.Name()
+					found.folder = tryFolder
+					found.resource = tmpFile
+					return found, nil
 				}
 			}
 		}
 	}
 
-	// Secondly, checking the file system.
-	if path == "" {
-		// Absolute path.
-		path = gfile.RealPath(file)
-		if path != "" {
-			folder = gfile.Dir(path)
-			return
-		}
-		// In search paths.
+	// Secondly, checking the file system within configured search paths.
+	if found.path == "" {
+		var (
+			isAbs      = filepath.IsAbs(file)
+			hasVolume  = filepath.VolumeName(file) != ""
+			trimmedRel = strings.TrimLeft(file, `\/`)
+		)
 		view.searchPaths.RLockFunc(func(array []string) {
 			for _, searchPath := range array {
-				searchPath = gstr.TrimRight(searchPath, `\/`)
+				if strings.TrimSpace(searchPath) == "" {
+					continue
+				}
+				searchPath = filepath.Clean(searchPath)
+				// Allow an absolute template path when it resolves inside this searchPath.
+				if isAbs {
+					if relPath, ok := relativePathUnderRoot(searchPath, file); ok {
+						if foundPath, isDir := gspath.Search(searchPath, relPath); foundPath != "" && !isDir {
+							found.path = foundPath
+							found.folder = gfile.Dir(foundPath)
+							found.rootPath = searchPath
+							return
+						}
+					}
+				}
+				// Reject volume-qualified paths and relative traversal before joining with
+				// localSystemTryFolders so ".." cannot escape a tryFolder into its parent.
+				if hasVolume || trimmedRel == "" || !filepath.IsLocal(trimmedRel) {
+					continue
+				}
 				for _, tryFolder := range localSystemTryFolders {
 					relativePath := gstr.TrimRight(
-						gfile.Join(tryFolder, file),
+						gfile.Join(tryFolder, trimmedRel),
 						`\/`,
 					)
-					if path, _ = gspath.Search(searchPath, relativePath); path != "" {
-						folder = gfile.Join(searchPath, tryFolder)
+					if foundPath, isDir := gspath.Search(searchPath, relativePath); foundPath != "" && !isDir {
+						found.path = foundPath
+						found.folder = gfile.Join(searchPath, tryFolder)
+						found.rootPath = searchPath
 						return
 					}
 				}
 			}
 		})
+		// Deprecated: fallback to arbitrary absolute paths outside configured searchPaths
+		// is kept only for v2 backward compatibility and will be removed in a future major
+		// version because user-influenced template names can read arbitrary local files.
+		// Relative paths (including "../" traversal and CWD-relative files) never use this
+		// fallback. Set Config.DisableAbsolutePath = true / SetDisableAbsolutePath(true) to
+		// strictly confine all template lookups to view.searchPaths.
+		if found.path == "" && isAbs && !view.config.DisableAbsolutePath {
+			if foundPath := gfile.RealPath(file); foundPath != "" && !gfile.IsDir(foundPath) {
+				found.path = foundPath
+				found.folder = gfile.Dir(foundPath)
+				found.rootPath = found.folder
+			}
+		}
 	}
 
 	// Error checking.
-	if path == "" {
+	if found.path == "" {
 		buffer := bytes.NewBuffer(nil)
 		if view.searchPaths.Len() > 0 {
 			fmt.Fprintf(buffer, "cannot find template file \"%s\" in following paths:", file)
@@ -464,7 +529,64 @@ func (view *View) searchFile(ctx context.Context, file string) (path string, fol
 		if errorPrint() {
 			glog.Error(ctx, buffer.String())
 		}
-		err = gerror.NewCodef(gcode.CodeInvalidParameter, `template file "%s" not found`, file)
+		return nil, gerror.NewCodef(gcode.CodeInvalidParameter, `template file "%s" not found`, file)
 	}
-	return
+	return found, nil
+}
+
+// relativePathUnderRoot checks whether `absFile` lies strictly inside `root` (or `root` after
+// resolving symbolic links on the root directory or parent path components, such as
+// /var -> /private/var on macOS) and returns the relative path within `root`.
+func relativePathUnderRoot(root, absFile string) (string, bool) {
+	if relPath, err := filepath.Rel(root, absFile); err == nil && filepath.IsLocal(relPath) {
+		return relPath, true
+	}
+	realRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", false
+	}
+	if realRoot != root {
+		if relPath, relErr := filepath.Rel(realRoot, absFile); relErr == nil && filepath.IsLocal(relPath) {
+			return relPath, true
+		}
+	}
+	if realFile, fileErr := filepath.EvalSymlinks(absFile); fileErr == nil {
+		if relPath, relErr := filepath.Rel(realRoot, realFile); relErr == nil && filepath.IsLocal(relPath) {
+			return relPath, true
+		}
+	}
+	return "", false
+}
+
+// readFileUnderRoot reads `filePath` strictly through an os.Root anchored at `rootPath`,
+// preventing path traversal and symlink escapes outside the configured template root.
+func readFileUnderRoot(ctx context.Context, rootPath, filePath string) (string, error) {
+	var (
+		absRoot = gfile.Abs(rootPath)
+		absPath = gfile.Abs(filePath)
+	)
+	relPath, err := filepath.Rel(absRoot, absPath)
+	if err != nil || !filepath.IsLocal(relPath) {
+		return "", gerror.NewCodef(
+			gcode.CodeInvalidParameter,
+			`template path "%s" is outside of root "%s"`,
+			filePath, rootPath,
+		)
+	}
+	root, err := os.OpenRoot(absRoot)
+	if err != nil {
+		return "", gerror.Wrapf(err, `open template root "%s" failed`, rootPath)
+	}
+	content, readErr := root.ReadFile(relPath)
+	closeErr := root.Close()
+	if readErr != nil {
+		if closeErr != nil {
+			intlog.Errorf(ctx, `close template root "%s" failed: %+v`, rootPath, closeErr)
+		}
+		return "", gerror.Wrapf(readErr, `read template file "%s" failed`, filePath)
+	}
+	if closeErr != nil {
+		intlog.Errorf(ctx, `close template root "%s" failed: %+v`, rootPath, closeErr)
+	}
+	return string(content), nil
 }

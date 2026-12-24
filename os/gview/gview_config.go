@@ -23,12 +23,13 @@ import (
 
 // Config is the configuration object for template engine.
 type Config struct {
-	Paths       []string       `json:"paths"`       // Searching array for path, NOT concurrent-safe for performance purpose.
-	Data        map[string]any `json:"data"`        // Global template variables including configuration.
-	DefaultFile string         `json:"defaultFile"` // Default template file for parsing.
-	Delimiters  []string       `json:"delimiters"`  // Custom template delimiters.
-	AutoEncode  bool           `json:"autoEncode"`  // Automatically encodes and provides safe html output, which is good for avoiding XSS.
-	I18nManager *gi18n.Manager `json:"-"`           // I18n manager for the view.
+	Paths               []string       `json:"paths"`               // Searching array for path, NOT concurrent-safe for performance purpose.
+	Data                map[string]any `json:"data"`                // Global template variables including configuration.
+	DefaultFile         string         `json:"defaultFile"`         // Default template file for parsing.
+	Delimiters          []string       `json:"delimiters"`          // Custom template delimiters.
+	AutoEncode          bool           `json:"autoEncode"`          // Automatically encodes and provides safe html output, which is good for avoiding XSS.
+	DisableAbsolutePath bool           `json:"disableAbsolutePath"` // Disables loading arbitrary absolute paths outside configured search paths (default false for v2 compatibility; deprecated external absolute path fallback will be removed in a future major version).
+	I18nManager         *gi18n.Manager `json:"-"`                   // I18n manager for the view.
 }
 
 const (
@@ -65,8 +66,8 @@ func (view *View) SetConfig(config Config) error {
 		view.SetDelimiters(config.Delimiters[0], config.Delimiters[1])
 	}
 	view.config = config
-	// Clear global template object cache.
-	// It's just cache, do not hesitate clearing it.
+	// Clear file and global template object caches so updated path confinement settings take effect.
+	view.fileCacheMap.Clear()
 	templates.Clear()
 
 	intlog.Printf(context.TODO(), "SetConfig: %+v", view.config)
@@ -248,6 +249,20 @@ func (view *View) SetDelimiters(left, right string) {
 // which is good for avoid XSS.
 func (view *View) SetAutoEncode(enable bool) {
 	view.config.AutoEncode = enable
+}
+
+// SetDisableAbsolutePath enables or disables rejecting arbitrary absolute template paths
+// outside configured search paths.
+//
+// Allowing arbitrary absolute paths outside searchPaths is retained by default in v2 only for
+// backward compatibility, but is deprecated due to arbitrary file read risks when template names
+// are user-influenced. Call SetDisableAbsolutePath(true) to confine all template loading strictly
+// to configured searchPaths; unrestricted external absolute path loading will be removed in a
+// future major version.
+func (view *View) SetDisableAbsolutePath(disable bool) {
+	view.config.DisableAbsolutePath = disable
+	view.fileCacheMap.Clear()
+	templates.Clear()
 }
 
 // BindFunc registers customized global template function named `name`

@@ -19,7 +19,6 @@ import (
 	"github.com/gogf/gf/v2/os/gtime"
 	"github.com/gogf/gf/v2/os/gview"
 	"github.com/gogf/gf/v2/text/gstr"
-	"github.com/gogf/gf/v2/util/guid"
 )
 
 // clientIpHeaderNames are the request header names for client ip retrieving, in fallback order.
@@ -94,7 +93,7 @@ func newRequest(s *Server, r *http.Request, w http.ResponseWriter) *Request {
 		originUrlPath: r.URL.Path,
 	}
 	request.Cookie = GetCookie(request)
-	request.Session = s.sessionManager.New(
+	request.Session = s.sessionManager.NewFromClient(
 		r.Context(),
 		request.GetSessionId(),
 	)
@@ -102,15 +101,14 @@ func newRequest(s *Server, r *http.Request, w http.ResponseWriter) *Request {
 	request.Middleware = &middleware{
 		request: request,
 	}
-	// Custom session id creating function.
-	err := request.Session.SetIdFunc(func(ttl time.Duration) string {
+	// Custom session id creating function using cryptographically random ids.
+	err := request.Session.SetIdFunc(func(_ time.Duration) string {
 		var (
 			address = request.RemoteAddr
-			header  = fmt.Sprintf("%v", request.Header)
-			id      = guid.S([]byte(address), []byte(header))
+			id      = gsession.NewSessionId()
 		)
-		// Only the derived id is logged: request headers may contain credentials
-		// such as Authorization or Cookie and must not be written to logs.
+		// Only the generated id and remote address are logged: request headers may
+		// contain credentials such as Authorization or Cookie and must not be logged.
 		intlog.Print(r.Context(), address, id)
 		return id
 	})
@@ -266,6 +264,11 @@ func (r *Request) GetUrl() string {
 }
 
 // GetSessionId retrieves and returns session id from cookie or header.
+//
+// Note: reading the session id from HTTP request headers is retained for v2 backward
+// compatibility (such as non-cookie API or mobile clients) and may require explicit
+// opt-in in a future major version. Client-supplied ids from either cookies or headers
+// are validated against session storage before adoption.
 func (r *Request) GetSessionId() string {
 	id := r.Cookie.GetSessionId()
 	if id == "" {
