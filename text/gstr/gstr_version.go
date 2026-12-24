@@ -137,42 +137,46 @@ func CompareVersionGo(a, b string) int {
 	if i := Pos(b, "+"); i > 0 {
 		b = b[:i]
 	}
-	a = Replace(a, "-", ".")
-	b = Replace(b, "-", ".")
-	var (
-		array1 = strings.Split(a, ".")
-		array2 = strings.Split(b, ".")
-		diff   = len(array1) - len(array2)
-	)
-
-	for i := diff; i < 0; i++ {
-		array1 = append(array1, "0")
+	coreA, preA, hasA := strings.Cut(a, "-")
+	coreB, preB, hasB := strings.Cut(b, "-")
+	if cmp := CompareVersion(coreA, coreB); cmp != 0 {
+		return cmp
 	}
-	for i := 0; i < diff; i++ {
-		array2 = append(array2, "0")
-	}
-
-	// check Major.Minor.Patch first
-	v1, v2 := 0, 0
-	for i := 0; i < len(array1); i++ {
-		v1, v2 = gconv.Int(array1[i]), gconv.Int(array2[i])
-		// Specially in Golang:
-		// "v1.12.2-0.20200413154443-b17e3a6804fa" < "v1.12.2"
-		// "v1.12.3-0.20200413154443-b17e3a6804fa" > "v1.12.2"
-		if i == 4 && v1 != v2 && (v1 == 0 || v2 == 0) {
-			if v1 > v2 {
-				return -1
-			} else {
-				return 1
-			}
-		}
-
-		if v1 > v2 {
-			return 1
-		}
-		if v1 < v2 {
+	if hasA != hasB {
+		if hasA {
 			return -1
 		}
+		return 1
+	}
+	// Compare dot-separated prerelease identifiers only after the core.
+	for preA != preB {
+		if preA == "" {
+			return -1
+		}
+		if preB == "" {
+			return 1
+		}
+		var left, right string
+		left, preA, _ = strings.Cut(preA, ".")
+		right, preB, _ = strings.Cut(preB, ".")
+		if left == right {
+			continue
+		}
+		numA := strings.Trim(left, "0123456789") == ""
+		numB := strings.Trim(right, "0123456789") == ""
+		if numA != numB {
+			if numA {
+				return -1
+			}
+			return 1
+		}
+		if numA && len(left) != len(right) {
+			if len(left) < len(right) {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(left, right)
 	}
 
 	// Specially in Golang:
