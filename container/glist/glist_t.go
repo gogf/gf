@@ -638,7 +638,8 @@ func (l *TList[T]) DeepCopy() any {
 	)
 	if length > 0 {
 		for i, e := 0, l.front(); i < length; i, e = i+1, e.Next() {
-			valuesT[i] = deepcopy.Copy(e.Value).(T)
+			// The copy of a nil value is an untyped nil, which leaves the zero value of T here.
+			valuesT[i], _ = deepcopy.Copy(e.Value).(T)
 		}
 	}
 	return NewTFrom(valuesT, l.mu.IsSafe())

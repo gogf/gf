@@ -931,3 +931,10 @@ func TestTList_UnmarshalValue_Error(t *testing.T) {
 		t.AssertNE(err, nil)
 	})
 }
+
+func TestTList_DeepCopy_Nil(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		l := NewTFrom([]any{1, nil, "a"})
+		t.Assert(l.DeepCopy().(*TList[any]).FrontAll(), l.FrontAll())
+	})
+}

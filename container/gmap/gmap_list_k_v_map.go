@@ -781,7 +781,9 @@ func (m *ListKVMap[K, V]) DeepCopy() any {
 	newMap := NewListKVMap[K, V](m.mu.IsSafe())
 	if m.list != nil {
 		for e := range m.list.IteratorAsc {
-			newMap.Set(e.Value.key, deepcopy.Copy(e.Value.value).(V))
+			// The copy of a nil value is an untyped nil, which leaves the zero value of V here.
+			value, _ := deepcopy.Copy(e.Value.value).(V)
+			newMap.Set(e.Value.key, value)
 		}
 	}
 	return newMap
