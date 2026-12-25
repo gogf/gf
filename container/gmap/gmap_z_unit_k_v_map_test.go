@@ -1711,3 +1711,22 @@ func Test_NewKVMapWithChecker_TypedNil(t *testing.T) {
 		t.Assert(m2.Size(), 5)
 	})
 }
+
+func Test_KVMap_DeepCopy_Nil(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		m := gmap.NewKVMapFrom(map[string]any{"a": nil, "b": 1})
+		n := m.DeepCopy().(*gmap.KVMap[string, any])
+		t.Assert(n.Size(), 2)
+		t.Assert(n.Contains("a"), true)
+		t.Assert(n.Get("a"), nil)
+		t.Assert(n.Get("b"), 1)
+	})
+	gtest.C(t, func(t *gtest.T) {
+		m := gmap.NewStrAnyMapFrom(map[string]any{"a": nil, "b": 1})
+		n := m.DeepCopy().(*gmap.StrAnyMap)
+		t.Assert(n.Size(), 2)
+		t.Assert(n.Contains("a"), true)
+		t.Assert(n.Get("a"), nil)
+		t.Assert(n.Get("b"), 1)
+	})
+}

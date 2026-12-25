@@ -16,6 +16,7 @@ import (
 	"github.com/gogf/gf/v2/frame/g"
 	"github.com/gogf/gf/v2/internal/empty"
 	"github.com/gogf/gf/v2/internal/json"
+	"github.com/gogf/gf/v2/os/gtime"
 	"github.com/gogf/gf/v2/test/gtest"
 	"github.com/gogf/gf/v2/util/gconv"
 )
@@ -893,5 +894,23 @@ func TestTArray_Walk(t *testing.T) {
 		t.Assert(array.Walk(func(value any) any {
 			return "key-" + gconv.String(value)
 		}), g.Slice{"key-1", "key-2"})
+	})
+}
+
+func Test_TArray_DeepCopy_Nil(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		array := garray.NewTArrayFrom([]any{1, nil, "a"})
+		t.Assert(array.DeepCopy().(*garray.TArray[any]).Slice(), array.Slice())
+	})
+	gtest.C(t, func(t *gtest.T) {
+		array := garray.NewArrayFrom([]any{1, nil, "a"})
+		t.Assert(array.DeepCopy().(*garray.Array).Slice(), array.Slice())
+	})
+	// The DeepCopy function of nil *gtime.Time returns an untyped nil.
+	gtest.C(t, func(t *gtest.T) {
+		array := garray.NewTArrayFrom([]*gtime.Time{nil})
+		copied := array.DeepCopy().(*garray.TArray[*gtime.Time]).Slice()
+		t.Assert(len(copied), 1)
+		t.Assert(copied[0] == nil, true)
 	})
 }
