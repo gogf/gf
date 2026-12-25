@@ -118,7 +118,7 @@ func (s *Server) AddStaticPath(prefix string, path string) {
 		paths := make([]staticPathItem, 0)
 		for _, v := range array.Slice() {
 			for _, item := range s.config.StaticPaths {
-				if strings.EqualFold(gconv.String(v), item.Prefix) {
+				if gconv.String(v) == item.Prefix {
 					paths = append(paths, item)
 					break
 				}
