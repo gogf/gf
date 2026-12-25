@@ -239,12 +239,7 @@ func (r *Request) getRepeatedQueryValues() map[string][]string {
 // Only the keys that gstr.Parse changes are parsed for the checking, so a query string like
 // `page=1&size=10` is checked without allocating for each parameter.
 func hasRepeatedQueryKey(rawQuery string) bool {
-	// A small stack array avoids allocating a map for typical query strings.
-	var (
-		smallKeys [32]string
-		smallLen  int
-		keySet    map[string]struct{}
-	)
+	var seen smallStringSet
 	for rawQuery != "" {
 		var part string
 		part, rawQuery, _ = strings.Cut(rawQuery, "&")
@@ -252,32 +247,52 @@ func hasRepeatedQueryKey(rawQuery string) bool {
 		if !ok {
 			continue
 		}
-		if keySet == nil {
-			for i := 0; i < smallLen; i++ {
-				if smallKeys[i] == key {
-					return true
-				}
-			}
-			if smallLen < len(smallKeys) {
-				smallKeys[smallLen] = key
-				smallLen++
-				continue
-			}
-			keySet = make(map[string]struct{}, smallLen+1)
-			for i := 0; i < smallLen; i++ {
-				keySet[smallKeys[i]] = struct{}{}
-			}
-		} else if _, seen := keySet[key]; seen {
+		if seen.add(key) {
 			return true
 		}
-		keySet[key] = struct{}{}
 	}
 	return false
 }
 
+// smallStringSet stores up to 32 strings in an array to avoid a map allocation for typical query
+// strings, and falls back to a map for larger ones.
+type smallStringSet struct {
+	keys [32]string
+	n    int
+	set  map[string]struct{}
+}
+
+// add inserts `key` and reports whether it was already present.
+func (s *smallStringSet) add(key string) bool {
+	if s.set != nil {
+		if _, ok := s.set[key]; ok {
+			return true
+		}
+		s.set[key] = struct{}{}
+		return false
+	}
+	for i := 0; i < s.n; i++ {
+		if s.keys[i] == key {
+			return true
+		}
+	}
+	if s.n < len(s.keys) {
+		s.keys[s.n] = key
+		s.n++
+		return false
+	}
+	s.set = make(map[string]struct{}, s.n+1)
+	for i := 0; i < s.n; i++ {
+		s.set[s.keys[i]] = struct{}{}
+	}
+	s.set[key] = struct{}{}
+	return false
+}
+
 // repeatedQueryPart returns the key and value of the flat parameter `part` as gstr.Parse stores
-// them. The value is the raw value when `plain` is true, and the decoded value otherwise.
-func repeatedQueryPart(part string) (key, value string, plain, ok bool) {
+// them. The value is the raw value that still needs unescaping when `needsUnescape` is true,
+// and the decoded value otherwise.
+func repeatedQueryPart(part string) (key, value string, needsUnescape, ok bool) {
 	rawKey, rawValue, found := strings.Cut(part, "=")
 	// The part without a key is ignored by gstr.Parse.
 	if !found || rawKey == "" {
@@ -327,11 +342,11 @@ func parseRepeatedQueryValues(rawQuery string) map[string][]string {
 	for rest := rawQuery; rest != ""; {
 		var part string
 		part, rest, _ = strings.Cut(rest, "&")
-		key, value, plain, ok := repeatedQueryPart(part)
+		key, value, needsUnescape, ok := repeatedQueryPart(part)
 		if !ok || counts[key] < 2 {
 			continue
 		}
-		if plain {
+		if needsUnescape {
 			decoded, err := url.QueryUnescape(value)
 			if err != nil {
 				continue
