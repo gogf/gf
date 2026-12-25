@@ -46,6 +46,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if len(s.config.Rewrites) > 0 {
 		if rewrite, ok := s.config.Rewrites[r.URL.Path]; ok {
 			r.URL.Path = rewrite
+			r.URL.RawPath = ""
 		}
 	}
 
@@ -63,7 +64,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Search the static file with most high priority,
 	// which also handle the index files feature.
 	if s.config.FileServerEnabled {
-		request.StaticFile = s.searchStaticFile(r.URL.Path)
+		request.StaticFile = s.searchStaticFile(r.URL.Path, r.URL.RawPath)
 		if request.StaticFile != nil {
 			request.isFileRequest = true
 		}
@@ -228,33 +229,67 @@ func (s *Server) handleAfterRequestDone(request *Request) {
 	s.handleMetricsAfterRequestDone(request)
 }
 
+// isValidStaticRequestPath reports whether urlPath and rawPath form a canonical,
+// unambiguous static file request path that matches the router/hook matching view.
+// It rejects percent-encoded slashes in rawPath, backslashes, duplicate slashes,
+// and dot segments ("." / "..") so static file resolution cannot diverge from hooks.
+func isValidStaticRequestPath(urlPath, rawPath string) bool {
+	if len(urlPath) == 0 || urlPath[0] != '/' {
+		return false
+	}
+	if strings.IndexByte(urlPath, '\\') >= 0 {
+		return false
+	}
+	if path.Clean(urlPath) != urlPath {
+		return false
+	}
+	if rawPath != "" && containsEncodedSlash(rawPath) {
+		return false
+	}
+	return true
+}
+
+// containsEncodedSlash reports whether rawPath contains a percent-encoded slash (%2F or %2f).
+func containsEncodedSlash(rawPath string) bool {
+	for i := 0; i+2 < len(rawPath); i++ {
+		if rawPath[i] == '%' && rawPath[i+1] == '2' && (rawPath[i+2] == 'F' || rawPath[i+2] == 'f') {
+			return true
+		}
+	}
+	return false
+}
+
 // searchStaticFile searches the file with given URI.
 // It returns a file struct specifying the file information.
-func (s *Server) searchStaticFile(uri string) *staticFile {
+func (s *Server) searchStaticFile(uri, rawPath string) *staticFile {
+	if !isValidStaticRequestPath(uri, rawPath) {
+		return nil
+	}
 	var (
-		file *gres.File
-		path string
-		dir  bool
+		file     *gres.File
+		filePath string
+		dir      bool
 	)
 	// Firstly search the StaticPaths mapping.
 	if len(s.config.StaticPaths) > 0 {
 		for _, item := range s.config.StaticPaths {
-			if len(uri) >= len(item.Prefix) && strings.EqualFold(item.Prefix, uri[0:len(item.Prefix)]) {
+			if len(uri) >= len(item.Prefix) && uri[0:len(item.Prefix)] == item.Prefix {
 				// To avoid case like: /static/style -> /static/style.css
 				if len(uri) > len(item.Prefix) && uri[len(item.Prefix)] != '/' {
 					continue
 				}
-				file = gres.GetWithIndex(item.Path+uri[len(item.Prefix):], s.config.IndexFiles)
+				subUri := uri[len(item.Prefix):]
+				file = gres.GetWithIndex(item.Path+subUri, s.config.IndexFiles)
 				if file != nil {
 					return &staticFile{
 						File:  file,
 						IsDir: file.FileInfo().IsDir(),
 					}
 				}
-				path, dir = gspath.Search(item.Path, uri[len(item.Prefix):], s.config.IndexFiles...)
-				if path != "" {
+				filePath, dir = gspath.Search(item.Path, subUri, s.config.IndexFiles...)
+				if filePath != "" && matchStaticDiskPath(item.Path, subUri) {
 					return &staticFile{
-						Path:     path,
+						Path:     filePath,
 						RootPath: item.Path,
 						IsDir:    dir,
 					}
@@ -272,9 +307,9 @@ func (s *Server) searchStaticFile(uri string) *staticFile {
 					IsDir: file.FileInfo().IsDir(),
 				}
 			}
-			if path, dir = gspath.Search(p, uri, s.config.IndexFiles...); path != "" {
+			if filePath, dir = gspath.Search(p, uri, s.config.IndexFiles...); filePath != "" && matchStaticDiskPath(p, uri) {
 				return &staticFile{
-					Path:     path,
+					Path:     filePath,
 					RootPath: p,
 					IsDir:    dir,
 				}
