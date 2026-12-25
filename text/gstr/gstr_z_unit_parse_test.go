@@ -189,3 +189,31 @@ func Test_Parse(t *testing.T) {
 		})
 	})
 }
+
+func Test_Parse_PlainKey(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		// `]` without `[` is kept in the plain key.
+		m, err := gstr.Parse("a]=1&b=2")
+		t.AssertNil(err)
+		t.Assert(m, map[string]any{"a]": "1", "b": "2"})
+
+		// Keys rewritten by Parse: space, dot and plus.
+		m, err = gstr.Parse("a b=1&c.d=2&e+f=3")
+		t.AssertNil(err)
+		t.Assert(m, map[string]any{"a_b": "1", "c_d": "2", "e_f": "3"})
+
+		// Quoted key is trimmed.
+		m, err = gstr.Parse("'a'=1")
+		t.AssertNil(err)
+		t.Assert(m, map[string]any{"a": "1"})
+
+		// Non-ASCII and invalid UTF-8 keys stay on the slow path.
+		m, err = gstr.Parse("名字=1")
+		t.AssertNil(err)
+		t.Assert(m, map[string]any{"名字": "1"})
+
+		m, err = gstr.Parse("\xff=1")
+		t.AssertNil(err)
+		t.Assert(m, map[string]any{"�": "1"})
+	})
+}

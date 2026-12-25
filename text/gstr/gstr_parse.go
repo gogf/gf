@@ -32,8 +32,7 @@ func Parse(s string) (result map[string]any, err error) {
 		return nil, nil
 	}
 	result = make(map[string]any)
-	parts := strings.Split(s, "&")
-	for _, part := range parts {
+	for part := range strings.SplitSeq(s, "&") {
 		rawKey, rawValue, found := strings.Cut(part, "=")
 		if !found || rawKey == "" {
 			continue
@@ -53,6 +52,10 @@ func Parse(s string) (result map[string]any, err error) {
 		if err != nil {
 			err = gerror.Wrapf(err, `url.QueryUnescape failed for string "%s"`, rawValue)
 			return nil, err
+		}
+		if isPlainParseKey(key) {
+			result[key] = value
+			continue
 		}
 		// split into multiple keys
 		var keys []string
@@ -97,6 +100,23 @@ func Parse(s string) (result map[string]any, err error) {
 		}
 	}
 	return result, nil
+}
+
+// isPlainParseKey reports whether Parse stores `key` directly as a single key without
+// bracket splitting or rune rewriting.
+func isPlainParseKey(key string) bool {
+	for i := 0; i < len(key); i++ {
+		c := key[i]
+		if c >= 0x80 {
+			// Non-ASCII keys are rewritten rune by rune, keep them on the slow path.
+			return false
+		}
+		switch c {
+		case ' ', '.', '[', '\'', '"':
+			return false
+		}
+	}
+	return true
 }
 
 // build nested map.
