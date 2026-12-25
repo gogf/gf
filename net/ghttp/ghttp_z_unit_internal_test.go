@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -742,6 +743,35 @@ func Test_HasRepeatedQueryKey(t *testing.T) {
 			t.Assert(hasRepeatedQueryKey(query), false)
 			t.Assert(len(parseRepeatedQueryValues(query)) > 0, false)
 		}
+	})
+}
+
+func Test_HasRepeatedQueryKey_ManyKeys(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		var query strings.Builder
+		for i := range 33 {
+			if i > 0 {
+				query.WriteByte('&')
+			}
+			query.WriteString("k")
+			query.WriteString(strconv.Itoa(i))
+			query.WriteString("=v")
+		}
+		t.Assert(hasRepeatedQueryKey(query.String()), false)
+
+		query.WriteString("&k31=v2")
+		raw := query.String()
+		t.Assert(hasRepeatedQueryKey(raw), true)
+		values := parseRepeatedQueryValues(raw)
+		t.Assert(len(values), 1)
+		t.Assert(len(values["k31"]), 2)
+		t.Assert(values["k31"][0], "v")
+		t.Assert(values["k31"][1], "v2")
+
+		// A value that cannot be unescaped is ignored, same as gstr.Parse.
+		raw = "names=a&names=%Q"
+		t.Assert(hasRepeatedQueryKey(raw), true)
+		t.Assert(len(parseRepeatedQueryValues(raw)), 0)
 	})
 }
 
