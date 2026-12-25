@@ -9,6 +9,7 @@ package gstr
 import (
 	"net/url"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/gogf/gf/v2/errors/gcode"
 	"github.com/gogf/gf/v2/errors/gerror"
@@ -32,8 +33,7 @@ func Parse(s string) (result map[string]any, err error) {
 		return nil, nil
 	}
 	result = make(map[string]any)
-	parts := strings.Split(s, "&")
-	for _, part := range parts {
+	for part := range strings.SplitSeq(s, "&") {
 		rawKey, rawValue, found := strings.Cut(part, "=")
 		if !found || rawKey == "" {
 			continue
@@ -54,6 +54,11 @@ func Parse(s string) (result map[string]any, err error) {
 			err = gerror.Wrapf(err, `url.QueryUnescape failed for string "%s"`, rawValue)
 			return nil, err
 		}
+		if IsPlainQueryKey(key) {
+			result[key] = value
+			continue
+		}
+		// Keep the key rewriting below in sync with IsPlainQueryKey.
 		// split into multiple keys
 		var keys []string
 		left := 0
@@ -77,19 +82,20 @@ func Parse(s string) (result map[string]any, err error) {
 			keys = append(keys, key)
 		}
 		// first key
-		first := ""
+		var first strings.Builder
+		first.Grow(len(keys[0]))
 		for i, chr := range keys[0] {
 			if chr == ' ' || chr == '.' || chr == '[' {
-				first += "_"
+				first.WriteByte('_')
 			} else {
-				first += string(chr)
+				first.WriteRune(chr)
 			}
 			if chr == '[' {
-				first += keys[0][i+1:]
+				first.WriteString(keys[0][i+1:])
 				break
 			}
 		}
-		keys[0] = first
+		keys[0] = first.String()
 
 		// build nested map
 		if err = build(result, keys, value); err != nil {
@@ -97,6 +103,16 @@ func Parse(s string) (result map[string]any, err error) {
 		}
 	}
 	return result, nil
+}
+
+// IsPlainQueryKey reports whether `key` is stored unchanged as a single key by Parse:
+// it is valid UTF-8 without URL escapes, spaces, dots, `[` or quotes. Keys with a `%` or `+`
+// are conservatively treated as not plain, so both raw and decoded query keys can be passed.
+func IsPlainQueryKey(key string) bool {
+	if key == "" || !utf8.ValidString(key) {
+		return false
+	}
+	return !strings.ContainsAny(key, "%+ .['\"")
 }
 
 // build nested map.

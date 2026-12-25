@@ -11,9 +11,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gogf/gf/v2/errors/gcode"
 	"github.com/gogf/gf/v2/errors/gerror"
@@ -741,6 +743,122 @@ func Test_HasRepeatedQueryKey(t *testing.T) {
 		} {
 			t.Assert(hasRepeatedQueryKey(query), false)
 			t.Assert(len(parseRepeatedQueryValues(query)) > 0, false)
+		}
+	})
+}
+
+func Test_HasRepeatedQueryKey_ManyKeys(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		var query strings.Builder
+		for i := range 33 {
+			if i > 0 {
+				query.WriteByte('&')
+			}
+			query.WriteString("k")
+			query.WriteString(strconv.Itoa(i))
+			query.WriteString("=v")
+		}
+		t.Assert(hasRepeatedQueryKey(query.String()), false)
+
+		query.WriteString("&k31=v2")
+		raw := query.String()
+		t.Assert(hasRepeatedQueryKey(raw), true)
+		values := parseRepeatedQueryValues(raw)
+		t.Assert(len(values), 1)
+		t.Assert(len(values["k31"]), 2)
+		t.Assert(values["k31"][0], "v")
+		t.Assert(values["k31"][1], "v2")
+
+		// A value that cannot be unescaped is ignored, same as gstr.Parse.
+		raw = "names=a&names=%Q"
+		t.Assert(hasRepeatedQueryKey(raw), true)
+		t.Assert(len(parseRepeatedQueryValues(raw)), 0)
+	})
+}
+
+// hasRepeatedQueryKeyByParse is the reference implementation based on gstr.Parse.
+func hasRepeatedQueryKeyByParse(rawQuery string) bool {
+	var (
+		part string
+		keys = make(map[string]struct{})
+	)
+	for rawQuery != "" {
+		part, rawQuery, _ = strings.Cut(rawQuery, "&")
+		key, _, found := strings.Cut(part, "=")
+		if !found || key == "" {
+			continue
+		}
+		if i := strings.IndexByte(key, '['); i >= 0 && strings.IndexByte(key[i+1:], ']') >= 0 {
+			continue
+		}
+		if strings.ContainsAny(key, "%+ .['\"") || !utf8.ValidString(key) {
+			var isPlain bool
+			m, _ := gstr.Parse(part)
+			for k, v := range m {
+				key = k
+				_, isPlain = v.(string)
+			}
+			if !isPlain {
+				continue
+			}
+		}
+		if _, ok := keys[key]; ok {
+			return true
+		}
+		keys[key] = struct{}{}
+	}
+	return false
+}
+
+// parseRepeatedQueryValuesByParse is the reference implementation based on gstr.Parse.
+func parseRepeatedQueryValuesByParse(rawQuery string) map[string][]string {
+	allValues := make(map[string][]string)
+	for part := range strings.SplitSeq(rawQuery, "&") {
+		m, err := gstr.Parse(part)
+		if err != nil {
+			continue
+		}
+		for key, value := range m {
+			if s, ok := value.(string); ok {
+				allValues[key] = append(allValues[key], s)
+			}
+		}
+	}
+	for key, values := range allValues {
+		if len(values) < 2 {
+			delete(allValues, key)
+		}
+	}
+	return allValues
+}
+
+func Test_RepeatedQueryValues_Contract(t *testing.T) {
+	queries := []string{
+		"",
+		"page=1&size=10",
+		"names=a&names=b",
+		"names=a&names=b&other=c",
+		"page=1&names=a&size=10&names=",
+		"file.names=a&file_names=b",
+		"file+names=a&file%20names=b",
+		"%6Eames=a&names=b",
+		"+names=a&names=b",
+		"'names'=a&names=b",
+		"names[=a&names_=b",
+		"names]=a&names]=b",
+		"\xff=a&\xfe=b",
+		"names[]=a&names[]=b&names=a&names=b",
+		"names=a&names=%Q",
+		"user[name]=a&user[name]=b&names=a&names=b",
+		"a=1=2&a=3",
+	}
+	gtest.C(t, func(t *gtest.T) {
+		for _, query := range queries {
+			t.Assert(hasRepeatedQueryKey(query), hasRepeatedQueryKeyByParse(query))
+			t.Assert(
+				reflect.DeepEqual(parseRepeatedQueryValues(query), parseRepeatedQueryValuesByParse(query)),
+				true,
+			)
 		}
 	})
 }
