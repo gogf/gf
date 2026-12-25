@@ -80,19 +80,20 @@ func Parse(s string) (result map[string]any, err error) {
 			keys = append(keys, key)
 		}
 		// first key
-		first := ""
+		var first strings.Builder
+		first.Grow(len(keys[0]))
 		for i, chr := range keys[0] {
 			if chr == ' ' || chr == '.' || chr == '[' {
-				first += "_"
+				first.WriteByte('_')
 			} else {
-				first += string(chr)
+				first.WriteRune(chr)
 			}
 			if chr == '[' {
-				first += keys[0][i+1:]
+				first.WriteString(keys[0][i+1:])
 				break
 			}
 		}
-		keys[0] = first
+		keys[0] = first.String()
 
 		// build nested map
 		if err = build(result, keys, value); err != nil {
@@ -103,7 +104,8 @@ func Parse(s string) (result map[string]any, err error) {
 }
 
 // isPlainParseKey reports whether Parse stores `key` directly as a single key without
-// bracket splitting or rune rewriting.
+// bracket splitting or rune rewriting. Keep it in sync with the key rewriting below and the
+// quote trimming in build.
 func isPlainParseKey(key string) bool {
 	for i := 0; i < len(key); i++ {
 		c := key[i]
