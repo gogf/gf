@@ -256,8 +256,19 @@ func (d *memoryData) setIfNotExist(key any, value any, expire func() int64) (res
 	return value, true, true, nil
 }
 
-func (d *memoryData) Delete(key any) {
+// DeleteExpired deletes `key` if it is expired, and removes it from `lru` if it is not in the cache afterwards.
+// It returns the item and true if `key` exists and is kept as it is not expired.
+//
+// The `key` is removed from `lru` within the lock, as writing operations save the key to `lru` after
+// writing the data. It otherwise might remove a key that has just been written again.
+func (d *memoryData) DeleteExpired(key any, lru *memoryLru) (item memoryDataItem, kept bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	item, ok := d.data[key]
+	if ok && !item.IsExpired() {
+		return item, true
+	}
 	delete(d.data, key)
+	lru.Remove(key)
+	return memoryDataItem{}, false
 }
