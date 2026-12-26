@@ -112,11 +112,11 @@ func LeEncodeBool(b bool) []byte {
 }
 
 func LeEncodeInt(i int) []byte {
-	if i <= math.MaxInt8 {
+	if i >= math.MinInt8 && i <= math.MaxInt8 {
 		return EncodeInt8(int8(i))
-	} else if i <= math.MaxInt16 {
+	} else if i >= math.MinInt16 && i <= math.MaxInt16 {
 		return EncodeInt16(int16(i))
-	} else if i <= math.MaxInt32 {
+	} else if i >= math.MinInt32 && i <= math.MaxInt32 {
 		return EncodeInt32(int32(i))
 	} else {
 		return EncodeInt64(int64(i))
@@ -195,13 +195,13 @@ func LeEncodeFloat64(f float64) []byte {
 
 func LeDecodeToInt(b []byte) int {
 	if len(b) < 2 {
-		return int(LeDecodeToUint8(b))
+		return int(LeDecodeToInt8(b))
 	} else if len(b) < 3 {
-		return int(LeDecodeToUint16(b))
+		return int(LeDecodeToInt16(b))
 	} else if len(b) < 5 {
-		return int(LeDecodeToUint32(b))
+		return int(LeDecodeToInt32(b))
 	} else {
-		return int(LeDecodeToUint64(b))
+		return int(LeDecodeToInt64(b))
 	}
 }
 
