@@ -8,6 +8,7 @@ package gdb
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/gogf/gf/v2/container/gset"
 	"github.com/gogf/gf/v2/errors/gerror"
@@ -178,15 +179,15 @@ func (m *Model) GetFieldsStr(prefix ...string) string {
 	for k, v := range tableFields {
 		fieldsArray[v.Index] = k
 	}
-	newFields := ""
+	var builder strings.Builder
 	for _, k := range fieldsArray {
-		if len(newFields) > 0 {
-			newFields += ","
+		if builder.Len() > 0 {
+			builder.WriteByte(',')
 		}
-		newFields += prefixStr + k
+		builder.WriteString(prefixStr)
+		builder.WriteString(k)
 	}
-	newFields = m.db.GetCore().QuoteString(newFields)
-	return newFields
+	return m.db.GetCore().QuoteString(builder.String())
 }
 
 // GetFieldsExStr retrieves and returns fields which are not in parameter `fields` from the table,
@@ -210,18 +211,18 @@ func (m *Model) GetFieldsExStr(fields string, prefix ...string) (string, error) 
 	for k, v := range tableFields {
 		fieldsArray[v.Index] = k
 	}
-	newFields := ""
+	var builder strings.Builder
 	for _, k := range fieldsArray {
 		if fieldsExSet.Contains(k) {
 			continue
 		}
-		if len(newFields) > 0 {
-			newFields += ","
+		if builder.Len() > 0 {
+			builder.WriteByte(',')
 		}
-		newFields += prefixStr + k
+		builder.WriteString(prefixStr)
+		builder.WriteString(k)
 	}
-	newFields = m.db.GetCore().QuoteString(newFields)
-	return newFields, nil
+	return m.db.GetCore().QuoteString(builder.String()), nil
 }
 
 // HasField determine whether the field exists in the table.
