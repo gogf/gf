@@ -449,6 +449,9 @@ func (c *Client) callRequest(req *http.Request) (resp *Response, err error) {
 	// raw HTTP request-response procedure.
 	reqBodyContent, _ := io.ReadAll(req.Body)
 	resp.requestBody = reqBodyContent
+	// The retry count is copied for each request, as the client can be shared by
+	// requests, and one request should not use up the retries of the others.
+	retryCount := c.retryCount
 	for {
 		req.Body = utils.NewReadCloser(reqBodyContent, false)
 		if resp.Response, err = c.Do(req); err != nil {
@@ -457,8 +460,8 @@ func (c *Client) callRequest(req *http.Request) (resp *Response, err error) {
 			if resp.Response != nil {
 				_ = resp.Body.Close()
 			}
-			if c.retryCount > 0 {
-				c.retryCount--
+			if retryCount > 0 {
+				retryCount--
 				time.Sleep(c.retryInterval)
 			} else {
 				// return resp, err
