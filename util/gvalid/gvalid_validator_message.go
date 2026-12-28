@@ -8,8 +8,6 @@ package gvalid
 
 import (
 	"context"
-
-	"github.com/gogf/gf/v2/util/gvalid/internal/builtin"
 )
 
 // getErrorMessageByRule retrieves and returns the error message for specified rule.
@@ -33,8 +31,8 @@ func (v *Validator) getErrorMessageByRule(ctx context.Context, ruleKey string, c
 	}
 	// Builtin rule message.
 	if content == "" {
-		if builtinRule := builtin.GetRule(ruleKey); builtinRule != nil {
-			content = builtinRule.Message()
+		if builtinEntry, ok := builtinRuleEntries[ruleKey]; ok {
+			content = builtinEntry.message
 		}
 	}
 	// If there's no configured rule message, it uses default one.

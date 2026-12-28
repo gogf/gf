@@ -310,3 +310,27 @@ func Test_Issue2499(t *testing.T) {
 		t.Assert(err.String(), `The uid field is required`)
 	})
 }
+
+func Test_CustomRule_OverrideBuiltin(t *testing.T) {
+	const rule = "numeric"
+	gvalid.RegisterRule(rule, func(ctx context.Context, in gvalid.RuleFuncInput) error {
+		return errors.New(in.Message)
+	})
+	defer gvalid.DeleteRule(rule)
+
+	gtest.C(t, func(t *gtest.T) {
+		// The custom rule takes precedence over the builtin one but keeps its default message.
+		err := g.Validator().Data("123").Rules(rule).Run(ctx)
+		t.Assert(err.String(), "The value `123` must be numeric")
+		_, ok := gvalid.GetRegisteredRuleMap()[rule]
+		t.Assert(ok, true)
+
+		// Deleting the custom rule restores the builtin rule.
+		gvalid.DeleteRule(rule)
+		t.AssertNil(g.Validator().Data("123").Rules(rule).Run(ctx))
+		err = g.Validator().Data("abc").Rules(rule).Run(ctx)
+		t.Assert(err.String(), "The value `abc` must be numeric")
+		_, ok = gvalid.GetRegisteredRuleMap()[rule]
+		t.Assert(ok, false)
+	})
+}

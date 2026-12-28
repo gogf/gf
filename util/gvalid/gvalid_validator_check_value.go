@@ -19,7 +19,6 @@ import (
 	"github.com/gogf/gf/v2/text/gregex"
 	"github.com/gogf/gf/v2/text/gstr"
 	"github.com/gogf/gf/v2/util/gconv"
-	"github.com/gogf/gf/v2/util/gvalid/internal/builtin"
 )
 
 type doCheckValueInput struct {
@@ -73,7 +72,7 @@ func (v *Validator) doCheckValue(ctx context.Context, in doCheckValueInput) Erro
 	ruleItems := strings.Split(strings.TrimSpace(in.Rule), "|")
 	for i := 0; ; {
 		ruleName, _, _ := strings.Cut(ruleItems[i], ":")
-		if builtin.GetRule(ruleName) == nil && v.getCustomRuleFunc(ruleName) == nil {
+		if _, ok := v.resolveRule(ruleName); !ok {
 			// ============================ SPECIAL ============================
 			// Special `regex` and `not-regex` rules.
 			// Merge the regex pattern if there are special chars, like ':', '|', in pattern.
@@ -141,11 +140,10 @@ func (v *Validator) doCheckValue(ctx context.Context, in doCheckValueInput) Erro
 			customMsgMap[ruleKey] = strings.TrimSpace(msgArray[index])
 		}
 
+		entry, foundRule := v.resolveRule(ruleKey)
 		var (
-			message        = v.getErrorMessageByRule(ctx, ruleKey, customMsgMap)
-			customRuleFunc = v.getCustomRuleFunc(ruleKey)
-			builtinRule    = builtin.GetRule(ruleKey)
-			foreachValues  = []any{in.Value}
+			message       = v.getErrorMessageByRule(ctx, ruleKey, customMsgMap)
+			foreachValues = []any{in.Value}
 		)
 		if hasForeachRule {
 			// As it marks `foreach`, so it converts the value to slice.
@@ -155,35 +153,19 @@ func (v *Validator) doCheckValue(ctx context.Context, in doCheckValueInput) Erro
 		}
 
 		for _, value := range foreachValues {
-			switch {
-			// Custom validation rules.
-			case customRuleFunc != nil:
-				err = customRuleFunc(ctx, RuleFuncInput{
-					Rule:      ruleItems[index],
-					Message:   message,
-					Field:     in.Name,
-					ValueType: in.ValueType,
-					Value:     gvar.New(value),
-					Data:      gvar.New(in.DataRaw),
+			if foundRule {
+				err = entry.run(ruleInput{
+					ctx:             ctx,
+					ruleItem:        ruleItems[index],
+					ruleKey:         ruleKey,
+					rulePattern:     rulePattern,
+					field:           in.Name,
+					valueType:       in.ValueType,
+					value:           gvar.New(value),
+					data:            gvar.New(in.DataRaw),
+					message:         message,
+					caseInsensitive: hasCaseInsensitive,
 				})
-
-			// Builtin validation rules.
-			case customRuleFunc == nil && builtinRule != nil:
-				err = builtinRule.Run(builtin.RunInput{
-					RuleKey:     ruleKey,
-					RulePattern: rulePattern,
-					Field:       in.Name,
-					ValueType:   in.ValueType,
-					Value:       gvar.New(value),
-					Data:        gvar.New(in.DataRaw),
-					Message:     message,
-					Option: builtin.RunOption{
-						CaseInsensitive: hasCaseInsensitive,
-					},
-				})
-
-			default:
-				// It never comes across here.
 			}
 
 			// Error handling.
