@@ -25,6 +25,28 @@ func Benchmark_GF_IsMatchString(b *testing.B) {
 	}
 }
 
+func Benchmark_GF_IsMatchString_Parallel(b *testing.B) {
+	b.RunParallel(func(pb *testing.PB) {
+		for pb.Next() {
+			gregex.IsMatchString(pattern, src)
+		}
+	})
+}
+
+func Benchmark_GF_ReplaceString(b *testing.B) {
+	for i := 0; i < b.N; i++ {
+		_, _ = gregex.ReplaceString(`\s+`, " ", src)
+	}
+}
+
+func Benchmark_GF_ReplaceStringFunc(b *testing.B) {
+	for i := 0; i < b.N; i++ {
+		_, _ = gregex.ReplaceStringFunc(`\s+`, src, func(s string) string {
+			return s
+		})
+	}
+}
+
 func Benchmark_GF_MatchString(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		gregex.MatchString(pattern, src)
