@@ -313,6 +313,18 @@ func Test_Issue2499(t *testing.T) {
 
 func Test_CustomRule_OverrideBuiltin(t *testing.T) {
 	const rule = "numeric"
+	gtest.C(t, func(t *gtest.T) {
+		// A validator-level custom rule also takes precedence over the builtin one.
+		err := g.Validator().
+			RuleFunc(rule, func(ctx context.Context, in gvalid.RuleFuncInput) error {
+				return errors.New("validator custom")
+			}).
+			Data("123").Rules(rule).Run(ctx)
+		t.Assert(err.String(), "validator custom")
+		// Without the validator-level rule the builtin rule still works.
+		t.AssertNil(g.Validator().Data("123").Rules(rule).Run(ctx))
+	})
+
 	gvalid.RegisterRule(rule, func(ctx context.Context, in gvalid.RuleFuncInput) error {
 		return errors.New(in.Message)
 	})
