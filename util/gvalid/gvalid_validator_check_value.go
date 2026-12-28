@@ -142,7 +142,7 @@ func (v *Validator) doCheckValue(ctx context.Context, in doCheckValueInput) Erro
 
 		entry, foundRule := v.resolveRule(ruleKey)
 		var (
-			message       = v.getErrorMessageByRule(ctx, ruleKey, customMsgMap)
+			message       = v.getErrorMessageByRule(ctx, ruleKey, customMsgMap, entry.message)
 			foreachValues = []any{in.Value}
 		)
 		if hasForeachRule {

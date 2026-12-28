@@ -13,7 +13,7 @@ import (
 // getErrorMessageByRule retrieves and returns the error message for specified rule.
 // It firstly retrieves the message from custom message map, and then checks i18n manager,
 // it returns the default error message if it's not found in neither custom message map nor i18n manager.
-func (v *Validator) getErrorMessageByRule(ctx context.Context, ruleKey string, customMsgMap map[string]string) string {
+func (v *Validator) getErrorMessageByRule(ctx context.Context, ruleKey string, customMsgMap map[string]string, builtinMessage string) string {
 	content := customMsgMap[ruleKey]
 	if content != "" {
 		// I18n translation.
@@ -31,9 +31,7 @@ func (v *Validator) getErrorMessageByRule(ctx context.Context, ruleKey string, c
 	}
 	// Builtin rule message.
 	if content == "" {
-		if builtinEntry, ok := builtinRuleEntries[ruleKey]; ok {
-			content = builtinEntry.message
-		}
+		content = builtinMessage
 	}
 	// If there's no configured rule message, it uses default one.
 	if content == "" {

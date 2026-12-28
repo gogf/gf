@@ -16,7 +16,7 @@ import (
 
 // ruleEntry is a resolved validation rule, either a custom rule function or a builtin rule.
 type ruleEntry struct {
-	message string       // Default message of the builtin rule.
+	message string       // Default message of the builtin rule with the same name, if any.
 	custom  RuleFunc     // Custom rule function, non-nil for custom rules.
 	builtin builtin.Rule // Builtin rule, non-nil for builtin rules.
 }
@@ -49,16 +49,19 @@ var builtinRuleEntries = func() map[string]ruleEntry {
 
 // resolveRule retrieves the rule for `name`. Custom rules of the current Validator
 // take precedence over globally registered custom rules, which take precedence over
-// builtin rules.
+// builtin rules. A custom rule that overrides a builtin rule keeps the builtin
+// default message.
 func (v *Validator) resolveRule(name string) (ruleEntry, bool) {
-	if ruleFunc := v.ruleFuncMap[name]; ruleFunc != nil {
-		return ruleEntry{custom: ruleFunc}, true
+	builtinEntry, hasBuiltin := builtinRuleEntries[name]
+	ruleFunc := v.ruleFuncMap[name]
+	if ruleFunc == nil {
+		ruleFunc = customRuleFuncMap[name]
 	}
-	if ruleFunc := customRuleFuncMap[name]; ruleFunc != nil {
-		return ruleEntry{custom: ruleFunc}, true
+	if ruleFunc != nil {
+		return ruleEntry{message: builtinEntry.message, custom: ruleFunc}, true
 	}
-	if entry, ok := builtinRuleEntries[name]; ok {
-		return entry, true
+	if hasBuiltin {
+		return builtinEntry, true
 	}
 	return ruleEntry{}, false
 }
