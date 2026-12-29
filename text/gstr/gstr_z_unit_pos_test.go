@@ -140,6 +140,9 @@ func Test_PosRI(t *testing.T) {
 		t.Assert(gstr.PosRI("Hello ȺWorld", "Ⱥ", -7), 6)
 		// The cut uses the original needle length, so the trailing Ⱥ is excluded.
 		t.Assert(gstr.PosRI("ȺaȺ", "Ⱥ", -3), 0)
+		// The Kelvin sign (U+212A) is 3 bytes and lowers to "k" (1 byte); at
+		// offset -2 only byte 0 is a valid start.
+		t.Assert(gstr.PosRI("kk", "K", -2), 0)
 		t.Assert(gstr.PosRI(s1, "EF"), 11)
 		t.Assert(gstr.PosRI(s1, "abd", 0), -1)
 		t.Assert(gstr.PosRI(s1, "e", -5), 4)

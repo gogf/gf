@@ -6,7 +6,10 @@
 
 package gstr
 
-import "strings"
+import (
+	"strings"
+	"unicode/utf8"
+)
 
 // Pos returns the position of the first occurrence of `needle`
 // in `haystack` from `startOffset`, case-sensitively.
@@ -118,16 +121,43 @@ func PosRI(haystack, needle string, startOffset ...int) int {
 		return -1
 	}
 
+	loweredNeedle := strings.ToLower(needle)
 	if offset < 0 {
-		haystack = haystack[:min(offset+length+len(needle), length)]
+		bound := offset + length
+		haystack = haystack[:min(bound+len(needle), length)]
+		lowered := strings.ToLower(haystack)
+		pos = strings.LastIndex(lowered, loweredNeedle)
+		// Case conversion can change a rune's byte width (the Kelvin sign is 3
+		// bytes and lowers to "k", 1 byte), so a match in the lowered string may
+		// start past the bound the negative offset sets in the original string.
+		for pos > 0 {
+			runeCount := utf8.RuneCountInString(lowered[:pos])
+			if originalOffset(haystack, runeCount) <= bound {
+				break
+			}
+			lowered = lowered[:pos]
+			pos = strings.LastIndex(lowered, loweredNeedle)
+		}
 	} else {
 		haystack = haystack[offset:]
+		pos = strings.LastIndex(strings.ToLower(haystack), loweredNeedle)
 	}
-	pos = strings.LastIndex(strings.ToLower(haystack), strings.ToLower(needle))
 	if offset > 0 && pos != -1 {
 		pos += offset
 	}
 	return pos
+}
+
+// originalOffset returns the byte offset in s after n runes. It maps a
+// position in a lowercased copy of s back to the byte offset it came from,
+// since case conversion preserves rune count but may change byte widths.
+func originalOffset(s string, runeCount int) int {
+	offset := 0
+	for i := 0; i < runeCount && offset < len(s); i++ {
+		_, size := utf8.DecodeRuneInString(s[offset:])
+		offset += size
+	}
+	return offset
 }
 
 // PosRIRune acts like function PosRI but considers `haystack` and `needle` as unicode string.
