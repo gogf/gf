@@ -121,15 +121,11 @@ func CompareVersionGo(a, b string) int {
 		rawA = a
 		rawB = b
 	)
-	if Count(a, "-") > 1 {
-		if i := PosR(a, "-"); i > 0 {
-			a = a[:i]
-		}
+	if isPseudoVersion(a) {
+		a = a[:PosR(a, "-")]
 	}
-	if Count(b, "-") > 1 {
-		if i := PosR(b, "-"); i > 0 {
-			b = b[:i]
-		}
+	if isPseudoVersion(b) {
+		b = b[:PosR(b, "-")]
 	}
 	if i := Pos(a, "+"); i > 0 {
 		a = a[:i]
@@ -190,4 +186,35 @@ func CompareVersionGo(a, b string) int {
 	}
 
 	return 0
+}
+
+// isPseudoVersion reports whether the version, without its leading "v", has
+// the form of a Go module pseudo-version so that its trailing commit hash can
+// be dropped before comparing pre-release identifiers. It accepts the forms
+// vX.0.0-yyyymmddhhmmss-abcdefabcdef, vX.Y.Z-pre.0.yyyymmddhhmmss-abcdefabcdef
+// and vX.Y.(Z+1)-0.yyyymmddhhmmss-abcdefabcdef.
+func isPseudoVersion(version string) bool {
+	i := PosR(version, "-")
+	if i <= 0 || len(version)-i-1 != 12 {
+		return false
+	}
+	if strings.Trim(version[i+1:], "0123456789abcdef") != "" {
+		return false
+	}
+	rest := version[:i]
+	if len(rest) < 15 || strings.Trim(rest[len(rest)-14:], "0123456789") != "" {
+		return false
+	}
+	switch rest[len(rest)-15] {
+	case '-':
+		parts := strings.Split(rest[:len(rest)-15], ".")
+		if len(parts) != 3 || parts[0] == "" || parts[1] != "0" || parts[2] != "0" {
+			return false
+		}
+		return strings.Trim(parts[0], "0123456789") == ""
+	case '.':
+		return len(rest) >= 17 && rest[len(rest)-16] == '0' &&
+			(rest[len(rest)-17] == '.' || rest[len(rest)-17] == '-')
+	}
+	return false
 }

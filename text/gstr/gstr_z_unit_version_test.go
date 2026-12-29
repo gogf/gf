@@ -68,6 +68,11 @@ func Test_CompareVersionGo(t *testing.T) {
 		t.AssertEQ(gstr.CompareVersionGo("v1.12.2", "v1.12.3-0.20200413154443-b17e3a6804fa"), -1)
 		t.AssertEQ(gstr.CompareVersionGo("v1.12.2-0.20200413154443-b17e3a6804fa", "v0.0.0-20190626092158-b2ccc519800e"), 1)
 		t.AssertEQ(gstr.CompareVersionGo("v1.12.2-0.20200413154443-b17e3a6804fa", "v1.12.2-0.20200413154444-b2ccc519800e"), -1)
+		// Hyphenated pre-release names are not pseudo-versions and stay intact.
+		t.AssertEQ(gstr.CompareVersionGo("v1.2.3-rc-a", "v1.2.3-rc-b"), -1)
+		t.AssertEQ(gstr.CompareVersionGo("v1.2.3-rc-b", "v1.2.3-rc-a"), 1)
+		t.AssertEQ(gstr.CompareVersionGo("v1.2.3-rc-a", "v1.2.3-rc-a"), 0)
+		t.AssertEQ(gstr.CompareVersionGo("v1.2.3-rc-a", "v1.2.3-rc"), 1)
 
 		// Specially in Golang:
 		// "v4.20.1+incompatible" < "v4.20.1"
