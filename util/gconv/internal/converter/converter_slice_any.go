@@ -100,8 +100,11 @@ func (c *Converter) SliceAny(anyInput any, _ ...SliceOption) ([]any, error) {
 			array[k] = v
 		}
 	case []uint32:
-		for _, v := range value {
-			array = append(array, v)
+		if len(value) > 0 {
+			array = make([]any, len(value))
+			for k, v := range value {
+				array[k] = v
+			}
 		}
 	case []uint64:
 		array = make([]any, len(value))
@@ -139,7 +142,7 @@ func (c *Converter) SliceAny(anyInput any, _ ...SliceOption) ([]any, error) {
 			length = originValueAndKind.OriginValue.Len()
 			slice  = make([]any, length)
 		)
-		for i := 0; i < length; i++ {
+		for i := range length {
 			slice[i] = originValueAndKind.OriginValue.Index(i).Interface()
 		}
 		return slice, err

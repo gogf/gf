@@ -8,6 +8,7 @@ package ghttp
 
 import (
 	"fmt"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -17,7 +18,6 @@ import (
 	"github.com/gogf/gf/v2/os/gsession"
 	"github.com/gogf/gf/v2/os/gtime"
 	"github.com/gogf/gf/v2/os/gview"
-	"github.com/gogf/gf/v2/text/gregex"
 	"github.com/gogf/gf/v2/text/gstr"
 	"github.com/gogf/gf/v2/util/guid"
 )
@@ -107,9 +107,12 @@ func newRequest(s *Server, r *http.Request, w http.ResponseWriter) *Request {
 		var (
 			address = request.RemoteAddr
 			header  = fmt.Sprintf("%v", request.Header)
+			id      = guid.S([]byte(address), []byte(header))
 		)
-		intlog.Print(r.Context(), address, header)
-		return guid.S([]byte(address), []byte(header))
+		// Only the derived id is logged: request headers may contain credentials
+		// such as Authorization or Cookie and must not be written to logs.
+		intlog.Print(r.Context(), address, id)
+		return id
 	})
 	if err != nil {
 		panic(err)
@@ -177,11 +180,18 @@ func (r *Request) GetHeader(key string, def ...string) string {
 // GetHost returns current request host name, which might be a domain or an IP without port.
 func (r *Request) GetHost() string {
 	if len(r.parsedHost) == 0 {
-		array, _ := gregex.MatchString(`(.+):(\d+)`, r.Host)
-		if len(array) > 1 {
-			r.parsedHost = array[1]
-		} else {
+		host, port, err := net.SplitHostPort(r.Host)
+		switch {
+		case err != nil:
 			r.parsedHost = r.Host
+		case host == "":
+			return r.Host
+		case port == "" || strings.Trim(port, "0123456789") != "":
+			r.parsedHost = r.Host
+		case strings.HasPrefix(r.Host, "["):
+			r.parsedHost = "[" + host + "]"
+		default:
+			r.parsedHost = host
 		}
 	}
 	return r.parsedHost
@@ -223,11 +233,11 @@ func (r *Request) GetClientIp() string {
 
 // GetRemoteIp returns the ip from RemoteAddr.
 func (r *Request) GetRemoteIp() string {
-	array, _ := gregex.MatchString(`(.+):(\d+)`, r.RemoteAddr)
-	if len(array) > 1 {
-		return strings.Trim(array[1], "[]")
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
 	}
-	return r.RemoteAddr
+	return host
 }
 
 // GetSchema returns the schema of this request.

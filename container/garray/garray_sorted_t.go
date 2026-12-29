@@ -306,10 +306,14 @@ func (a *SortedTArray[T]) PopLefts(size int) []T {
 	}
 	if size >= len(a.array) {
 		array := a.array
-		a.array = a.array[:0]
+		// The returned slice takes the underlying array away,
+		// so the following adding does not overwrite the popped items.
+		a.array = make([]T, 0)
 		return array
 	}
-	value := a.array[0:size]
+	// Limit the capacity, so appending to the returned slice
+	// does not overwrite the items that are left in the array.
+	value := a.array[0:size:size]
 	a.array = a.array[size:]
 	return value
 }
@@ -324,10 +328,14 @@ func (a *SortedTArray[T]) PopRights(size int) []T {
 	index := len(a.array) - size
 	if index <= 0 {
 		array := a.array
-		a.array = a.array[:0]
+		// The returned slice takes the underlying array away,
+		// so the following adding does not overwrite the popped items.
+		a.array = make([]T, 0)
 		return array
 	}
-	value := a.array[index:]
+	// Copy the popped items, as the following adding
+	// writes to the same place of the underlying array.
+	value := cloneSlice(a.array[index:])
 	a.array = a.array[:index]
 	return value
 }
@@ -532,7 +540,14 @@ func (a *SortedTArray[T]) Clone() (newArray *SortedTArray[T]) {
 	a.mu.RLock()
 	array := cloneSlice(a.array)
 	a.mu.RUnlock()
-	return NewSortedTArrayFrom[T](array, a.comparator, a.mu.IsSafe())
+	// The copy keeps the unique mark and the sorter of current array.
+	// The sorter is set before sorting, or the default one would reorder the copy.
+	newArray = NewSortedTArraySize[T](0, a.comparator, a.mu.IsSafe())
+	newArray.unique = a.unique
+	newArray.sorter = a.sorter
+	newArray.array = array
+	newArray.getSorter()(newArray.array, newArray.getComparator())
+	return newArray
 }
 
 // Clear deletes all items of current array.
@@ -851,5 +866,12 @@ func (a *SortedTArray[T]) DeepCopy() any {
 	for i, v := range a.array {
 		newSlice[i], _ = deepcopy.Copy(v).(T)
 	}
-	return NewSortedTArrayFrom[T](newSlice, a.comparator, a.mu.IsSafe())
+	// The copy keeps the unique mark and the sorter of current array.
+	// The sorter is set before sorting, or the default one would reorder the copy.
+	newArray := NewSortedTArraySize[T](0, a.comparator, a.mu.IsSafe())
+	newArray.unique = a.unique
+	newArray.sorter = a.sorter
+	newArray.array = newSlice
+	newArray.getSorter()(newArray.array, newArray.getComparator())
+	return newArray
 }

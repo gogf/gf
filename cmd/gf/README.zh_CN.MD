@@ -64,7 +64,7 @@ go install github.com/gogf/gf/cmd/gf/v2@v2.5.5 # 特定版本(应该 >= v2.5.5)
 | --- | --- |
 | `gf gen dao` | 根据数据库表结构生成`dao`、`do`、`entity`代码 |
 | `gf gen ctrl` | 解析`api`定义，生成控制器与`SDK`代码 |
-| `gf gen service` | 解析包内结构体与方法，生成`service`接口文件 |
+| `gf gen service` | 已废弃。解析包内结构体与方法，生成`service`接口文件。请在`service`目录下直接维护业务模块包 |
 | `gf gen pb` | 解析`proto`文件，生成`protobuf`代码 |
 | `gf gen pbentity` | 生成`protobuf3`格式的`entity`消息文件 |
 | `gf gen enums` | 解析项目中的`Go`文件，生成枚举定义文件 |
@@ -76,7 +76,7 @@ go install github.com/gogf/gf/cmd/gf/v2@v2.5.5 # 特定版本(应该 >= v2.5.5)
 | `gf env` | 查看当前`Golang`环境变量 |
 | `gf fix` | 升级`GoFrame`版本后自动修复代码 |
 | `gf tpl` | 模板解析与构建 |
-| `gf doc` | 下载`https://pages.goframe.org/`到本地运行 |
+| `gf doc` | 交互式下载中文/英文/双语`GoFrame`文档，优先复用本地副本并在本地运行 |
 | `gf install` | 安装`gf`二进制到系统（可能需要管理员权限） |
 | `gf version` | 查看当前二进制版本信息 |
 | `gf agents` | 将本地 AI 编码助手路径链接到`.agents`与`AGENTS.md` |
@@ -101,7 +101,7 @@ $ gf -h
     docker     为当前 GoFrame 项目构建 docker 镜像
     install    将 gf 二进制文件安装到系统(可能需要 root/admin 权限)
     version    显示当前二进制文件的版本信息
-    doc        下载 https://pages.goframe.org/ 本地运行
+    doc        交互式下载 GoFrame 文档并在本地运行
     agents     将本地 AI 编码助手路径软链到`.agents`和`AGENTS.md`
 
 选项

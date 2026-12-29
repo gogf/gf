@@ -87,7 +87,9 @@ func NewWithTimeout(timeout time.Duration) *Client {
 			ForceAttemptHTTP2:     true,
 		}
 	}
-	// No validation for https certification of the server in default.
+	// No validation for https certification of the server in default, for
+	// compatibility with self-signed certificates. Use SetTLSConfig to enable
+	// certificate verification explicitly in production.
 	transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
 	transport.DisableKeepAlives = true
 	transport.MaxIdleConnsPerHost = 50

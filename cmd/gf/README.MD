@@ -64,7 +64,7 @@ The `gf` commands are grouped into three categories: project and runtime, code g
 | --- | --- |
 | `gf gen dao` | Generate `dao`, `do` and `entity` code from database tables |
 | `gf gen ctrl` | Parse `api` definitions and generate controller and SDK code |
-| `gf gen service` | Parse structs and methods in packages and generate `service` interface files |
+| `gf gen service` | Deprecated. Parse structs and methods in packages and generate `service` interface files. Maintain business module packages directly under `service` |
 | `gf gen pb` | Parse `proto` files and generate protobuf code |
 | `gf gen pbentity` | Generate `entity` message files in protobuf3 format |
 | `gf gen enums` | Parse Go files in the project and generate enum definition files |
@@ -76,7 +76,7 @@ The `gf` commands are grouped into three categories: project and runtime, code g
 | `gf env` | Show current Golang environment variables |
 | `gf fix` | Auto-fix code after upgrading to a new `GoFrame` version |
 | `gf tpl` | Template parsing and building |
-| `gf doc` | Download `https://pages.goframe.org/` to run locally |
+| `gf doc` | Download Chinese/English/bilingual GoFrame docs interactively, reusing local copies, and run locally |
 | `gf install` | Install the `gf` binary to the system (may require admin permission) |
 | `gf version` | Show version information of the current binary |
 | `gf agents` | Link local AI coding-agent paths to `.agents` and `AGENTS.md` |
@@ -101,7 +101,7 @@ COMMAND
     docker     build docker image for current GoFrame project
     install    install gf binary to system (might need root/admin permission)
     version    show version information of current binary
-    doc        download https://pages.goframe.org/ to run locally
+    doc        download GoFrame docs interactively and run locally
     agents     link local AI coding-agent paths to .agents and AGENTS.md
 
 OPTION

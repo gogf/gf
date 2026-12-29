@@ -151,7 +151,7 @@ func (c *Converter) SliceBool(anyInput any, option ...SliceOption) ([]bool, erro
 			length = originValueAndKind.OriginValue.Len()
 			slice  = make([]bool, length)
 		)
-		for i := 0; i < length; i++ {
+		for i := range length {
 			bb, err = c.Bool(originValueAndKind.OriginValue.Index(i).Interface())
 			if err != nil && !sliceOption.ContinueOnError {
 				return nil, err

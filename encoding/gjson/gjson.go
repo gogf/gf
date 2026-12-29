@@ -89,7 +89,7 @@ type iVal interface {
 // setValue sets `value` to `j` by `pattern`.
 // Note:
 // 1. If value is nil and removed is true, means deleting this value;
-// 2. Missing nodes on the way are created: a slice for a numeric key and a map otherwise;
+// 2. It's quite complicated in hierarchical data search, node creating and data assignment;
 func (j *Json) setValue(pattern string, value any, removed bool) error {
 	var (
 		err   error
@@ -98,123 +98,188 @@ func (j *Json) setValue(pattern string, value any, removed bool) error {
 	if value, err = j.convertValue(value); err != nil {
 		return err
 	}
+	args := &setPathArgs{
+		pattern:  pattern,
+		value:    value,
+		removing: removed && value == nil,
+	}
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	// Initialization checks.
-	if *j.p == nil {
-		if gstr.IsNumeric(array[0]) {
-			*j.p = make([]any, 0)
-		} else {
-			*j.p = make(map[string]any)
-		}
-	}
-	if removed && value == nil {
-		*j.p = j.removeNodeValue(*j.p, array)
-		return nil
-	}
-	node, err := j.setNodeValue(*j.p, array, value)
+	newRoot, err := j.setPath(*j.p, array, args)
 	if err != nil {
 		return err
 	}
-	*j.p = node
+	*j.p = newRoot
 	return nil
 }
 
-// setNodeValue sets `value` to `node` by the hierarchical `keys` and returns the node.
-// The returned node differs from `node` if `node` had to be grown or replaced, so that the
-// caller must always store it back into its parent.
-func (j *Json) setNodeValue(node any, keys []string, value any) (any, error) {
-	if len(keys) == 0 {
-		return value, nil
-	}
-	var key = keys[0]
-	switch v := node.(type) {
-	case map[string]any:
-		if v == nil {
-			v = make(map[string]any)
-		}
-		child, err := j.setNodeValue(v[key], keys[1:], value)
-		if err != nil {
-			return nil, err
-		}
-		v[key] = child
-		return v, nil
-
-	case []any:
-		// A string key replaces the slice with a map below.
-		if gstr.IsNumeric(key) {
-			index, err := j.sliceIndex(key)
-			if err != nil {
-				return nil, err
-			}
-			if index >= len(v) {
-				s := make([]any, index+1)
-				copy(s, v)
-				v = s
-			}
-			child, err := j.setNodeValue(v[index], keys[1:], value)
-			if err != nil {
-				return nil, err
-			}
-			v[index] = child
-			return v, nil
-		}
-	}
-	// The node does not exist or cannot hold `key`, so it is replaced by a new node.
-	if gstr.IsNumeric(key) {
-		index, err := j.sliceIndex(key)
-		if err != nil {
-			return nil, err
-		}
-		return j.setNodeValue(make([]any, index+1), keys, value)
-	}
-	return j.setNodeValue(make(map[string]any), keys, value)
+// setPathArgs holds the state shared by one Set or Remove operation.
+type setPathArgs struct {
+	pattern  string
+	value    any
+	removing bool
 }
 
-// removeNodeValue deletes the value of the hierarchical `keys` from `node` and returns the node.
-// Nothing is changed if the value does not exist.
-func (j *Json) removeNodeValue(node any, keys []string) any {
-	var key = keys[0]
+// setPath resolves the remaining pattern segments and returns the new node value.
+// It updates the current node only after the child node is resolved, so an error
+// leaves the data unchanged.
+func (j *Json) setPath(node any, array []string, args *setPathArgs) (any, error) {
+	var (
+		segment = array[0]
+		rest    = array[1:]
+	)
 	switch v := node.(type) {
 	case map[string]any:
-		child, ok := v[key]
-		if !ok {
-			return v
-		}
-		if len(keys) == 1 {
-			delete(v, key)
-		} else {
-			v[key] = j.removeNodeValue(child, keys[1:])
-		}
-		return v
-
+		return j.setMapPath(v, segment, rest, args)
 	case []any:
-		if !gstr.IsNumeric(key) {
-			return v
-		}
-		index, err := j.sliceIndex(key)
-		if err != nil || index >= len(v) {
-			return v
-		}
-		if len(keys) == 1 {
-			return append(v[:index], v[index+1:]...)
-		}
-		v[index] = j.removeNodeValue(v[index], keys[1:])
-		return v
+		return j.setArrayPath(v, segment, rest, args)
+	default:
+		return j.setDefaultPath(node, segment, rest, args)
 	}
-	return node
 }
 
-// sliceIndex converts the numeric `key` to a slice index.
-func (j *Json) sliceIndex(key string) (int, error) {
-	index, err := strconv.Atoi(key)
+// setMapPath resolves one pattern segment against a map node.
+func (j *Json) setMapPath(node map[string]any, segment string, rest []string, args *setPathArgs) (any, error) {
+	if len(rest) == 0 {
+		if args.removing {
+			delete(node, segment)
+			return node, nil
+		}
+		if node == nil {
+			node = make(map[string]any)
+		}
+		node[segment] = args.value
+		return node, nil
+	}
+	child, ok := node[segment]
+	if !ok {
+		if args.removing {
+			return node, nil
+		}
+		var err error
+		if child, err = newSetNode(rest[0], args.pattern); err != nil {
+			return nil, err
+		}
+	}
+	newChild, err := j.setPath(child, rest, args)
 	if err != nil {
-		return 0, gerror.WrapCodef(gcode.CodeInvalidParameter, err, `strconv.Atoi failed for string "%s"`, key)
+		return nil, err
 	}
-	if index < 0 {
-		return 0, gerror.NewCodef(gcode.CodeInvalidParameter, `invalid slice index "%s"`, key)
+	if node == nil {
+		node = make(map[string]any)
 	}
-	return index, nil
+	node[segment] = newChild
+	return node, nil
+}
+
+// setArrayPath resolves one pattern segment against an array node.
+func (j *Json) setArrayPath(node []any, segment string, rest []string, args *setPathArgs) (any, error) {
+	if !gstr.IsNumeric(segment) {
+		if args.removing {
+			return node, nil
+		}
+		// Replace the slice with a map rooted at the current key.
+		return j.setMapPath(nil, segment, rest, args)
+	}
+	n, err := parseArrayIndex(segment, args.pattern)
+	if err != nil {
+		return nil, err
+	}
+	if len(rest) == 0 {
+		if args.removing {
+			if n < len(node) {
+				return append(node[:n], node[n+1:]...), nil
+			}
+			return node, nil
+		}
+		if n < len(node) {
+			node[n] = args.value
+			return node, nil
+		}
+		extended := make([]any, n+1)
+		copy(extended, node)
+		extended[n] = args.value
+		return extended, nil
+	}
+	var child any
+	if n < len(node) {
+		child = node[n]
+	} else {
+		if args.removing {
+			return node, nil
+		}
+		if child, err = newSetNode(rest[0], args.pattern); err != nil {
+			return nil, err
+		}
+	}
+	newChild, err := j.setPath(child, rest, args)
+	if err != nil {
+		return nil, err
+	}
+	if n < len(node) {
+		node[n] = newChild
+		return node, nil
+	}
+	extended := make([]any, n+1)
+	copy(extended, node)
+	extended[n] = newChild
+	return extended, nil
+}
+
+// setDefaultPath replaces a scalar node with the hierarchy built from the remaining segments.
+func (j *Json) setDefaultPath(node any, segment string, rest []string, args *setPathArgs) (any, error) {
+	if args.removing {
+		return node, nil
+	}
+	if !gstr.IsNumeric(segment) {
+		if len(rest) == 0 {
+			return map[string]any{segment: args.value}, nil
+		}
+		child, err := j.setPath(nil, rest, args)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{segment: child}, nil
+	}
+	n, err := parseArrayIndex(segment, args.pattern)
+	if err != nil {
+		return nil, err
+	}
+	nodeArray := make([]any, n+1)
+	if len(rest) == 0 {
+		nodeArray[n] = args.value
+		return nodeArray, nil
+	}
+	child, err := j.setPath(nil, rest, args)
+	if err != nil {
+		return nil, err
+	}
+	nodeArray[n] = child
+	return nodeArray, nil
+}
+
+// parseArrayIndex parses a non-negative array index from a pattern segment.
+func parseArrayIndex(segment, pattern string) (int, error) {
+	n, err := strconv.Atoi(segment)
+	if err != nil {
+		return 0, gerror.WrapCodef(gcode.CodeInvalidParameter, err, `strconv.Atoi failed for string "%s"`, segment)
+	}
+	if n < 0 {
+		return 0, gerror.NewCodef(gcode.CodeInvalidParameter, `invalid array index "%s" in pattern "%s"`, segment, pattern)
+	}
+	return n, nil
+}
+
+// newSetNode creates an empty node matching the type implied by the next segment.
+func newSetNode(segment, pattern string) (any, error) {
+	if !gstr.IsNumeric(segment) {
+		return map[string]any{}, nil
+	}
+	n, err := parseArrayIndex(segment, pattern)
+	if err != nil {
+		return nil, err
+	}
+	return make([]any, n+1), nil
 }
 
 // convertValue converts `value` to map[string]any or []any,
@@ -375,7 +440,7 @@ func (j *Json) checkPatternByPointer(key string, pointer *any) *any {
 	case []any:
 		if gstr.IsNumeric(key) {
 			n, err := strconv.Atoi(key)
-			if err == nil && len((*pointer).([]any)) > n {
+			if err == nil && n >= 0 && len((*pointer).([]any)) > n {
 				return &(*pointer).([]any)[n]
 			}
 		}

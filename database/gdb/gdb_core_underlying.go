@@ -497,7 +497,9 @@ func (c *Core) RowsToResult(ctx context.Context, rows *sql.Rows) (Result, error)
 		if err = rows.Scan(scanArgs...); err != nil {
 			return result, err
 		}
-		record := Record{}
+		// Every column fills one entry, so the record is sized up front instead of
+		// being grown repeatedly, which costs a lot for wide tables.
+		record := make(Record, len(columnTypes))
 		for i, value := range values {
 			if value == nil {
 				// DO NOT use `gvar.New(nil)` here as it creates an initialized object
@@ -553,6 +555,13 @@ func (c *Core) GetLockSharedClause() string {
 // Default returns `name` unchanged; drivers folding unquoted identifiers (e.g. Oracle) override.
 func (c *Core) FoldIdentifier(name string) string {
 	return name
+}
+
+// FormatPartitionClause returns the SQL clause selecting the given table partitions.
+// Default returns an empty string, which leaves the names unused; drivers supporting
+// partition selection (e.g. MySQL) override it.
+func (c *Core) FormatPartitionClause(partitions []string) string {
+	return ""
 }
 
 // GetTableNameForFields returns the table name in the table expression `table` that TableFields is called with.
