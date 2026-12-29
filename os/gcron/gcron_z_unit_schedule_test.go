@@ -34,6 +34,62 @@ func TestSlash(t *testing.T) {
 	})
 }
 
+// TestSlash_InvalidInterval checks that an interval below 1 is rejected,
+// as it can never step through the range.
+func TestSlash_InvalidInterval(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		for _, spec := range []string{
+			"*/0 * * * * *",
+			"* 1-30/0 * * * *",
+			"* * */-1 * * *",
+		} {
+			s, err := newSchedule(spec)
+			t.AssertNE(err, nil)
+			t.AssertNil(s)
+		}
+	})
+}
+
+// TestPattern_ValueOutOfRange checks that a value out of the field range is rejected,
+// as it can never meet any time.
+func TestPattern_ValueOutOfRange(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		for _, spec := range []string{
+			"60 * * * * *",
+			"* 60 * * * *",
+			"* * 24 * * *",
+			"* * * 0 * *",
+			"* * * 32 * *",
+			"* * * * 0 *",
+			"* * * * 13 *",
+			"* * * * * 7",
+			"0-60 * * * * *",
+			"70/5 * * * * *",
+			"0,61 * * * * *",
+			"# 60 * * * *",
+			"10-5 * * * * *",
+			"* * * * * Mon-Sun",
+		} {
+			s, err := newSchedule(spec)
+			t.AssertNE(err, nil)
+			t.AssertNil(s)
+		}
+	})
+	// The bounds of every field are still accepted.
+	gtest.C(t, func(t *gtest.T) {
+		for _, spec := range []string{
+			"0 0 0 1 1 0",
+			"59 59 23 31 12 6",
+			"0-59 0-59 0-23 1-31 1-12 0-6",
+			"59/5 * * * Dec Sat",
+		} {
+			s, err := newSchedule(spec)
+			t.AssertNil(err)
+			t.AssertNE(s, nil)
+		}
+	})
+}
+
 func TestNext(t *testing.T) {
 	runs := []struct {
 		time, spec string

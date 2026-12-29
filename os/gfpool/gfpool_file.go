@@ -53,7 +53,7 @@ func Get(path string, flag int, perm os.FileMode, ttl ...time.Duration) (file *F
 	}
 
 	fp, _ := f.pool.Get()
-	return fp.(*File)
+	return fp
 }
 
 // Stat returns the FileInfo structure describing file.

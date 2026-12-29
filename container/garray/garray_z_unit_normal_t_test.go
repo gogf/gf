@@ -266,6 +266,41 @@ func TestTArray_PopLeftsAndPopRights(t *testing.T) {
 	})
 }
 
+// The slice returned by PopLefts/PopRights must not share
+// the writable part of the underlying array with the array.
+func TestTArray_PopLeftsAndPopRights_NoAliasing(t *testing.T) {
+	// The items popped from the right are kept after appending to the array.
+	gtest.C(t, func(t *gtest.T) {
+		array := garray.NewTArrayFrom([]int{1, 2, 3, 4, 5})
+		popped := array.PopRights(2)
+		array.Append(6)
+		t.Assert(popped, []int{4, 5})
+		t.Assert(array.Slice(), []int{1, 2, 3, 6})
+	})
+	// The array is kept after appending to the items popped from the left.
+	gtest.C(t, func(t *gtest.T) {
+		array := garray.NewTArrayFrom([]int{1, 2, 3, 4, 5})
+		popped := array.PopLefts(2)
+		popped = append(popped, 99)
+		t.Assert(popped, []int{1, 2, 99})
+		t.Assert(array.Slice(), []int{3, 4, 5})
+	})
+	// All items are popped.
+	gtest.C(t, func(t *gtest.T) {
+		array := garray.NewTArrayFrom([]int{1, 2, 3})
+		popped := array.PopLefts(3)
+		array.Append(7)
+		t.Assert(popped, []int{1, 2, 3})
+		t.Assert(array.Slice(), []int{7})
+
+		array = garray.NewTArrayFrom([]int{1, 2, 3})
+		popped = array.PopRights(10)
+		array.Append(7)
+		t.Assert(popped, []int{1, 2, 3})
+		t.Assert(array.Slice(), []int{7})
+	})
+}
+
 func TestTArray_Range(t *testing.T) {
 	gtest.C(t, func(t *gtest.T) {
 		value1 := []any{0, 1, 2, 3, 4, 5, 6}
@@ -539,6 +574,12 @@ func TestTArray_Clone(t *testing.T) {
 		t.Assert(array2.Sum(), 6)
 		t.AssertEQ(array1, array2)
 
+	})
+	gtest.C(t, func(t *gtest.T) {
+		// A nil underlying slice clones to a non-nil empty slice.
+		array := garray.NewTArrayFrom[any](nil).Clone()
+		t.Assert(array.Len(), 0)
+		t.AssertNE(array.Slice(), nil)
 	})
 }
 

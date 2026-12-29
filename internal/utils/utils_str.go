@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 // DefaultTrimChars are the characters which are stripped by Trim* functions in default.
@@ -100,29 +101,85 @@ func ReplaceByMap(origin string, replaces map[string]string) string {
 
 // RemoveSymbols removes all symbols from string and lefts only numbers and letters.
 func RemoveSymbols(s string) string {
-	b := make([]rune, 0, len(s))
-	for _, c := range s {
-		if c > 127 {
-			b = append(b, c)
-		} else if (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') {
-			b = append(b, c)
+	return strings.Map(func(r rune) rune {
+		if isSymbolKept(r) {
+			return r
 		}
-	}
-	return string(b)
+		return -1
+	}, s)
+}
+
+// isSymbolKept reports whether RemoveSymbols keeps rune `r`.
+func isSymbolKept(r rune) bool {
+	return r > unicode.MaxASCII || (r >= '0' && r <= '9') || (r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z')
 }
 
 // EqualFoldWithoutChars checks string `s1` and `s2` equal case-insensitively,
 // with/without chars '-'/'_'/'.'/' '.
+//
+// It returns the same result as strings.EqualFold(RemoveSymbols(s1), RemoveSymbols(s2)),
+// but compares the strings in place without allocating, as struct converting calls it
+// for every attribute that matches no parameter key exactly.
 func EqualFoldWithoutChars(s1, s2 string) bool {
-	return strings.EqualFold(RemoveSymbols(s1), RemoveSymbols(s2))
+	var i, j int
+	for {
+		// Take the next rune of each string that RemoveSymbols would keep, -1 when none is left.
+		var r1, r2 rune = -1, -1
+		for i < len(s1) {
+			r, size := utf8.DecodeRuneInString(s1[i:])
+			i += size
+			if isSymbolKept(r) {
+				r1 = r
+				break
+			}
+		}
+		for j < len(s2) {
+			r, size := utf8.DecodeRuneInString(s2[j:])
+			j += size
+			if isSymbolKept(r) {
+				r2 = r
+				break
+			}
+		}
+		if r1 < 0 || r2 < 0 {
+			// Equal only if both strings run out of kept runes together.
+			return r1 == r2
+		}
+		if !equalFoldRune(r1, r2) {
+			return false
+		}
+	}
+}
+
+// equalFoldRune reports whether runes `r1` and `r2` are equal under simple Unicode
+// case-folding, which is the rule strings.EqualFold applies to each pair of runes.
+func equalFoldRune(r1, r2 rune) bool {
+	if r1 == r2 {
+		return true
+	}
+	// Make r1 < r2 to simplify what follows.
+	if r2 < r1 {
+		r1, r2 = r2, r1
+	}
+	// Fast check for ASCII: r1 must be the upper case of r2.
+	if r2 < utf8.RuneSelf {
+		return 'A' <= r1 && r1 <= 'Z' && r2 == r1+'a'-'A'
+	}
+	// General case. SimpleFold(x) returns the next equivalent rune > x or wraps
+	// around to smaller values.
+	r := unicode.SimpleFold(r1)
+	for r != r1 && r < r2 {
+		r = unicode.SimpleFold(r)
+	}
+	return r == r2
 }
 
 // SplitAndTrim splits string `str` by a string `delimiter` to an array,
 // and calls Trim to every element of this array. It ignores the elements
 // which are empty after Trim.
 func SplitAndTrim(str, delimiter string, characterMask ...string) []string {
-	array := make([]string, 0)
-	for _, v := range strings.Split(str, delimiter) {
+	array := make([]string, 0, strings.Count(str, delimiter)+1)
+	for v := range strings.SplitSeq(str, delimiter) {
 		v = Trim(v, characterMask...)
 		if v != "" {
 			array = append(array, v)

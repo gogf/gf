@@ -101,7 +101,7 @@ func (c *Converter) MapToMaps(
 	var (
 		pointerSlice = reflect.MakeSlice(pointerRv.Type(), paramsRv.Len(), paramsRv.Len())
 	)
-	for i := 0; i < paramsRv.Len(); i++ {
+	for i := range paramsRv.Len() {
 		var item reflect.Value
 		if pointerElemType.Kind() == reflect.Pointer {
 			item = reflect.New(pointerElemType.Elem())

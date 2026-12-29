@@ -9,6 +9,7 @@ package grpool
 
 import (
 	"context"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -34,6 +35,9 @@ type Pool struct {
 	count        *gtype.Int                   // Current running goroutine count.
 	list         *glist.TList[*localPoolItem] // List for asynchronous job adding purpose.
 	closed       *gtype.Bool                  // Is pool closed or not.
+	discard      *gtype.Bool                  // Stop workers from taking queued jobs.
+	mu           sync.Mutex                   // Synchronizes shutdown with job submission and worker activity.
+	idle         sync.Cond                    // Wakes shutdown callers when workers exit.
 	limitChanger LimitChangerFunc             // Function used to change max goroutine count limit. Let it nil to disable.
 	paused       atomic.Bool                  // Whether the pool is paused from starting new work.
 	timer        *gtimer.Entry                // Timer entry for running the supervisor job.
@@ -93,12 +97,14 @@ func NewWithOption(option ...PoolOption) *Pool {
 			count:        gtype.NewInt(),
 			list:         glist.NewT[*localPoolItem](true),
 			closed:       gtype.NewBool(),
+			discard:      gtype.NewBool(),
 		}
 		timerDuration = grand.D(
 			minSupervisorTimerDuration,
 			maxSupervisorTimerDuration,
 		)
 	)
+	pool.idle.L = &pool.mu
 	if o.Limit > 0 {
 		pool.limit.Store(int64(o.Limit))
 	} else {

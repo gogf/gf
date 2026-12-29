@@ -132,6 +132,16 @@ func Test_DB_Save_CompositePrimaryKey(t *testing.T) {
 		count, err := db.Model(table).Count()
 		t.AssertNil(err)
 		t.Assert(count, 1)
+
+		// A complete batch updates one row and inserts another with the same first key.
+		_, err = db.Save(ctx, table, g.Slice{
+			g.Map{"a": 1, "b": 2, "name": "updated"},
+			g.Map{"a": 1, "b": 3, "name": "inserted"},
+		})
+		t.AssertNil(err)
+		names, err := db.Model(table).OrderAsc("b").Array("name")
+		t.AssertNil(err)
+		t.Assert(names, g.Slice{"updated", "inserted"})
 	})
 }
 

@@ -517,13 +517,13 @@ func formatWhereHolder(ctx context.Context, db DB, in formatWhereHolderInput) (n
 		// For example, ListMap and TreeMap are ordered map,
 		// which implement `iIterator` interface and are index-friendly for where conditions.
 		if iterator, ok := in.Where.(iIterator); ok {
-			iterator.Iterator(func(key, value any) bool {
+			for key, value := range iterator.Iterator {
 				ketStr := gconv.String(key)
 				if in.OmitNil && empty.IsNil(value) {
-					return true
+					continue
 				}
 				if in.OmitEmpty && empty.IsEmpty(value) {
-					return true
+					continue
 				}
 				newArgs = formatWhereKeyValue(formatWhereKeyValueInput{
 					Db:        db,
@@ -535,8 +535,7 @@ func formatWhereHolder(ctx context.Context, db DB, in formatWhereHolderInput) (n
 					Prefix:    in.Prefix,
 					Type:      in.Type,
 				})
-				return true
-			})
+			}
 			break
 		}
 		// Automatically mapping and filtering the struct attribute.
@@ -1028,10 +1027,19 @@ func genSelectCacheKey(table, group, schema, name, sql string, args ...any) stri
 
 // genTableNamesCacheKey generates cache key for table names.
 func genTableNamesCacheKey(group string) string {
-	return fmt.Sprintf(`Tables:%s`, group)
+	return fmt.Sprintf(`%s%s`, cachePrefixTableNames, group)
 }
 
 // genSoftTimeFieldNameTypeCacheKey generates cache key for soft time field name and type.
 func genSoftTimeFieldNameTypeCacheKey(schema, table string, candidateFields []string) string {
-	return fmt.Sprintf(`getSoftFieldNameAndType:%s#%s#%s`, schema, table, strings.Join(candidateFields, "_"))
+	return fmt.Sprintf(
+		`%s%s@%s#%s`,
+		cachePrefixSoftTimeField, table, schema, strings.Join(candidateFields, "_"),
+	)
+}
+
+// genSoftTimeFieldNameTypeCacheKeyPrefix generates the cache key prefix of all
+// soft time metadata of specified table, whatever schema it is in.
+func genSoftTimeFieldNameTypeCacheKeyPrefix(table string) string {
+	return fmt.Sprintf(`%s%s@`, cachePrefixSoftTimeField, table)
 }

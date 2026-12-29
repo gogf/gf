@@ -15,13 +15,13 @@ import (
 
 // Manager is a process manager maintaining multiple processes.
 type Manager struct {
-	processes *gmap.IntAnyMap // Process id to Process object mapping.
+	processes *gmap.KVMap[int, *Process] // Process id to Process object mapping.
 }
 
 // NewManager creates and returns a new process manager.
 func NewManager() *Manager {
 	return &Manager{
-		processes: gmap.NewIntAnyMap(true),
+		processes: gmap.NewKVMap[int, *Process](true),
 	}
 }
 
@@ -35,10 +35,7 @@ func (m *Manager) NewProcess(path string, args []string, environment []string) *
 // GetProcess retrieves and returns a Process object.
 // It returns nil if it does not find the process with given `pid`.
 func (m *Manager) GetProcess(pid int) *Process {
-	if v := m.processes.Get(pid); v != nil {
-		return v.(*Process)
-	}
-	return nil
+	return m.processes.Get(pid)
 }
 
 // AddProcess adds a process to current manager.
@@ -60,13 +57,7 @@ func (m *Manager) RemoveProcess(pid int) {
 
 // Processes retrieves and returns all processes in current manager.
 func (m *Manager) Processes() []*Process {
-	processes := make([]*Process, 0)
-	m.processes.RLockFunc(func(m map[int]any) {
-		for _, v := range m {
-			processes = append(processes, v.(*Process))
-		}
-	})
-	return processes
+	return m.processes.Values()
 }
 
 // Pids retrieves and returns all process id array in current manager.

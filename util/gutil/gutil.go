@@ -47,8 +47,12 @@ func Keys(mapOrStruct any) (keysOrAttrs []string) {
 	}
 	switch reflectKind {
 	case reflect.Map:
-		for _, k := range reflectValue.MapKeys() {
-			keysOrAttrs = append(keysOrAttrs, gconv.String(k.Interface()))
+		if length := reflectValue.Len(); length > 0 {
+			keysOrAttrs = make([]string, 0, length)
+		}
+		mapIter := reflectValue.MapRange()
+		for mapIter.Next() {
+			keysOrAttrs = append(keysOrAttrs, gconv.String(mapIter.Key().Interface()))
 		}
 	case reflect.Struct:
 		var (
@@ -93,8 +97,10 @@ func Values(mapOrStruct any) (values []any) {
 	}
 	switch reflectKind {
 	case reflect.Map:
-		for _, k := range reflectValue.MapKeys() {
-			values = append(values, reflectValue.MapIndex(k).Interface())
+		values = make([]any, 0, reflectValue.Len())
+		mapIter := reflectValue.MapRange()
+		for mapIter.Next() {
+			values = append(values, mapIter.Value().Interface())
 		}
 	case reflect.Struct:
 		var (

@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"slices"
 	"syscall"
 	"testing"
 	"time"
@@ -488,5 +489,25 @@ func TestCron_StopGracefullyWithStopStart(t *testing.T) {
 		cron.Start()
 		ctx := cron.StopGracefullyNonBlocking()
 		<-ctx.Done()
+	})
+}
+
+func TestCron_Entries(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		cron := gcron.New()
+		defer cron.Close()
+		_, err := cron.Add(ctx, "* * * * * *", func(ctx context.Context) {}, "entries_first")
+		t.AssertNil(err)
+		_, err = cron.Add(ctx, "* * * * * *", func(ctx context.Context) {}, "entries_second")
+		t.AssertNil(err)
+
+		entries := cron.Entries()
+		t.Assert(len(entries), 2)
+		names := make([]string, 0, len(entries))
+		for _, entry := range entries {
+			names = append(names, entry.Name)
+		}
+		slices.Sort(names)
+		t.Assert(names, []string{"entries_first", "entries_second"})
 	})
 }

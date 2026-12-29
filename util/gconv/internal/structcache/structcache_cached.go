@@ -76,7 +76,7 @@ func (cf *Converter) parseStructToCachedStructInfo(
 	//  If it has been cached, some information can be reused,
 	//  but the [FieldIndex] needs to be reset.
 	//  We will not implement it temporarily because it is somewhat complex
-	for i := 0; i < structType.NumField(); i++ {
+	for i := range structType.NumField() {
 		structField = structType.Field(i)
 		fieldType = structField.Type
 		fieldName = structField.Name

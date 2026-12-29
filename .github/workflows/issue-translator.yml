@@ -6,11 +6,16 @@ on:
   issues:
     types: [opened]
 
+permissions:
+  contents: read
+
 jobs:
   build:
+    permissions:
+      issues: write
     runs-on: ubuntu-latest
     steps:
-      - uses: usthe/issues-translate-action@v2.7
+      - uses: usthe/issues-translate-action@af53517fed9ee52907193239fb88ddf72f51a07d # v2.8
         with:
           IS_MODIFY_TITLE: true
           # not require, default false. Decide whether to modify the issue title

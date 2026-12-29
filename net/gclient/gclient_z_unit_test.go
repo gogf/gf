@@ -591,6 +591,29 @@ func TestLoadKeyCrt(t *testing.T) {
 	})
 }
 
+func TestClient_SetTLSKeyCrt_KeepsVerificationSetting(t *testing.T) {
+	var (
+		crtFile = gfile.Dir(gdebug.CallerFilePath()) + gfile.Separator + "testdata/server.crt"
+		keyFile = gfile.Dir(gdebug.CallerFilePath()) + gfile.Separator + "testdata/server.key"
+	)
+	gtest.C(t, func(t *gtest.T) {
+		client := gclient.New()
+		transport := client.Transport.(*http.Transport)
+		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: false}
+
+		t.AssertNil(client.SetTLSKeyCrt(crtFile, keyFile))
+		t.Assert(client.Transport.(*http.Transport).TLSClientConfig.InsecureSkipVerify, false)
+	})
+	gtest.C(t, func(t *gtest.T) {
+		client := gclient.New()
+		transport := client.Transport.(*http.Transport)
+		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
+
+		t.AssertNil(client.SetTLSKeyCrt(crtFile, keyFile))
+		t.Assert(client.Transport.(*http.Transport).TLSClientConfig.InsecureSkipVerify, true)
+	})
+}
+
 func TestClient_DoRequest(t *testing.T) {
 	s := g.Server(guid.S())
 	s.BindHandler("/hello", func(r *ghttp.Request) {
@@ -717,6 +740,62 @@ func TestClient_NoUrlEncode(t *testing.T) {
 		t.Assert(c.GetContent(ctx, `/`, params), `path=%2Fdata%2Fbinlog`)
 
 		t.Assert(c.NoUrlEncode().GetContent(ctx, `/`, params), `path=/data/binlog`)
+	})
+}
+
+func TestClient_Get_UrlWithFragment(t *testing.T) {
+	s := g.Server(guid.S())
+	s.BindHandler("/path", func(r *ghttp.Request) {
+		r.Response.Write(r.URL.RawQuery)
+	})
+	s.SetDumpRouterMap(false)
+	gtest.C(t, func(t *gtest.T) {
+		t.AssertNil(s.Start())
+		defer func() {
+			t.AssertNil(s.Shutdown())
+		}()
+
+		time.Sleep(100 * time.Millisecond)
+
+		c := g.Client()
+		c.SetPrefix(fmt.Sprintf("http://127.0.0.1:%d", s.GetListenedPort()))
+
+		var params = g.Map{
+			"a": 1,
+		}
+		// Parameters must still be sent if the url carries a fragment,
+		// and the fragment must be kept in the request.
+		resp, err := c.Get(ctx, `/path#frag`, params)
+		t.AssertNil(err)
+		t.Assert(resp.ReadAllString(), `a=1`)
+		t.Assert(resp.Request.URL.Fragment, `frag`)
+		t.AssertNil(resp.Close())
+
+		// Existing query parameters are kept before the fragment.
+		resp, err = c.Get(ctx, `/path?b=2#frag`, params)
+		t.AssertNil(err)
+		t.Assert(resp.ReadAllString(), `b=2&a=1`)
+		t.Assert(resp.Request.URL.Fragment, `frag`)
+		t.AssertNil(resp.Close())
+
+		// An empty query is replaced by the parameters.
+		resp, err = c.Get(ctx, `/path?#frag`, params)
+		t.AssertNil(err)
+		t.Assert(resp.ReadAllString(), `a=1`)
+		t.Assert(resp.Request.URL.Fragment, `frag`)
+		t.AssertNil(resp.Close())
+
+		// A question mark inside the fragment does not start a query.
+		resp, err = c.Get(ctx, `/path#frag?b=2`, params)
+		t.AssertNil(err)
+		t.Assert(resp.ReadAllString(), `a=1`)
+		t.Assert(resp.Request.URL.Fragment, `frag?b=2`)
+		t.AssertNil(resp.Close())
+
+		// Raw parameters that are not encoded survive the fragment handling.
+		t.Assert(c.NoUrlEncode().GetContent(ctx, `/path#frag`, g.Map{
+			"path": "/data/binlog",
+		}), `path=/data/binlog`)
 	})
 }
 
