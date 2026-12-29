@@ -19,6 +19,16 @@ import (
 
 var (
 	tableFieldsSqlTmp = `
+DECLARE @object_id int = COALESCE(
+	(
+		SELECT OBJECT_ID(s.base_object_name)
+		FROM sys.synonyms s
+		WHERE s.object_id = OBJECT_ID(COALESCE(QUOTENAME(NULLIF(?, N'')) + N'.', N'') + QUOTENAME(?))
+		AND PARSENAME(s.base_object_name, 4) IS NULL
+		AND COALESCE(PARSENAME(s.base_object_name, 3), DB_NAME()) = DB_NAME()
+	),
+	OBJECT_ID(COALESCE(QUOTENAME(NULLIF(?, N'')) + N'.', N'') + QUOTENAME(?))
+);
 SELECT 
 	c.name AS Field,
 	CASE 
@@ -44,16 +54,7 @@ LEFT JOIN (
 	INNER JOIN sys.indexes i ON ic.object_id = i.object_id AND ic.index_id = i.index_id
 	WHERE i.is_primary_key = 1
 ) pk ON c.object_id = pk.object_id AND c.column_id = pk.column_id
-WHERE c.object_id = COALESCE(
-	(
-		SELECT OBJECT_ID(s.base_object_name)
-		FROM sys.synonyms s
-		WHERE s.object_id = OBJECT_ID(COALESCE(QUOTENAME(NULLIF(?, N'')) + N'.', N'') + QUOTENAME(?))
-		AND PARSENAME(s.base_object_name, 4) IS NULL
-		AND COALESCE(PARSENAME(s.base_object_name, 3), DB_NAME()) = DB_NAME()
-	),
-	OBJECT_ID(COALESCE(QUOTENAME(NULLIF(?, N'')) + N'.', N'') + QUOTENAME(?))
-)
+WHERE c.object_id = @object_id
 ORDER BY c.column_id
 `
 )

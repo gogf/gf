@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/gogf/gf/v2/container/gvar"
 	"github.com/gogf/gf/v2/frame/g"
 	"github.com/gogf/gf/v2/test/gtest"
 	"github.com/gogf/gf/v2/util/gconv"
@@ -166,6 +167,43 @@ func TestMap(t *testing.T) {
 		for _, test := range mapTests {
 			t.Assert(gconv.Map(test.value), test.expect)
 		}
+	})
+}
+
+func TestMapFieldTagAndValueTypes(t *testing.T) {
+	type User struct {
+		Id       int
+		Name     string `json:"name"`
+		Password string `json:"-"`
+		Nickname string `json:"nickname,omitempty"`
+		Score    float64
+		age      int
+	}
+	user := User{Id: 1, Name: "john", Password: "123", Score: 1.5, age: 18}
+
+	// Fields with and without a tag.
+	gtest.C(t, func(t *gtest.T) {
+		t.Assert(gconv.Map(user), g.Map{
+			"Id": 1, "name": "john", "nickname": "", "Score": 1.5,
+		})
+		t.Assert(gconv.Map(user, gconv.MapOption{OmitEmpty: true}), g.Map{
+			"Id": 1, "name": "john", "Score": 1.5,
+		})
+		t.Assert(gconv.Map(user, gconv.MapOption{Tags: []string{"orm"}}), g.Map{
+			"Id": 1, "name": "john", "nickname": "", "Score": 1.5,
+		})
+		t.Assert(gconv.Map(&user), gconv.Map(user))
+	})
+
+	// Values that are not a map or a struct.
+	gtest.C(t, func(t *gtest.T) {
+		t.Assert(gconv.Map([]string{"k1", "v1", "k2"}), g.Map{"k1": "v1", "k2": nil})
+		t.Assert(gconv.Map(`{"k1":"v1"}`), g.Map{"k1": "v1"})
+		t.Assert(gconv.Map([]byte(`{"k1":"v1"}`)), g.Map{"k1": "v1"})
+		t.AssertNil(gconv.Map("v1"))
+		t.AssertNil(gconv.Map([]byte("v1")))
+		t.AssertNil(gconv.Map(1))
+		t.AssertNil(gconv.Map(nil))
 	})
 }
 
@@ -374,5 +412,117 @@ func TestMaptoMapsExtra(t *testing.T) {
 		t.AssertNil(err)
 		t.Assert(len(v), 2)
 		t.Assert(v, e)
+	})
+}
+
+// stringerMapKey is a named string map key implementing String, which Map uses for the key.
+type stringerMapKey string
+
+// String returns the key with a prefix, so that a test can tell whether it is called.
+func (k stringerMapKey) String() string {
+	return "key_" + string(k)
+}
+
+// namedMapKey is a named string map key without a String method.
+type namedMapKey string
+
+// TestMapReflectMapKeys covers the keys of maps that are not one of the common map
+// types and are therefore converted by reflection.
+func TestMapReflectMapKeys(t *testing.T) {
+	// Plain string keys are taken as they are, and the values are kept unchanged.
+	gtest.C(t, func(t *gtest.T) {
+		var (
+			v1 = gvar.New(1)
+			v2 = gvar.New("b")
+			m  = gconv.Map(map[string]*gvar.Var{"a": v1, "b_c": v2, "": nil})
+		)
+		t.Assert(len(m), 3)
+		t.Assert(m["a"] == v1, true)
+		t.Assert(m["b_c"] == v2, true)
+		value, ok := m[""]
+		t.Assert(ok, true)
+		t.AssertNil(value)
+	})
+	gtest.C(t, func(t *gtest.T) {
+		t.Assert(gconv.Map(map[string][]int{"a": {1, 2}}), map[string]any{"a": []int{1, 2}})
+	})
+	// A named string key keeps being converted by its String method.
+	gtest.C(t, func(t *gtest.T) {
+		t.Assert(gconv.Map(map[stringerMapKey][]int{"a": {1}}), map[string]any{"key_a": []int{1}})
+	})
+	gtest.C(t, func(t *gtest.T) {
+		t.Assert(gconv.Map(map[namedMapKey][]int{"a": {1}}), map[string]any{"a": []int{1}})
+	})
+	// Keys of other kinds are converted to strings.
+	gtest.C(t, func(t *gtest.T) {
+		t.Assert(gconv.Map(map[int64][]int{1: {1}}), map[string]any{"1": []int{1}})
+	})
+}
+
+// mapToMapStringerKey is a named string map key implementing String, which String
+// converting calls.
+type mapToMapStringerKey string
+
+func (k mapToMapStringerKey) String() string {
+	return "s_" + string(k)
+}
+
+// mapToMapNamedKey is a named string map key without a String method.
+type mapToMapNamedKey string
+
+// TestMapToMap_Keys asserts that a key already of the target type is kept for the
+// builtin key types, while a named key type keeps being converted.
+func TestMapToMap_Keys(t *testing.T) {
+	// Builtin key types.
+	gtest.C(t, func(t *gtest.T) {
+		src := map[string]int{"a": 1, "b": 2}
+		var dst map[string]any
+		t.AssertNil(gconv.MapToMap(src, &dst))
+		t.Assert(dst, map[string]any{"a": 1, "b": 2})
+	})
+	gtest.C(t, func(t *gtest.T) {
+		src := map[int]string{1: "a", 2: "b"}
+		var dst map[int]any
+		t.AssertNil(gconv.MapToMap(src, &dst))
+		t.Assert(dst, map[int]any{1: "a", 2: "b"})
+	})
+	// A named key type without a String method keeps its value.
+	gtest.C(t, func(t *gtest.T) {
+		src := map[mapToMapNamedKey]int{"a": 1}
+		var dst map[mapToMapNamedKey]any
+		t.AssertNil(gconv.MapToMap(src, &dst))
+		t.Assert(len(dst), 1)
+		t.Assert(dst[mapToMapNamedKey("a")], 1)
+	})
+	// A named key type with a String method is still converted by it.
+	gtest.C(t, func(t *gtest.T) {
+		src := map[mapToMapStringerKey]int{"a": 1}
+		var dst map[mapToMapStringerKey]any
+		t.AssertNil(gconv.MapToMap(src, &dst))
+		t.Assert(len(dst), 1)
+		t.Assert(dst[mapToMapStringerKey("s_a")], 1)
+	})
+}
+
+// structNestedMapStringerKey is a named map key implementing String inside a struct field.
+type structNestedMapStringerKey string
+
+func (k structNestedMapStringerKey) String() string {
+	return "n_" + string(k)
+}
+
+// TestMap_StructNestedMapKeys covers the map attribute of a struct converted to a map.
+func TestMap_StructNestedMapKeys(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		type nestedStruct struct {
+			Plain map[string]int
+			Named map[structNestedMapStringerKey]int
+		}
+		m := gconv.MapDeep(nestedStruct{
+			Plain: map[string]int{"a": 1},
+			Named: map[structNestedMapStringerKey]int{"b": 2},
+		})
+		t.Assert(m["Plain"], map[string]any{"a": 1})
+		t.Assert(m["Named"], map[string]any{"n_b": 2})
 	})
 }

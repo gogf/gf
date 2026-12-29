@@ -8,10 +8,10 @@ package gcron
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"time"
 
-	"github.com/gogf/gf/v2/container/garray"
 	"github.com/gogf/gf/v2/container/gmap"
 	"github.com/gogf/gf/v2/container/gtype"
 	"github.com/gogf/gf/v2/os/glog"
@@ -20,10 +20,10 @@ import (
 
 // Cron stores all the cron job entries.
 type Cron struct {
-	idGen       *gtype.Int64    // Used for unique name generation.
-	status      *gtype.Int      // Timed task status(0: Not Start; 1: Running; 2: Stopped; -1: Closed)
-	entries     *gmap.StrAnyMap // All timed task entries.
-	logger      glog.ILogger    // Logger, it is nil in default.
+	idGen       *gtype.Int64                // Used for unique name generation.
+	status      *gtype.Int                  // Timed task status(0: Not Start; 1: Running; 2: Stopped; -1: Closed)
+	entries     *gmap.KVMap[string, *Entry] // All timed task entries.
+	logger      glog.ILogger                // Logger, it is nil in default.
 	loggerMu    sync.RWMutex
 	jobWaiter   sync.WaitGroup // Graceful shutdown when cron jobs are stopped.
 	running     bool
@@ -35,7 +35,7 @@ func New() *Cron {
 	return &Cron{
 		idGen:   gtype.NewInt64(),
 		status:  gtype.NewInt(StatusRunning),
-		entries: gmap.NewStrAnyMap(true),
+		entries: gmap.NewKVMap[string, *Entry](true),
 		running: true,
 	}
 }
@@ -163,10 +163,7 @@ func (c *Cron) DelayAddTimes(ctx context.Context, delay time.Duration, pattern s
 // Search returns a scheduled task with the specified `name`.
 // It returns nil if not found.
 func (c *Cron) Search(name string) *Entry {
-	if v := c.entries.Get(name); v != nil {
-		return v.(*Entry)
-	}
-	return nil
+	return c.entries.Get(name)
 }
 
 // Start starts running the specified timed task named `name`.
@@ -226,8 +223,8 @@ func (c *Cron) StopGracefullyNonBlocking() context.Context {
 
 // Remove deletes scheduled task which named `name`.
 func (c *Cron) Remove(name string) {
-	if v := c.entries.Get(name); v != nil {
-		v.(*Entry).Close()
+	if entry := c.entries.Get(name); entry != nil {
+		entry.Close()
 	}
 }
 
@@ -246,24 +243,17 @@ func (c *Cron) Size() int {
 
 // Entries return all timed tasks as slice(order by registered time asc).
 func (c *Cron) Entries() []*Entry {
-	array := garray.NewSortedArraySize(c.entries.Size(), func(v1, v2 any) int {
-		entry1 := v1.(*Entry)
-		entry2 := v2.(*Entry)
-		if entry1.RegisterTime.Nanosecond() > entry2.RegisterTime.Nanosecond() {
+	entries := c.entries.Values()
+	slices.SortFunc(entries, func(a, b *Entry) int {
+		nanosecondA := a.RegisterTime.Nanosecond()
+		nanosecondB := b.RegisterTime.Nanosecond()
+		if nanosecondA < nanosecondB {
+			return -1
+		}
+		if nanosecondA > nanosecondB {
 			return 1
 		}
-		return -1
-	}, true)
-	c.entries.RLockFunc(func(m map[string]any) {
-		for _, v := range m {
-			array.Add(v.(*Entry))
-		}
-	})
-	entries := make([]*Entry, array.Len())
-	array.RLockFunc(func(array []any) {
-		for k, v := range array {
-			entries[k] = v.(*Entry)
-		}
+		return 0
 	})
 	return entries
 }

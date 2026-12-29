@@ -7,6 +7,7 @@
 package gutil
 
 import (
+	"maps"
 	"reflect"
 
 	"github.com/gogf/gf/v2/internal/utils"
@@ -47,19 +48,15 @@ func MapMerge(dstMap map[string]any, srcMaps ...map[string]any) {
 		return
 	}
 	for _, m := range srcMaps {
-		for k, v := range m {
-			dstMap[k] = v
-		}
+		maps.Copy(dstMap, m)
 	}
 }
 
 // MapMergeCopy creates and returns a new map which merges all map from `src`.
-func MapMergeCopy(maps ...map[string]any) (copy map[string]any) {
+func MapMergeCopy(srcMaps ...map[string]any) (copy map[string]any) {
 	copy = make(map[string]any)
-	for _, m := range maps {
-		for k, v := range m {
-			copy[k] = v
-		}
+	for _, m := range srcMaps {
+		maps.Copy(copy, m)
 	}
 	return
 }
@@ -104,10 +101,11 @@ func MapToSlice(data any) []any {
 	}
 	switch reflectKind {
 	case reflect.Map:
-		array := make([]any, 0)
-		for _, key := range reflectValue.MapKeys() {
-			array = append(array, key.Interface())
-			array = append(array, reflectValue.MapIndex(key).Interface())
+		array := make([]any, 0, reflectValue.Len()*2)
+		mapIter := reflectValue.MapRange()
+		for mapIter.Next() {
+			array = append(array, mapIter.Key().Interface())
+			array = append(array, mapIter.Value().Interface())
 		}
 		return array
 	}

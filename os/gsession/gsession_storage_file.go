@@ -203,7 +203,7 @@ func (s *StorageFile) GetSession(ctx context.Context, sessionId string, ttl time
 	if err != nil {
 		return nil, err
 	}
-	content := gfile.GetBytes(path)
+	content := s.readSessionBytes(path)
 	// It updates the TTL only if the session file already exists.
 	if len(content) > 8 {
 		timestampMilli := gbinary.DecodeToInt64(content[:8])
@@ -298,11 +298,15 @@ func (s *StorageFile) checkAndClearSessionFile(ctx context.Context, path string)
 	if err != nil {
 		return err
 	}
-	defer file.Close()
 	// Read the session file updated timestamp in milliseconds.
 	readBytesCount, err = file.Read(timestampMilliBytes)
+	// Close before any removal: Windows cannot delete a file that still has an open handle.
+	closeErr := file.Close()
 	if err != nil {
-		return
+		return err
+	}
+	if closeErr != nil {
+		return gerror.Wrapf(closeErr, `close session file "%s" failed`, path)
 	}
 	if readBytesCount != 8 {
 		return gerror.Newf(`invalid read bytes count "%d", expect "8"`, readBytesCount)

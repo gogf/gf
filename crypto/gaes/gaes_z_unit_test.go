@@ -165,3 +165,44 @@ func TestDecryptCFB(t *testing.T) {
 		t.Assert(decrypt, content)
 	})
 }
+
+func TestDecryptCFBUnPaddingBounds(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		t.AssertNil(gaes.ZeroUnPadding([]byte{1, 2, 3}, 5))
+		t.AssertNil(gaes.ZeroUnPadding([]byte{1, 2, 3}, -1))
+
+		_, err := gaes.DecryptCFB([]byte(content_16_cfb), key_16, len(content_16_cfb)+1, iv)
+		t.AssertNE(err, nil)
+
+		_, err = gaes.DecryptCFB([]byte(content_16_cfb), key_16, -1, iv)
+		t.AssertNE(err, nil)
+	})
+}
+
+func TestPaddingDoesNotMutateSource(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		// PKCS7Padding
+		backing := make([]byte, 2, 16)
+		backing[0], backing[1] = 'a', 'b'
+		full := backing[:cap(backing)]
+		full[2] = 'X'
+		src := full[:2]
+
+		padded := gaes.PKCS7Padding(src, 16)
+		t.Assert(full[2], byte('X'))
+		t.Assert(len(padded), 16)
+		t.Assert(padded[:2], []byte("ab"))
+
+		// ZeroPadding
+		backing = make([]byte, 2, 16)
+		backing[0], backing[1] = 'a', 'b'
+		full = backing[:cap(backing)]
+		full[2] = 'X'
+		src = full[:2]
+
+		zeroPadded, padding := gaes.ZeroPadding(src, 16)
+		t.Assert(full[2], byte('X'))
+		t.Assert(len(zeroPadded), 16)
+		t.Assert(padding, 14)
+	})
+}

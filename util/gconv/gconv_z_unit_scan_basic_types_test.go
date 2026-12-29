@@ -328,4 +328,19 @@ func TestScanPointerElementSliceWithNil(t *testing.T) {
 		t.AssertNE(dst[1], nil)
 		t.Assert(*dst[1], "b")
 	})
+	// Call Converter.Structs directly because gconv.Structs delegates to Scan.
+	// NULL clears its slot while the other pointer is reused.
+	gtest.C(t, func(t *gtest.T) {
+		var (
+			first  = "old"
+			second = "other"
+			dst    = []*string{&first, &second}
+		)
+		t.AssertNil(gconv.NewConverter().Structs([]any{nil, "new"}, &dst))
+		t.Assert(len(dst), 2)
+		t.AssertNil(dst[0])
+		t.Assert(first, "old")
+		t.Assert(dst[1] == &second, true)
+		t.Assert(second, "new")
+	})
 }

@@ -82,7 +82,7 @@ func SliceToMap(slice any) map[string]any {
 		if length%2 != 0 {
 			return nil
 		}
-		data := make(map[string]any)
+		data := make(map[string]any, length/2)
 		for i := 0; i < reflectValue.Len(); i += 2 {
 			data[gconv.String(reflectValue.Index(i).Interface())] = reflectValue.Index(i + 1).Interface()
 		}
@@ -105,14 +105,16 @@ func SliceToMapWithColumnAsKey(slice any, key any) map[any]any {
 		reflectValue = reflectValue.Elem()
 		reflectKind = reflectValue.Kind()
 	}
-	data := make(map[any]any)
 	switch reflectKind {
 	case reflect.Slice, reflect.Array:
-		for i := 0; i < reflectValue.Len(); i++ {
+		length := reflectValue.Len()
+		data := make(map[any]any, length)
+		for i := 0; i < length; i++ {
 			if k, ok := ItemValue(reflectValue.Index(i), key); ok {
 				data[k] = reflectValue.Index(i).Interface()
 			}
 		}
+		return data
 	}
-	return data
+	return make(map[any]any)
 }

@@ -4,8 +4,9 @@
 // If a copy of the MIT was not distributed with this file,
 // You can obtain one at https://github.com/gogf/gf.
 
-// This file tests the fields that FieldsEx and FieldsExPrefix select from the tables of a join
-// statement with table prefix, qualified table names and folded identifiers.
+// This file tests the fields that FieldsEx and FieldsExPrefix select from a single table or the
+// tables of a join statement, with table prefix, aliases, qualified table names and folded
+// identifiers.
 
 package gdb
 
@@ -121,6 +122,31 @@ func Test_Model_FieldsEx_Join_AliasInTable(t *testing.T) {
 			InnerJoin("b AS l x", "l.id=a.id").
 			FieldsEx("lang").
 			getFieldsFiltered()
+		t.Error("expected panic")
+	})
+}
+
+// Test_Model_FieldsEx_SingleTableAlias asserts that FieldsEx accepts a single table with an
+// alias, and that a multi-table expression still panics.
+func Test_Model_FieldsEx_SingleTableAlias(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		db := newDialectFakeDB("id", "lang")
+		fields := db.Model("a x").FieldsEx("lang").getFieldsFiltered()
+		t.Assert(fields, `"id"`)
+		t.Assert(db.lookups[len(db.lookups)-1], "#a")
+	})
+	gtest.C(t, func(t *gtest.T) {
+		db := newDialectFakeDB("id", "lang")
+		fields := db.Model("a", "x").FieldsEx("lang").getFieldsFiltered()
+		t.Assert(fields, `"id"`)
+		t.Assert(db.lookups[len(db.lookups)-1], "#a")
+	})
+	gtest.C(t, func(t *gtest.T) {
+		db := newDialectFakeDB("id", "lang")
+		defer func() {
+			t.Assert(recover(), "function FieldsEx supports only single table operations")
+		}()
+		db.Model("a, b").FieldsEx("lang").getFieldsFiltered()
 		t.Error("expected panic")
 	})
 }

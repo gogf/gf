@@ -121,16 +121,16 @@ func (c *AdapterMemory) SetMap(ctx context.Context, data map[any]any, duration t
 // It does not expire if `duration` == 0.
 // It deletes the `key` if `duration` < 0 or given `value` is nil.
 func (c *AdapterMemory) SetIfNotExist(ctx context.Context, key any, value any, duration time.Duration) (bool, error) {
-	defer c.handleLruKey(ctx, key)
 	isContained, err := c.Contains(ctx, key)
 	if err != nil {
 		return false, err
 	}
 	if !isContained {
-		if _, err = c.doSetWithLockCheck(ctx, key, value, duration); err != nil {
+		_, stored, err := c.doSetWithLockCheck(ctx, key, value, duration)
+		if err != nil {
 			return false, err
 		}
-		return true, nil
+		return stored, nil
 	}
 	return false, nil
 }
@@ -144,7 +144,6 @@ func (c *AdapterMemory) SetIfNotExist(ctx context.Context, key any, value any, d
 // It does not expire if `duration` == 0.
 // It deletes the `key` if `duration` < 0 or given `value` is nil.
 func (c *AdapterMemory) SetIfNotExistFunc(ctx context.Context, key any, f Func, duration time.Duration) (bool, error) {
-	defer c.handleLruKey(ctx, key)
 	isContained, err := c.Contains(ctx, key)
 	if err != nil {
 		return false, err
@@ -154,10 +153,11 @@ func (c *AdapterMemory) SetIfNotExistFunc(ctx context.Context, key any, f Func, 
 		if err != nil {
 			return false, err
 		}
-		if _, err = c.doSetWithLockCheck(ctx, key, value, duration); err != nil {
+		_, stored, err := c.doSetWithLockCheck(ctx, key, value, duration)
+		if err != nil {
 			return false, err
 		}
-		return true, nil
+		return stored, nil
 	}
 	return false, nil
 }
@@ -169,18 +169,20 @@ func (c *AdapterMemory) SetIfNotExistFunc(ctx context.Context, key any, f Func, 
 // It deletes the `key` if `duration` < 0 or given `value` is nil.
 //
 // Note that it differs from function `SetIfNotExistFunc` is that the function `f` is executed within
-// writing mutex lock for concurrent safety purpose.
+// a mutex lock of `key` for concurrent safety purpose. The lock is held for `key` only, so `f` can use
+// other keys of the same cache, but it must not set `key` itself with a function value, for example with a
+// FuncLock function.
 func (c *AdapterMemory) SetIfNotExistFuncLock(ctx context.Context, key any, f Func, duration time.Duration) (bool, error) {
-	defer c.handleLruKey(ctx, key)
 	isContained, err := c.Contains(ctx, key)
 	if err != nil {
 		return false, err
 	}
 	if !isContained {
-		if _, err = c.doSetWithLockCheck(ctx, key, f, duration); err != nil {
+		_, stored, err := c.doSetWithLockCheck(ctx, key, f, duration)
+		if err != nil {
 			return false, err
 		}
-		return true, nil
+		return stored, nil
 	}
 	return false, nil
 }
@@ -205,13 +207,13 @@ func (c *AdapterMemory) Get(ctx context.Context, key any) (*gvar.Var, error) {
 // It deletes the `key` if `duration` < 0 or given `value` is nil, but it does nothing
 // if `value` is a function and the function result is nil.
 func (c *AdapterMemory) GetOrSet(ctx context.Context, key any, value any, duration time.Duration) (*gvar.Var, error) {
-	defer c.handleLruKey(ctx, key)
 	v, err := c.Get(ctx, key)
 	if err != nil {
 		return nil, err
 	}
 	if v == nil {
-		return c.doSetWithLockCheck(ctx, key, value, duration)
+		v, _, err = c.doSetWithLockCheck(ctx, key, value, duration)
+		return v, err
 	}
 	return v, nil
 }
@@ -224,7 +226,6 @@ func (c *AdapterMemory) GetOrSet(ctx context.Context, key any, value any, durati
 // It deletes the `key` if `duration` < 0 or given `value` is nil, but it does nothing
 // if `value` is a function and the function result is nil.
 func (c *AdapterMemory) GetOrSetFunc(ctx context.Context, key any, f Func, duration time.Duration) (*gvar.Var, error) {
-	defer c.handleLruKey(ctx, key)
 	v, err := c.Get(ctx, key)
 	if err != nil {
 		return nil, err
@@ -237,7 +238,8 @@ func (c *AdapterMemory) GetOrSetFunc(ctx context.Context, key any, f Func, durat
 		if value == nil {
 			return nil, nil
 		}
-		return c.doSetWithLockCheck(ctx, key, value, duration)
+		v, _, err = c.doSetWithLockCheck(ctx, key, value, duration)
+		return v, err
 	}
 	return v, nil
 }
@@ -251,15 +253,17 @@ func (c *AdapterMemory) GetOrSetFunc(ctx context.Context, key any, f Func, durat
 // if `value` is a function and the function result is nil.
 //
 // Note that it differs from function `GetOrSetFunc` is that the function `f` is executed within
-// writing mutex lock for concurrent safety purpose.
+// a mutex lock of `key` for concurrent safety purpose. The lock is held for `key` only, so `f` can use
+// other keys of the same cache, but it must not set `key` itself with a function value, for example with a
+// FuncLock function.
 func (c *AdapterMemory) GetOrSetFuncLock(ctx context.Context, key any, f Func, duration time.Duration) (*gvar.Var, error) {
-	defer c.handleLruKey(ctx, key)
 	v, err := c.Get(ctx, key)
 	if err != nil {
 		return nil, err
 	}
 	if v == nil {
-		return c.doSetWithLockCheck(ctx, key, f, duration)
+		v, _, err = c.doSetWithLockCheck(ctx, key, f, duration)
+		return v, err
 	}
 	return v, nil
 }
@@ -376,7 +380,8 @@ func (c *AdapterMemory) Close(ctx context.Context) error {
 }
 
 // doSetWithLockCheck sets cache with `key`-`value` pair if `key` does not exist in the
-// cache, which is expired after `duration`.
+// cache, which is expired after `duration`. It returns the value of `key` in the cache
+// and whether this call stored it.
 //
 // It does not expire if `duration` == 0.
 // The parameter `value` can be type of <func() any>, but it does nothing if the
@@ -384,11 +389,21 @@ func (c *AdapterMemory) Close(ctx context.Context) error {
 //
 // It doubly checks the `key` whether exists in the cache using mutex writing lock
 // before setting it to the cache.
-func (c *AdapterMemory) doSetWithLockCheck(ctx context.Context, key any, value any, duration time.Duration) (result *gvar.Var, err error) {
-	expireTimestamp := c.getInternalExpire(duration)
-	v, err := c.data.SetWithLock(ctx, key, value, expireTimestamp)
-	c.eventList.PushBack(&adapterMemoryEvent{k: key, e: expireTimestamp})
-	return gvar.New(v), err
+func (c *AdapterMemory) doSetWithLockCheck(ctx context.Context, key any, value any, duration time.Duration) (result *gvar.Var, stored bool, err error) {
+	// The expiration is calculated when the item is written, so that the time a value
+	// function runs, or waits for the lock of `key`, does not shorten it.
+	var expireTimestamp int64
+	v, stored, exists, err := c.data.SetWithLock(ctx, key, value, func() int64 {
+		expireTimestamp = c.getInternalExpire(duration)
+		return expireTimestamp
+	})
+	if stored {
+		c.eventList.PushBack(&adapterMemoryEvent{k: key, e: expireTimestamp})
+	}
+	if exists {
+		c.handleLruKey(ctx, key)
+	}
+	return gvar.New(v), stored, err
 }
 
 // getInternalExpire converts and returns the expiration time with given expired duration in milliseconds.
@@ -452,12 +467,11 @@ func (c *AdapterMemory) syncEventAndClearExpired(ctx context.Context) {
 		expireTime = currentEk - i*1000
 		if expireSet = c.expireSets.Get(expireTime); expireSet != nil {
 			// Iterating the set to delete all keys in it.
-			expireSet.Iterator(func(key any) bool {
+			for key := range expireSet.Iterator {
 				c.deleteExpiredKey(key)
 				// remove auto expired key for lru.
 				c.lru.Remove(key)
-				return true
-			})
+			}
 			// Deleting the set after all of its keys are deleted.
 			c.expireSets.Delete(expireTime)
 		}

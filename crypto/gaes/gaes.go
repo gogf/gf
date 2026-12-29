@@ -12,6 +12,7 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"fmt"
+	"slices"
 
 	"github.com/gogf/gf/v2/errors/gcode"
 	"github.com/gogf/gf/v2/errors/gerror"
@@ -114,7 +115,7 @@ func PKCS5UnPadding(src []byte, blockSize ...int) ([]byte, error) {
 func PKCS7Padding(src []byte, blockSize int) []byte {
 	padding := blockSize - len(src)%blockSize
 	padtext := bytes.Repeat([]byte{byte(padding)}, padding)
-	return append(src, padtext...)
+	return slices.Concat(src, padtext)
 }
 
 // PKCS7UnPadding removes PKCS#7 padding from the source byte slice based on the given block size.
@@ -187,6 +188,9 @@ func DecryptCFB(cipherText []byte, key []byte, unPadding int, iv ...[]byte) ([]b
 	stream := cipher.NewCFBDecrypter(block, ivValue)
 	plainText := make([]byte, len(cipherText))
 	stream.XORKeyStream(plainText, cipherText)
+	if unPadding < 0 || unPadding > len(plainText) {
+		return nil, gerror.NewCodef(gcode.CodeInvalidParameter, "invalid unPadding: %d", unPadding)
+	}
 	plainText = ZeroUnPadding(plainText, unPadding)
 	return plainText, nil
 }
@@ -194,10 +198,13 @@ func DecryptCFB(cipherText []byte, key []byte, unPadding int, iv ...[]byte) ([]b
 func ZeroPadding(cipherText []byte, blockSize int) ([]byte, int) {
 	padding := blockSize - len(cipherText)%blockSize
 	padText := bytes.Repeat([]byte{byte(0)}, padding)
-	return append(cipherText, padText...), padding
+	return slices.Concat(cipherText, padText), padding
 }
 
 func ZeroUnPadding(plaintext []byte, unPadding int) []byte {
 	length := len(plaintext)
+	if unPadding < 0 || unPadding > length {
+		return nil
+	}
 	return plaintext[:(length - unPadding)]
 }

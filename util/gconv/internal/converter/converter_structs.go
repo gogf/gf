@@ -71,7 +71,7 @@ func (c *Converter) Structs(params any, pointer any, option ...StructsOption) (e
 	switch paramsKind {
 	case reflect.Slice, reflect.Array:
 		paramsList = make([]any, paramsRv.Len())
-		for i := 0; i < paramsRv.Len(); i++ {
+		for i := range paramsRv.Len() {
 			paramsList[i] = paramsRv.Index(i).Interface()
 		}
 	default:
@@ -85,7 +85,7 @@ func (c *Converter) Structs(params any, pointer any, option ...StructsOption) (e
 			return err
 		}
 		paramsList = make([]any, len(paramsMaps))
-		for i := 0; i < len(paramsMaps); i++ {
+		for i := range len(paramsMaps) {
 			paramsList[i] = paramsMaps[i]
 		}
 	}
@@ -106,7 +106,7 @@ func (c *Converter) Structs(params any, pointer any, option ...StructsOption) (e
 		// scanning a NULL column into []*T keeps nil pointers instead of pointers to the
 		// zero value. This matches scanning the same NULL into a single *T target.
 		isBasicElem := reflection.IsBasicKind(itemType.Elem().Kind())
-		for i := 0; i < len(paramsList); i++ {
+		for i := range len(paramsList) {
 			if isBasicElem && paramsList[i] == nil {
 				// reflect.MakeSlice already left this element as a nil pointer.
 				continue
@@ -126,7 +126,7 @@ func (c *Converter) Structs(params any, pointer any, option ...StructsOption) (e
 		}
 	} else {
 		// Struct element.
-		for i := 0; i < len(paramsList); i++ {
+		for i := range len(paramsList) {
 			var tempReflectValue reflect.Value
 			if i < pointerRvLength {
 				tempReflectValue = pointerRvElem.Index(i)

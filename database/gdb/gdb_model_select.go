@@ -1079,7 +1079,10 @@ func (m *Model) doGetAllBySql(
 			},
 			handler: m.hookHandler.Select,
 		},
-		Model:      m,
+		Model: m,
+		// Table keeps the logical table expression without the partition clause, which is
+		// part of the statement in Sql: hooks also use Table for metadata lookups, which
+		// resolve the table name and cannot take a clause.
 		Table:      m.tables,
 		Schema:     m.schema,
 		Sql:        sql,
@@ -1097,6 +1100,7 @@ func (m *Model) doGetAllBySql(
 func (m *Model) getFormattedSqlAndArgs(
 	ctx context.Context, selectType SelectType, limit1 bool,
 ) (sqlWithHolder string, holderArgs []any) {
+	tableExpression := m.getPartitionedTableExpression()
 	switch selectType {
 	case SelectTypeCount:
 		queryFields := "COUNT(1)"
@@ -1115,7 +1119,7 @@ func (m *Model) getFormattedSqlAndArgs(
 			return sqlWithHolder, conditionArgs
 		}
 		conditionWhere, conditionExtra, conditionArgs := m.formatCondition(ctx, false, true)
-		sqlWithHolder = fmt.Sprintf("SELECT %s FROM %s%s", queryFields, m.tables, conditionWhere+conditionExtra)
+		sqlWithHolder = fmt.Sprintf("SELECT %s FROM %s%s", queryFields, tableExpression, conditionWhere+conditionExtra)
 		if len(m.groupBy) > 0 {
 			sqlWithHolder = fmt.Sprintf("SELECT COUNT(1) FROM (%s) count_alias", sqlWithHolder)
 		}
@@ -1136,10 +1140,34 @@ func (m *Model) getFormattedSqlAndArgs(
 		// DISTINCT t.user_id uid
 		sqlWithHolder = fmt.Sprintf(
 			"SELECT %s%s FROM %s%s",
-			m.distinct, m.getFieldsFiltered(), m.tables, conditionWhere+conditionExtra,
+			m.distinct, m.getFieldsFiltered(), tableExpression, conditionWhere+conditionExtra,
 		)
 		return sqlWithHolder, conditionArgs
 	}
+}
+
+// getPartitionedTableExpression returns the table expression of the model with the
+// partition clause of its driver inserted after the first table name, keeping a
+// following alias or JOIN valid: "`user` PARTITION (p0) AS u LEFT JOIN ...".
+// It returns the table expression unchanged if no partition is set, or if the driver
+// has no syntax for selecting partitions.
+func (m *Model) getPartitionedTableExpression() string {
+	if len(m.partition) == 0 || m.tables == "" {
+		return m.tables
+	}
+	clause := m.db.FormatPartitionClause(m.partition)
+	if clause == "" {
+		return m.tables
+	}
+	// The clause goes right after the first table name, before its alias or a JOIN.
+	var index = len(m.tables)
+	if i := gstr.Pos(m.tables, " "); i != -1 && i < index {
+		index = i
+	}
+	if i := gstr.Pos(m.tables, ","); i != -1 && i < index {
+		index = i
+	}
+	return m.tables[:index] + " " + clause + m.tables[index:]
 }
 
 func (m *Model) getHolderAndArgsAsSubModel(ctx context.Context) (holder string, args []any) {
@@ -1208,11 +1236,8 @@ func (m *Model) getFieldsFiltered() string {
 		// Filter fields of all joined tables with fieldEx.
 		fieldsArray = m.getJoinedTableFields(fieldsExSet)
 	} else {
-		// A single table with an alias, like "user u" or "user AS u", is still a single
-		// table operation: its fields are looked up by the table name without the alias.
-		// Only a table expression that is not a single identifier after removing the
-		// alias, like "user,user_detail" or "user JOIN user_detail", is rejected.
-		if tableName := m.db.GetCore().tableNameForFields(m.tables); !isSqlIdentifier(tableName, true) {
+		// A quoted table name with a space cannot be looked up by TableFields.
+		if ref := m.parseTableRef(m.tables); ref.table == "" || gstr.Contains(ref.table, " ") {
 			panic("function FieldsEx supports only single table operations")
 		}
 		// Filter table fields with fieldEx.
@@ -1285,26 +1310,25 @@ func (m *Model) getJoinedTableFieldsEx(ref tableRef, isMain bool, fieldsExSet *g
 		excluded  = gset.NewStrSet()
 		refPrefix = m.unquoteIdentifier(ref.prefix)
 	)
-	fieldsExSet.Iterator(func(v string) bool {
+	for v := range fieldsExSet.Iterator {
 		var (
 			pos   = gstr.PosR(v, ".")
 			field = m.unquoteIdentifier(v[pos+1:])
 		)
 		if pos < 0 {
 			if !isMain {
-				return true
+				continue
 			}
 		} else {
 			prefix := v[:pos]
 			// Table name without alias may be given without table prefix.
 			if m.unquoteIdentifier(prefix) != refPrefix &&
 				(ref.alias || m.unquoteIdentifier(m.db.GetCore().QuotePrefixTableName(prefix)) != refPrefix) {
-				return true
+				continue
 			}
 		}
 		excluded.Add(field, m.db.FoldIdentifier(field))
-		return true
-	})
+	}
 	return excluded
 }
 
