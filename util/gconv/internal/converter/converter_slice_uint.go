@@ -167,7 +167,7 @@ func (c *Converter) SliceUint(anyInput any, option ...SliceOption) ([]uint, erro
 			length = originValueAndKind.OriginValue.Len()
 			slice  = make([]uint, length)
 		)
-		for i := 0; i < length; i++ {
+		for i := range length {
 			ui, err = c.Uint(originValueAndKind.OriginValue.Index(i).Interface())
 			if err != nil && !sliceOption.ContinueOnError {
 				return nil, err
@@ -338,7 +338,7 @@ func (c *Converter) SliceUint32(anyInput any, option ...SliceOption) ([]uint32, 
 			length = originValueAndKind.OriginValue.Len()
 			slice  = make([]uint32, length)
 		)
-		for i := 0; i < length; i++ {
+		for i := range length {
 			ui, err = c.Uint32(originValueAndKind.OriginValue.Index(i).Interface())
 			if err != nil && !sliceOption.ContinueOnError {
 				return nil, err
@@ -508,7 +508,7 @@ func (c *Converter) SliceUint64(anyInput any, option ...SliceOption) ([]uint64, 
 			length = originValueAndKind.OriginValue.Len()
 			slice  = make([]uint64, length)
 		)
-		for i := 0; i < length; i++ {
+		for i := range length {
 			ui, err = c.Uint64(originValueAndKind.OriginValue.Index(i).Interface())
 			if err != nil && !sliceOption.ContinueOnError {
 				return nil, err

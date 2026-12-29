@@ -16,7 +16,7 @@ import (
 // New creates and returns a Timer.
 func New(options ...TimerOptions) *Timer {
 	t := &Timer{
-		queue:  newPriorityQueue(),
+		queue:  newPriorityQueue[*Entry](),
 		status: gtype.NewInt(StatusRunning),
 		ticks:  gtype.NewInt64(),
 	}

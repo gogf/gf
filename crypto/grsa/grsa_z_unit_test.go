@@ -1056,3 +1056,13 @@ func TestEncryptOAEPWithHashCustomHash(t *testing.T) {
 		t.Assert(string(decryptedText), string(plainText))
 	})
 }
+
+func TestEncryptOAEPWithNilHash(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		_, publicKey, err := grsa.GenerateDefaultKeyPair()
+		t.AssertNil(err)
+
+		_, err = grsa.EncryptOAEPWithHash([]byte("test"), publicKey, nil, nil)
+		t.AssertNE(err, nil)
+	})
+}

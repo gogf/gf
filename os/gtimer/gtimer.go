@@ -33,10 +33,10 @@ import (
 // Timer is the timer manager, which uses ticks to calculate the timing interval.
 type Timer struct {
 	mu      sync.RWMutex
-	queue   *priorityQueue // queue is a priority queue based on heap structure.
-	status  *gtype.Int     // status is the current timer status.
-	ticks   *gtype.Int64   // ticks is the proceeded interval number by the timer.
-	options TimerOptions   // timer options is used for timer configuration.
+	queue   *priorityQueue[*Entry] // queue is a priority queue based on heap structure.
+	status  *gtype.Int             // status is the current timer status.
+	ticks   *gtype.Int64           // ticks is the proceeded interval number by the timer.
+	options TimerOptions           // timer options is used for timer configuration.
 }
 
 // TimerOptions is the configuration object for Timer.

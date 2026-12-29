@@ -107,9 +107,12 @@ func newRequest(s *Server, r *http.Request, w http.ResponseWriter) *Request {
 		var (
 			address = request.RemoteAddr
 			header  = fmt.Sprintf("%v", request.Header)
+			id      = guid.S([]byte(address), []byte(header))
 		)
-		intlog.Print(r.Context(), address, header)
-		return guid.S([]byte(address), []byte(header))
+		// Only the derived id is logged: request headers may contain credentials
+		// such as Authorization or Cookie and must not be written to logs.
+		intlog.Print(r.Context(), address, id)
+		return id
 	})
 	if err != nil {
 		panic(err)

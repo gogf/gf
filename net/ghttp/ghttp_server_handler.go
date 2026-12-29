@@ -33,6 +33,11 @@ import (
 //
 // This function also makes serve implementing the interface of http.Handler.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// Drop X-Url-Path before routing. Older servers treated this client header as
+	// the route, so a caller could run a different handler while URL.Path stayed
+	// unchanged. Application re-dispatch uses RequestWithServePath.
+	r.Header.Del(HeaderXUrlPath)
+
 	// Max body size limit.
 	if s.config.ClientMaxBodySize > 0 {
 		r.Body = http.MaxBytesReader(w, r.Body, s.config.ClientMaxBodySize)
