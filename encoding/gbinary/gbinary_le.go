@@ -193,6 +193,10 @@ func LeEncodeFloat64(f float64) []byte {
 	return b
 }
 
+// LeDecodeToInt decodes `b` as a signed integer in little-endian byte order. It reverses LeEncodeInt.
+//
+// A value of 1, 2, 4 or 8 bytes with its highest bit set is negative, e.g. the byte 0xff decodes to -1.
+// Use LeDecodeToUint for unsigned values, it decodes the same byte to 255.
 func LeDecodeToInt(b []byte) int {
 	if len(b) < 2 {
 		return int(LeDecodeToInt8(b))

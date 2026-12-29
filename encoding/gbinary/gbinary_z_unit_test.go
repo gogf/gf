@@ -208,3 +208,36 @@ func Test_EncodeAndDecodeInt(t *testing.T) {
 		}
 	})
 }
+
+func Test_DecodeToInt_RawBytes(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		cases := []struct {
+			le     []byte
+			signed int
+			raw    uint
+		}{
+			{[]byte{0x7f}, 127, 127},
+			{[]byte{0x80}, -128, 128},
+			{[]byte{0xff}, -1, 255},
+			{[]byte{0xff, 0x7f}, 32767, 32767},
+			{[]byte{0x18, 0xfc}, -1000, 64536},
+			{[]byte{0xff, 0xff}, -1, 65535},
+			{[]byte{0x60, 0x79, 0xfe, 0xff}, -100000, 4294867296},
+			{[]byte{0xff, 0xff, 0xff, 0xff}, -1, math.MaxUint32},
+			{[]byte{0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff}, -1, math.MaxUint},
+		}
+		for _, tc := range cases {
+			t.Assert(gbinary.DecodeToInt(tc.le), tc.signed)
+			t.Assert(gbinary.DecodeToUint(tc.le), tc.raw)
+			t.Assert(gbinary.LeDecodeToInt(tc.le), tc.signed)
+			t.Assert(gbinary.LeDecodeToUint(tc.le), tc.raw)
+
+			be := make([]byte, len(tc.le))
+			for i, b := range tc.le {
+				be[len(be)-1-i] = b
+			}
+			t.Assert(gbinary.BeDecodeToInt(be), tc.signed)
+			t.Assert(gbinary.BeDecodeToUint(be), tc.raw)
+		}
+	})
+}
