@@ -13,6 +13,7 @@ import (
 
 	"github.com/gogf/gf/v2/container/gvar"
 	"github.com/gogf/gf/v2/internal/intlog"
+	"github.com/gogf/gf/v2/internal/json"
 )
 
 // CacheOption is options for model cache control in query.
@@ -33,8 +34,7 @@ type CacheOption struct {
 	Force bool
 }
 
-// cacheBinaryValueKey is the key of the marker shape that wraps a `[]byte` value for
-// serialization, for example `{"__gfBytes":"AAAA"}`.
+// cacheBinaryValueKey marks a base64-encoded []byte wrapper, e.g. {"__gfBytes":"AAAA"}.
 const cacheBinaryValueKey = "__gfBytes"
 
 // selectCacheItem is the cache item for SELECT statement result.
@@ -43,8 +43,30 @@ type selectCacheItem struct {
 	FirstResultColumn string // The first column name of result, for Value/Count functions.
 }
 
-// encodeBinaryValues wraps the `[]byte` values of result into the marker shape, and returns
-// a copy so that the result returned to the caller is not polluted.
+// MarshalJSON wraps []byte values with the binary marker for JSON-based cache adapters.
+// The memory adapter stores the item directly and never calls this method.
+func (item selectCacheItem) MarshalJSON() ([]byte, error) {
+	// The alias avoids recursive marshaling.
+	type selectCacheItemAlias selectCacheItem
+	encodedItem := selectCacheItemAlias(item)
+	encodedItem.Result = encodeBinaryValues(item.Result)
+	return json.Marshal(&encodedItem)
+}
+
+// UnmarshalJSON restores binary markers to []byte; UnmarshalUseNumber keeps json.Number
+// for numbers. It decodes into a fresh object, so shared cached maps are never mutated.
+func (item *selectCacheItem) UnmarshalJSON(data []byte) error {
+	type selectCacheItemAlias selectCacheItem
+	var decodedItem selectCacheItemAlias
+	if err := json.UnmarshalUseNumber(data, &decodedItem); err != nil {
+		return err
+	}
+	restoreBinaryValues(context.Background(), decodedItem.Result)
+	*item = selectCacheItem(decodedItem)
+	return nil
+}
+
+// encodeBinaryValues returns a copy with []byte values wrapped as JSON markers.
 func encodeBinaryValues(result Result) Result {
 	var hasBinary bool
 	for _, row := range result {
@@ -78,10 +100,9 @@ func encodeBinaryValues(result Result) Result {
 	return encoded
 }
 
-// restoreBinaryValues unwraps the marker shape back to `[]byte` values, so that the result
-// read from cache is the same as the one read from database. Other values keep as they are.
-func (item *selectCacheItem) restoreBinaryValues(ctx context.Context) {
-	for _, row := range item.Result {
+// restoreBinaryValues restores binary markers in result to []byte in place.
+func restoreBinaryValues(ctx context.Context, result Result) {
+	for _, row := range result {
 		for columnName, value := range row {
 			marker, ok := value.Val().(map[string]any)
 			if !ok || len(marker) != 1 {
@@ -164,11 +185,6 @@ func (m *Model) getSelectResultFromCache(ctx context.Context, sql string, args .
 		if err = v.Scan(&cacheItem); err != nil {
 			return nil, err
 		}
-		if cacheItem == nil {
-			intlog.Printf(ctx, `invalid select cache value of key "%s", fall back to database`, cacheKey)
-			return nil, nil
-		}
-		cacheItem.restoreBinaryValues(ctx)
 		return cacheItem.Result, nil
 	}
 	return
@@ -217,7 +233,7 @@ func (m *Model) saveSelectResultToCache(
 	var (
 		core      = m.db.GetCore()
 		cacheItem = &selectCacheItem{
-			Result: encodeBinaryValues(result),
+			Result: result,
 		}
 	)
 	if internalData := core.getInternalColumnFromCtx(ctx); internalData != nil {

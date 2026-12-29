@@ -8,11 +8,15 @@ package gdb
 
 import (
 	"context"
+	stdjson "encoding/json"
+	"fmt"
 	"reflect"
+	"sync"
 	"testing"
 
 	"github.com/gogf/gf/v2/container/gvar"
 	"github.com/gogf/gf/v2/internal/json"
+	"github.com/gogf/gf/v2/os/gcache"
 	"github.com/gogf/gf/v2/test/gtest"
 )
 
@@ -219,19 +223,40 @@ func Test_Issue4401(t *testing.T) {
 	})
 }
 
-// Test_SelectCacheItem_BinaryColumns verifies that the binary column values read from cache
-// are the same as the ones read from database, for the cache adapters that serialize the
-// result, for example the redis adapter.
-// See https://github.com/gogf/gf/issues/2790
+// memoryCacheDB is a minimal DB serving only the SELECT cache-hit path in tests.
+type memoryCacheDB struct {
+	DB
+	core   *Core
+	cache  *gcache.Cache
+	group  string
+	schema string
+}
+
+// GetCache returns the test cache.
+func (d *memoryCacheDB) GetCache() *gcache.Cache { return d.cache }
+
+// GetCore returns the test core.
+func (d *memoryCacheDB) GetCore() *Core { return d.core }
+
+// GetGroup returns the test group.
+func (d *memoryCacheDB) GetGroup() string { return d.group }
+
+// GetSchema returns the test schema.
+func (d *memoryCacheDB) GetSchema() string { return d.schema }
+
+// GetChars returns empty identifier quotes.
+func (d *memoryCacheDB) GetChars() (charLeft string, charRight string) { return "", "" }
+
+// Test_SelectCacheItem_BinaryColumns covers binary cache serialization and concurrent
+// memory-adapter hits. See https://github.com/gogf/gf/issues/2790
 func Test_SelectCacheItem_BinaryColumns(t *testing.T) {
-	// cacheBinaryColumn is the destination struct of the cached result.
 	type cacheBinaryColumn struct {
 		Id   int
 		Test []byte
 		Name string
 	}
 	var (
-		// The `name` value of the first row is valid base64 on purpose.
+		// The first-row name is deliberately valid base64.
 		resultFromDatabase = Result{
 			{"id": gvar.New(1), "test": gvar.New([]byte{0, 0, 0}), "name": gvar.New("AAAA")},
 			{"id": gvar.New(2), "test": gvar.New([]byte{17, 17, 17}), "name": gvar.New("smith")},
@@ -276,6 +301,11 @@ func Test_SelectCacheItem_BinaryColumns(t *testing.T) {
 				expected: map[string]any{cacheBinaryValueKey: "not base64!"},
 			},
 			{
+				name:     "marker whose value is not a string keeps as it is",
+				value:    map[string]any{cacheBinaryValueKey: 123},
+				expected: map[string]any{cacheBinaryValueKey: 123},
+			},
+			{
 				name:     "nil value keeps as it is",
 				value:    nil,
 				expected: nil,
@@ -283,39 +313,46 @@ func Test_SelectCacheItem_BinaryColumns(t *testing.T) {
 		}
 	)
 
-	// The result read from cache is the same as the one read from database.
 	gtest.C(t, func(t *gtest.T) {
 		var fromDatabase []cacheBinaryColumn
 		t.AssertNil(resultFromDatabase.Structs(&fromDatabase))
 		t.AssertEQ(fromDatabase, expected)
+	})
 
-		// The binary values are wrapped, and the original result is not polluted.
-		var encodedResult = encodeBinaryValues(resultFromDatabase)
-		t.Assert(reflect.DeepEqual(resultFromDatabase[0]["test"].Val(), []byte{0, 0, 0}), true)
-		t.Assert(reflect.DeepEqual(
-			encodedResult[0]["test"].Val(), map[string]any{cacheBinaryValueKey: "AAAA"},
-		), true)
-		t.Assert(encodedResult[0]["name"].Val(), "AAAA")
-
-		// The cache item serialized by the cache adapter, and read back from cache.
-		encoded, err := json.Marshal(&selectCacheItem{Result: encodedResult})
+	// Exact JSON marker format; the original result is not mutated.
+	gtest.C(t, func(t *gtest.T) {
+		encoded, err := json.Marshal(&selectCacheItem{Result: resultFromDatabase})
 		t.AssertNil(err)
 		t.Assert(string(encoded), `{"Result":[`+
 			`{"id":1,"name":"AAAA","test":{"__gfBytes":"AAAA"}},`+
 			`{"id":2,"name":"smith","test":{"__gfBytes":"ERER"}}`+
 			`],"FirstResultColumn":""}`)
+		t.Assert(reflect.DeepEqual(resultFromDatabase[0]["test"].Val(), []byte{0, 0, 0}), true)
+	})
 
-		// The cache item read back from cache, the same as scanning the cached value.
+	// Scan round-trip, the same as a JSON adapter cache Get.
+	gtest.C(t, func(t *gtest.T) {
+		encoded, err := json.Marshal(&selectCacheItem{Result: resultFromDatabase})
+		t.AssertNil(err)
 		var cached selectCacheItem
 		t.AssertNil(gvar.New(string(encoded)).Scan(&cached))
-		cached.restoreBinaryValues(context.Background())
 		var fromCache []cacheBinaryColumn
 		t.AssertNil(cached.Result.Structs(&fromCache))
 		t.AssertEQ(fromCache, expected)
 	})
 
-	// A cached value that cannot be decoded leaves the cache item nil, which the cache
-	// reading treats as a cache miss instead of an error.
+	// Numeric cells stay json.Number after unmarshal.
+	gtest.C(t, func(t *gtest.T) {
+		encoded, err := json.Marshal(&selectCacheItem{Result: Result{{"id": gvar.New(1)}}})
+		t.AssertNil(err)
+		var cached selectCacheItem
+		t.AssertNil(gvar.New(string(encoded)).Scan(&cached))
+		number, ok := cached.Result[0]["id"].Val().(stdjson.Number)
+		t.Assert(ok, true)
+		t.Assert(number.String(), "1")
+	})
+
+	// A typed-nil cached pointer is a cache miss, not an error.
 	gtest.C(t, func(t *gtest.T) {
 		var (
 			nilItem *selectCacheItem
@@ -323,24 +360,143 @@ func Test_SelectCacheItem_BinaryColumns(t *testing.T) {
 		)
 		t.AssertNil(gvar.New(nilItem).Scan(&item))
 		t.AssertNil(item)
+
+		t.AssertNE((&selectCacheItem{}).UnmarshalJSON([]byte("{invalid")), nil)
 	})
 
-	// The cached format of a result without binary values keeps as before.
+	// A JSON null cached item decodes to an empty result and falls back to the database.
+	t.Run("NullJSONCacheItemFallback", func(t *testing.T) {
+		gtest.C(t, func(t *gtest.T) {
+			var (
+				ctx      = context.Background()
+				cacheObj = gcache.New()
+				core     = &Core{}
+				db       = &memoryCacheDB{
+					core:  core,
+					cache: cacheObj,
+					group: "default",
+				}
+				model = &Model{
+					db:           db,
+					tables:       "issue2790",
+					cacheEnabled: true,
+				}
+				sql = "SELECT * FROM issue2790"
+			)
+			// guessPrimaryTableName reaches the DB through the unexported core field.
+			core.db = db
+			cacheKey := model.makeSelectCacheKey(sql)
+			t.AssertNil(cacheObj.Set(ctx, cacheKey, "null", 0))
+
+			result, err := model.getSelectResultFromCache(ctx, sql)
+			t.AssertNil(err)
+			t.AssertNil(result)
+		})
+	})
+
+	// Results without binary values keep the original format.
 	gtest.C(t, func(t *gtest.T) {
-		var encodedResult = encodeBinaryValues(Result{{"name": gvar.New("john")}})
-		encoded, err := json.Marshal(&selectCacheItem{Result: encodedResult})
+		encoded, err := json.Marshal(&selectCacheItem{Result: Result{{"name": gvar.New("john")}}})
 		t.AssertNil(err)
 		t.Assert(string(encoded), `{"Result":[{"name":"john"}],"FirstResultColumn":""}`)
 	})
 
-	// The binary values restored from cache.
+	// Marker restore edge cases.
 	for _, c := range restoreCases {
 		t.Run("Restore/"+c.name, func(t *testing.T) {
 			gtest.C(t, func(t *gtest.T) {
-				var item = &selectCacheItem{Result: Result{{"test": gvar.New(c.value)}}}
-				item.restoreBinaryValues(context.Background())
-				t.Assert(reflect.DeepEqual(item.Result[0]["test"].Val(), c.expected), true)
+				var result = Result{{"test": gvar.New(c.value)}}
+				restoreBinaryValues(context.Background(), result)
+				t.Assert(reflect.DeepEqual(result[0]["test"].Val(), c.expected), true)
 			})
 		})
 	}
+
+	// Concurrent memory-adapter hits must not mutate the shared cached item.
+	t.Run("DefaultMemoryAdapterConcurrentReads", func(t *testing.T) {
+		var (
+			ctx      = context.Background()
+			cacheObj = gcache.New()
+			core     = &Core{}
+			db       = &memoryCacheDB{
+				core:  core,
+				cache: cacheObj,
+				group: "default",
+			}
+			model = &Model{
+				db:           db,
+				tables:       "issue2790",
+				cacheEnabled: true,
+			}
+			sql = "SELECT * FROM issue2790"
+		)
+		// guessPrimaryTableName reaches the DB through the unexported core field.
+		core.db = db
+		// Seed through the production save path.
+		if err := model.saveSelectResultToCache(
+			ctx, SelectTypeDefault, resultFromDatabase, sql,
+		); err != nil {
+			t.Fatal(err)
+		}
+		cacheKey := model.makeSelectCacheKey(sql)
+
+		const goroutineCount = 32
+		var (
+			wg      sync.WaitGroup
+			start   = make(chan struct{})
+			errChan = make(chan error, goroutineCount)
+		)
+		for i := 0; i < goroutineCount; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-start
+				result, err := model.getSelectResultFromCache(ctx, sql)
+				if err != nil {
+					errChan <- err
+					return
+				}
+				var rows []cacheBinaryColumn
+				if err := result.Structs(&rows); err != nil {
+					errChan <- err
+					return
+				}
+				if len(rows) != len(expected) ||
+					!reflect.DeepEqual(rows[0].Test, expected[0].Test) ||
+					!reflect.DeepEqual(rows[1].Test, expected[1].Test) {
+					errChan <- fmt.Errorf("unexpected cached rows: %#v", rows)
+				}
+			}()
+		}
+		close(start)
+		wg.Wait()
+		close(errChan)
+		for err := range errChan {
+			t.Error(err)
+		}
+
+		// The shared pointer and binary values remain unchanged after concurrent reads.
+		var firstItem *selectCacheItem
+		v, err := cacheObj.Get(ctx, cacheKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := v.Scan(&firstItem); err != nil {
+			t.Fatal(err)
+		}
+		v, err = cacheObj.Get(ctx, cacheKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var secondItem *selectCacheItem
+		if err := v.Scan(&secondItem); err != nil {
+			t.Fatal(err)
+		}
+		if firstItem != secondItem {
+			t.Fatal("memory cache must reuse the stored cache item pointer")
+		}
+		if !reflect.DeepEqual(firstItem.Result[0]["test"].Val(), expected[0].Test) {
+			t.Fatalf("shared cached result was mutated: %#v", firstItem.Result[0]["test"].Val())
+		}
+	})
 }

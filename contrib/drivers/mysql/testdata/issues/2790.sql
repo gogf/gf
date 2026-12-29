@@ -1,3 +1,5 @@
+DROP TABLE IF EXISTS `issue2790`;
+
 CREATE TABLE `issue2790`  (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `test` binary(3) NOT NULL,
