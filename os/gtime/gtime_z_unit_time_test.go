@@ -183,6 +183,18 @@ func Test_NewFromTimeStamp_Units(t *testing.T) {
 			}
 		}
 	})
+
+	// The part below a second is kept.
+	gtest.C(t, func(t *gtest.T) {
+		for timestamp, want := range map[int64]string{
+			946684800123:       "2000-01-01T00:00:00.123Z",
+			946684800123456:    "2000-01-01T00:00:00.123456Z",
+			946684800123456789: "2000-01-01T00:00:00.123456789Z",
+		} {
+			got := gtime.NewFromTimeStamp(timestamp)
+			t.Assert(got.Time.UTC().Format(time.RFC3339Nano), want)
+		}
+	})
 }
 
 func Test_NewFromTimeStamp(t *testing.T) {

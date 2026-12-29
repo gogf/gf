@@ -133,6 +133,7 @@ func NewFromStrLayout(str string, layout string) *Time {
 // NewFromTimeStamp creates and returns a Time object with given timestamp,
 // which can be in seconds to nanoseconds.
 // Eg: 1600443866 and 1600443866199266000 are both considered as valid timestamp number.
+// A negative timestamp is always taken as seconds.
 func NewFromTimeStamp(timestamp int64) *Time {
 	if timestamp == 0 {
 		return &Time{}
@@ -140,7 +141,7 @@ func NewFromTimeStamp(timestamp int64) *Time {
 	// The unit is taken from the magnitude. With these limits milliseconds, microseconds and
 	// nanoseconds are recognized from 1970-04-26 on, and seconds until 2286-11-20.
 	switch {
-	case timestamp < 1e10:
+	case timestamp < 1e10: // seconds, and every negative timestamp
 		return NewFromTime(time.Unix(timestamp, 0))
 	case timestamp < 1e13:
 		return NewFromTime(time.UnixMilli(timestamp))
