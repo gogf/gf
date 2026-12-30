@@ -335,54 +335,46 @@ func (j *Json) convertValue(value any) (convertedValue any, err error) {
 	}
 }
 
-// getPointerByPattern returns a pointer to the value by specified `pattern`.
-func (j *Json) getPointerByPattern(pattern string) *any {
+// getValueByPattern returns the value and whether it exists by specified `pattern`.
+func (j *Json) getValueByPattern(pattern string) (any, bool) {
 	if j.p == nil {
-		return nil
+		return nil, false
 	}
 	if j.vc {
-		return j.getPointerByPatternWithViolenceCheck(pattern)
-	} else {
-		return j.getPointerByPatternWithoutViolenceCheck(pattern)
+		return j.getValueByPatternWithViolenceCheck(pattern)
 	}
+	return j.getValueByPatternWithoutViolenceCheck(pattern)
 }
 
-// getPointerByPatternWithViolenceCheck returns a pointer to the value of specified `pattern` with violence check.
-func (j *Json) getPointerByPatternWithViolenceCheck(pattern string) *any {
-	if !j.vc {
-		return j.getPointerByPatternWithoutViolenceCheck(pattern)
-	}
-
+// getValueByPatternWithViolenceCheck returns the value and whether it exists by specified
+// `pattern` with violence check.
+func (j *Json) getValueByPatternWithViolenceCheck(pattern string) (any, bool) {
 	// It returns nil if pattern is empty.
 	if pattern == "" {
-		return nil
+		return nil, false
 	}
 	// It returns all if pattern is ".".
 	if pattern == "." {
-		return j.p
+		return *j.p, true
 	}
 
 	var (
-		index   = len(pattern)
-		start   = 0
-		length  = 0
-		pointer = j.p
+		index  = len(pattern)
+		start  = 0
+		length = 0
+		value  = *j.p
 	)
-	if index == 0 {
-		return pointer
-	}
 	for {
-		if r := j.checkPatternByPointer(pattern[start:index], pointer); r != nil {
+		if r, ok := j.checkPatternByValue(pattern[start:index], value); ok {
 			if length += index - start; start > 0 {
 				length += 1
 			}
 			start = index + 1
 			index = len(pattern)
 			if length == len(pattern) {
-				return r
-			} else {
-				pointer = r
+				return r, true
 			}
+			value = r
 		} else {
 			// Get the position for next separator char.
 			index = strings.LastIndexByte(pattern[start:index], j.c)
@@ -394,58 +386,51 @@ func (j *Json) getPointerByPatternWithViolenceCheck(pattern string) *any {
 			break
 		}
 	}
-	return nil
+	return nil, false
 }
 
-// getPointerByPatternWithoutViolenceCheck returns a pointer to the value of specified `pattern`, with no violence check.
-func (j *Json) getPointerByPatternWithoutViolenceCheck(pattern string) *any {
-	if j.vc {
-		return j.getPointerByPatternWithViolenceCheck(pattern)
-	}
-
+// getValueByPatternWithoutViolenceCheck returns the value and whether it exists by specified
+// `pattern`, with no violence check.
+func (j *Json) getValueByPatternWithoutViolenceCheck(pattern string) (any, bool) {
 	// It returns nil if pattern is empty.
 	if pattern == "" {
-		return nil
+		return nil, false
 	}
 	// It returns all if pattern is ".".
 	if pattern == "." {
-		return j.p
+		return *j.p, true
 	}
 
-	pointer := j.p
-	if len(pattern) == 0 {
-		return pointer
-	}
-	array := strings.Split(pattern, string(j.c))
-	for k, v := range array {
-		if r := j.checkPatternByPointer(v, pointer); r != nil {
-			if k == len(array)-1 {
-				return r
-			} else {
-				pointer = r
-			}
-		} else {
-			break
+	value := *j.p
+	sep := string(j.c)
+	for {
+		key, rest, hasMore := strings.Cut(pattern, sep)
+		next, ok := j.checkPatternByValue(key, value)
+		if !ok {
+			return nil, false
 		}
+		if !hasMore {
+			return next, true
+		}
+		value = next
+		pattern = rest
 	}
-	return nil
 }
 
-// checkPatternByPointer checks whether there's value by `key` in specified `pointer`.
-// It returns a pointer to the value.
-func (j *Json) checkPatternByPointer(key string, pointer *any) *any {
-	switch (*pointer).(type) {
+// checkPatternByValue checks whether there's value by `key` in specified `value`.
+// It returns the value and whether it exists.
+func (j *Json) checkPatternByValue(key string, value any) (any, bool) {
+	switch v := value.(type) {
 	case map[string]any:
-		if v, ok := (*pointer).(map[string]any)[key]; ok {
-			return &v
-		}
+		item, ok := v[key]
+		return item, ok
 	case []any:
 		if gstr.IsNumeric(key) {
 			n, err := strconv.Atoi(key)
-			if err == nil && n >= 0 && len((*pointer).([]any)) > n {
-				return &(*pointer).([]any)[n]
+			if err == nil && n >= 0 && len(v) > n {
+				return v[n], true
 			}
 		}
 	}
-	return nil
+	return nil, false
 }
