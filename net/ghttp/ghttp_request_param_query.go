@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/gogf/gf/v2/container/gvar"
+	"github.com/gogf/gf/v2/internal/utils"
 	"github.com/gogf/gf/v2/os/gstructs"
 	"github.com/gogf/gf/v2/text/gstr"
 	"github.com/gogf/gf/v2/util/gconv"
@@ -307,7 +308,7 @@ func repeatedQueryPart(part string) (result repeatedQueryPartResult, ok bool) {
 	// The key that gstr.Parse changes, like `file.names` into `file_names`, or the one with
 	// escaped or invalid UTF-8 characters, is parsed alone to be compared in the same way as
 	// the one stored in r.queryMap.
-	if !gstr.IsPlainQueryKey(rawKey) {
+	if !utils.IsPlainQueryKey(rawKey) {
 		m, err := gstr.Parse(part)
 		if err != nil {
 			return result, false

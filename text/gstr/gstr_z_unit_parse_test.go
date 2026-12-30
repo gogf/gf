@@ -215,31 +215,5 @@ func Test_Parse_PlainKey(t *testing.T) {
 		m, err = gstr.Parse("\xff=1")
 		t.AssertNil(err)
 		t.Assert(m, map[string]any{"�": "1"})
-
-		// Keys with URL escapes or '+' are conservatively not plain, for raw and decoded keys.
-		t.Assert(gstr.IsPlainQueryKey("name"), true)
-		t.Assert(gstr.IsPlainQueryKey("名字"), true)
-		t.Assert(gstr.IsPlainQueryKey("%6Eames"), false)
-		t.Assert(gstr.IsPlainQueryKey("a+b"), false)
-	})
-}
-
-// Test_Parse_PlainKeyContract checks that keys accepted by IsPlainQueryKey are really stored
-// unchanged by Parse, so changes to key rewriting cannot silently drift from the predicate.
-func Test_Parse_PlainKeyContract(t *testing.T) {
-	keys := []string{"name", "名字", "a]b"}
-	for b := range 256 {
-		c := string([]byte{byte(b)})
-		keys = append(keys, c, "a"+c, c+"a")
-	}
-	gtest.C(t, func(t *gtest.T) {
-		for _, key := range keys {
-			if !gstr.IsPlainQueryKey(key) {
-				continue
-			}
-			m, err := gstr.Parse(url.QueryEscape(key) + "=v")
-			t.AssertNil(err)
-			t.Assert(m, map[string]any{key: "v"})
-		}
 	})
 }

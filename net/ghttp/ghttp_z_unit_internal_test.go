@@ -774,6 +774,14 @@ func Test_HasRepeatedQueryKey_ManyKeys(t *testing.T) {
 		t.Assert(hasRepeatedQueryKey(raw), true)
 		t.Assert(len(parseRepeatedQueryValues(raw)), 0)
 
+		// A part that gstr.Parse fails on, for its key or its value, is ignored.
+		raw = "%Q=a&%Q=b"
+		t.Assert(hasRepeatedQueryKey(raw), false)
+		t.Assert(len(parseRepeatedQueryValues(raw)), 0)
+		raw = "file.names=a&file.names=%Q"
+		t.Assert(hasRepeatedQueryKey(raw), false)
+		t.Assert(len(parseRepeatedQueryValues(raw)), 0)
+
 		// A repeated key within the first 32 parameters is found when the map takes over.
 		query.Reset()
 		for i := range 40 {
@@ -865,6 +873,8 @@ func Test_RepeatedQueryValues_Contract(t *testing.T) {
 		"\xff=a&\xfe=b",
 		"names[]=a&names[]=b&names=a&names=b",
 		"names=a&names=%Q",
+		"%Q=a&%Q=b",
+		"file.names=a&file.names=%Q",
 		"user[name]=a&user[name]=b&names=a&names=b",
 		"a=1=2&a=3",
 	}
