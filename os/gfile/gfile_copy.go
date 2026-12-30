@@ -220,10 +220,12 @@ func CopyDir(src string, dst string, option ...CopyOption) (err error) {
 		}
 		// Set the exact mode after the entries are copied, as the mode might deny writing,
 		// and the mode used for creating is also limited by umask.
-		if usedOption.PreserveMode || createMode != usedOption.Mode {
+		explicitMode := len(option) > 0 && option[0].Mode != 0
+		if usedOption.PreserveMode || explicitMode || createMode != usedOption.Mode {
 			defer func() {
-				if err == nil {
-					err = Chmod(dst, usedOption.Mode)
+				// Also set it if the copy failed, but keep the error of the copy.
+				if chmodErr := Chmod(dst, usedOption.Mode); err == nil {
+					err = chmodErr
 				}
 			}()
 		}
