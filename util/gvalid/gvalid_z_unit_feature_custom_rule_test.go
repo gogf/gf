@@ -346,3 +346,22 @@ func Test_CustomRule_OverrideBuiltin(t *testing.T) {
 		t.Assert(ok, false)
 	})
 }
+
+func Test_CustomRule_OverrideBuiltin_LocalAndGlobal(t *testing.T) {
+	const rule = "numeric"
+	gvalid.RegisterRule(rule, func(ctx context.Context, in gvalid.RuleFuncInput) error {
+		return errors.New("global custom")
+	})
+	defer gvalid.DeleteRule(rule)
+
+	gtest.C(t, func(t *gtest.T) {
+		// With both the validator-level and the global custom rules registered for the rule,
+		// the validator-level one takes precedence.
+		var local = g.Validator().RuleFunc(rule, func(ctx context.Context, in gvalid.RuleFuncInput) error {
+			return errors.New("local custom")
+		})
+		t.Assert(local.Data("123").Rules(rule).Run(ctx).Error(), "local custom")
+		// Without the validator-level rule the global one takes over.
+		t.Assert(g.Validator().Data("123").Rules(rule).Run(ctx).Error(), "global custom")
+	})
+}
