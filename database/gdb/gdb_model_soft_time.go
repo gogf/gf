@@ -304,6 +304,52 @@ func isWrappedOnCondition(tables string, open int) bool {
 	return false
 }
 
+// isTopLevel checks whether tables[pos] is outside every parenthesis group, quote and comment of
+// the tables string, so that a join clause found inside a sub query is not taken as a join of the
+// outer query.
+func isTopLevel(tables string, pos int) bool {
+	var (
+		depth int
+		quote byte
+	)
+	for i := 0; i < pos && i < len(tables); i++ {
+		c := tables[i]
+		if quote != 0 {
+			if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		if c == '/' && i+1 < len(tables) && tables[i+1] == '*' {
+			end := strings.Index(tables[i+2:], "*/")
+			if end == -1 || i+end+3 >= pos {
+				return false
+			}
+			i += end + 3
+			continue
+		}
+		if c == '-' && i+1 < len(tables) && tables[i+1] == '-' {
+			end := strings.IndexByte(tables[i:], '\n')
+			if end == -1 || i+end >= pos {
+				return false
+			}
+			i += end
+			continue
+		}
+		switch c {
+		case '\'', '"', '`':
+			quote = c
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		}
+	}
+	return depth == 0 && quote == 0
+}
+
 // getDeleteCondition builds the soft delete condition of the tables of the Model. If
 // leftJoinConditionInOn is true, the condition of each LEFT JOIN table whose ON condition is
 // wrapped by one parenthesis group is appended to the ON condition in the returned table
@@ -329,6 +375,10 @@ func (m *softTimeMaintainer) getDeleteCondition(
 			changed bool
 		)
 		for _, loc := range softDeletingJoinPrefixPattern.FindAllStringSubmatchIndex(tables, -1) {
+			// A join inside a sub query belongs to that query: its table is out of scope here.
+			if !isTopLevel(tables, loc[0]) {
+				continue
+			}
 			var (
 				prefix = tables[loc[0]:loc[1]]
 				table  = tables[loc[4]:loc[5]]

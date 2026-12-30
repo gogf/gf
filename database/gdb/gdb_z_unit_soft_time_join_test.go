@@ -358,6 +358,29 @@ func Test_Model_SoftDelete_Join_RawTables(t *testing.T) {
 				`SELECT * FROM "a" x LEFT JOIN b y ON ("y"."deleted_at" IS NULL) AND (y.id=x.id AND (y.t=')')) ` +
 					`LEFT JOIN c z ON ("z"."deleted_at" IS NULL) AND (z.id=x.id) WHERE "x"."deleted_at" IS NULL`,
 			},
+			{
+				// The join inside the sub query belongs to it: c is out of scope of the outer query.
+				`a x LEFT JOIN (SELECT b.id FROM b LEFT JOIN c ON (c.id=b.id)) AS y ON (y.id=x.id)`,
+				`SELECT * FROM "a" x LEFT JOIN (SELECT b.id FROM b LEFT JOIN c ON (c.id=b.id)) AS y ON (y.id=x.id) ` +
+					`WHERE "x"."deleted_at" IS NULL`,
+			},
+			{
+				// Consecutive joins inside the sub query: the ON clause of its LEFT JOIN is kept as is.
+				`a x LEFT JOIN (SELECT b.id FROM b LEFT JOIN c ON (c.id=b.id) LEFT JOIN d ON (d.id=b.id)) AS y ON (y.id=x.id)`,
+				`SELECT * FROM "a" x LEFT JOIN (SELECT b.id FROM b LEFT JOIN c ON (c.id=b.id) LEFT JOIN d ON (d.id=b.id)) AS y ` +
+					`ON (y.id=x.id) WHERE "x"."deleted_at" IS NULL`,
+			},
+			{
+				// A join of a sub query inside the ON condition belongs to that sub query too.
+				`a x LEFT JOIN b y ON (y.id IN (SELECT c.id FROM c LEFT JOIN d ON (d.id=c.id)))`,
+				`SELECT * FROM "a" x LEFT JOIN b y ON ("y"."deleted_at" IS NULL) AND ` +
+					`(y.id IN (SELECT c.id FROM c LEFT JOIN d ON (d.id=c.id))) WHERE "x"."deleted_at" IS NULL`,
+			},
+			{
+				`a x LEFT JOIN (SELECT b.id FROM b JOIN c ON c.id=b.id) AS y ON (y.id=x.id) LEFT JOIN d z ON (z.id=x.id)`,
+				`SELECT * FROM "a" x LEFT JOIN (SELECT b.id FROM b JOIN c ON c.id=b.id) AS y ON (y.id=x.id) ` +
+					`LEFT JOIN d z ON ("z"."deleted_at" IS NULL) AND (z.id=x.id) WHERE "x"."deleted_at" IS NULL`,
+			},
 		} {
 			db := newDialectFakeDB("id", "deleted_at")
 			sqlWithHolder, _ := db.Model(c.tables).getFormattedSqlAndArgs(ctx, SelectTypeDefault, false)
@@ -383,6 +406,29 @@ func Test_isWrappedOnCondition(t *testing.T) {
 			{`(y.t=')`, false},
 		} {
 			t.Assert(isWrappedOnCondition(c.tables, 0), c.expect)
+		}
+	})
+}
+
+// Test_isTopLevel checks that a join clause is taken as a join of the outer query only outside
+// every parenthesis group, quote and comment of the tables string.
+func Test_isTopLevel(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		const subQuery = `a x LEFT JOIN (SELECT b.id FROM b LEFT JOIN c ON (c.id=b.id)) AS y ON (y.id=x.id) LEFT JOIN d z ON (z.id=x.id)`
+		for _, c := range []struct {
+			tables string
+			pos    int
+			expect bool
+		}{
+			{subQuery, strings.Index(subQuery, "LEFT JOIN ("), true},
+			{subQuery, strings.Index(subQuery, "LEFT JOIN c"), false},
+			{subQuery, strings.Index(subQuery, "LEFT JOIN d"), true},
+			{`a x LEFT JOIN b y ON (y.t='(') LEFT JOIN c z ON (z.id=x.id)`, 31, true},
+			{`a x /* ( */ LEFT JOIN b y ON (y.id=x.id)`, 12, true},
+			{`a x /* LEFT JOIN b y ON (y.id=x.id) */`, 7, false},
+			{"a x -- LEFT JOIN b y ON (y.id=x.id)", 7, false},
+		} {
+			t.Assert(isTopLevel(c.tables, c.pos), c.expect)
 		}
 	})
 }
