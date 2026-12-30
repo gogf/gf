@@ -64,7 +64,7 @@ go install github.com/gogf/gf/cmd/gf/v2@v2.5.5 # 特定版本(应该 >= v2.5.5)
 | --- | --- |
 | `gf gen dao` | 根据数据库表结构生成`dao`、`do`、`entity`代码 |
 | `gf gen ctrl` | 解析`api`定义，生成控制器与`SDK`代码 |
-| `gf gen service` | 解析包内结构体与方法，生成`service`接口文件 |
+| `gf gen service` | 已废弃。解析包内结构体与方法，生成`service`接口文件。请在`service`目录下直接维护业务模块包 |
 | `gf gen pb` | 解析`proto`文件，生成`protobuf`代码 |
 | `gf gen pbentity` | 生成`protobuf3`格式的`entity`消息文件 |
 | `gf gen enums` | 解析项目中的`Go`文件，生成枚举定义文件 |

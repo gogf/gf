@@ -61,7 +61,6 @@ var builtinDocMirrors = []DocMirror{
 	{Name: "ghfast.top", Prefix: "https://ghfast.top/"},
 	{Name: "gh-proxy.org", Prefix: "https://gh-proxy.org/"},
 	{Name: "gh.monlor.com", Prefix: "https://gh.monlor.com/"},
-	{Name: "ghproxy.imciel.com", Prefix: "https://ghproxy.imciel.com/"},
 	{Name: "ghproxy.cn", Prefix: "https://ghproxy.cn/"},
 	{Name: "cors.isteed.cc", Prefix: "https://cors.isteed.cc/"},
 	{Name: "ghproxy.net", Prefix: "https://ghproxy.net/"},

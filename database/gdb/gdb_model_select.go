@@ -895,7 +895,8 @@ func (m *Model) getFieldsFiltered() string {
 		// Filter fields of all joined tables with fieldEx.
 		fieldsArray = m.getJoinedTableFields(fieldsExSet)
 	} else {
-		if gstr.Contains(m.tables, " ") {
+		// A quoted table name with a space cannot be looked up by TableFields.
+		if ref := m.parseTableRef(m.tables); ref.table == "" || gstr.Contains(ref.table, " ") {
 			panic("function FieldsEx supports only single table operations")
 		}
 		// Filter table fields with fieldEx.
