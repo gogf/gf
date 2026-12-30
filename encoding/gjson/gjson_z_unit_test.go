@@ -430,6 +430,26 @@ func TestJson_Default(t *testing.T) {
 	})
 }
 
+func Test_Get_DefaultAndNull(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		for _, violenceCheck := range []bool{false, true} {
+			j, err := gjson.DecodeToJson([]byte(`{"n":null,"m":{"k":null},"v":1}`))
+			t.AssertNil(err)
+			j.SetViolenceCheck(violenceCheck)
+
+			// The empty pattern returns -1 from both lookup paths.
+			t.Assert(j.Len(""), -1)
+
+			// A missing key returns the fallback, while an explicit JSON null keeps nil.
+			t.Assert(j.Get("missing", "def").String(), "def")
+			t.Assert(j.Get("missing").IsNil(), true)
+			t.Assert(j.Get("n", "def").IsNil(), true)
+			t.Assert(j.Get("m.k", "def").IsNil(), true)
+			t.Assert(j.Get("v", "def").Int(), 1)
+		}
+	})
+}
+
 func Test_Convert(t *testing.T) {
 	gtest.C(t, func(t *gtest.T) {
 		j := gjson.New(`{"name":"gf"}`)
