@@ -7,7 +7,9 @@
 package gfile_test
 
 import (
+	"net"
 	"os"
+	"runtime"
 	"testing"
 
 	"github.com/gogf/gf/v2/os/gfile"
@@ -204,5 +206,136 @@ func Test_CopyDir(t *testing.T) {
 
 		t.AssertNE(gfile.CopyDir(gfile.Dir(src), ""), nil)
 		t.AssertNE(gfile.CopyDir("", gfile.Dir(dst)), nil)
+	})
+}
+
+func Test_CopyDir_Option_SubDir(t *testing.T) {
+	// Preserve the mode of files and directories in subdirectories.
+	gtest.C(t, func(t *gtest.T) {
+		var (
+			src     = gfile.Temp(guid.S())
+			dst     = gfile.Temp(guid.S())
+			subDir  = gfile.Join("sub", "dir")
+			subFile = gfile.Join(subDir, "file.txt")
+		)
+		t.AssertNil(gfile.PutContents(gfile.Join(src, subFile), "content"))
+		t.AssertNil(gfile.Chmod(gfile.Join(src, subFile), 0444))
+		t.AssertNil(gfile.Chmod(gfile.Join(src, subDir), 0555))
+		defer func() {
+			// Make them writable again, or else they cannot be removed.
+			for _, path := range []string{src, dst} {
+				t.AssertNil(gfile.Chmod(gfile.Join(path, subDir), 0755))
+				t.AssertNil(gfile.Chmod(gfile.Join(path, subFile), 0644))
+				t.AssertNil(gfile.Remove(path))
+			}
+		}()
+
+		t.AssertNil(gfile.CopyDir(src, dst, gfile.CopyOption{PreserveMode: true}))
+		t.Assert(gfile.GetContents(gfile.Join(dst, subFile)), "content")
+		for _, path := range []string{subDir, subFile} {
+			srcStat, err := gfile.Stat(gfile.Join(src, path))
+			t.AssertNil(err)
+			dstStat, err := gfile.Stat(gfile.Join(dst, path))
+			t.AssertNil(err)
+			t.Assert(dstStat.Mode().Perm(), srcStat.Mode().Perm())
+		}
+	})
+	// Use the given mode for files in subdirectories.
+	gtest.C(t, func(t *gtest.T) {
+		var (
+			src     = gfile.Temp(guid.S())
+			dst     = gfile.Temp(guid.S())
+			subFile = gfile.Join("sub", "file.txt")
+			mode    = os.FileMode(0555)
+		)
+		t.AssertNil(gfile.PutContents(gfile.Join(src, subFile), "content"))
+		defer func() {
+			t.AssertNil(gfile.Remove(src))
+		}()
+		defer func() {
+			for _, path := range []string{"", "sub", subFile} {
+				t.AssertNil(gfile.Chmod(gfile.Join(dst, path), 0755))
+			}
+			t.AssertNil(gfile.Remove(dst))
+		}()
+
+		srcStat, err := gfile.Stat(gfile.Join(src, subFile))
+		t.AssertNil(err)
+		t.AssertNE(srcStat.Mode().Perm(), mode)
+
+		t.AssertNil(gfile.CopyDir(src, dst, gfile.CopyOption{Mode: mode}))
+		dstStat, err := gfile.Stat(gfile.Join(dst, subFile))
+		t.AssertNil(err)
+		t.Assert(dstStat.Mode().Perm()&0222, os.FileMode(0))
+		assertDirMode(t, dst, mode)
+		assertDirMode(t, gfile.Join(dst, "sub"), mode)
+	})
+	// The given mode is not limited by umask, and existing directories keep their mode.
+	gtest.C(t, func(t *gtest.T) {
+		var (
+			src  = gfile.Temp(guid.S())
+			dst  = gfile.Temp(guid.S())
+			mode = os.FileMode(0777)
+		)
+		t.AssertNil(gfile.PutContents(gfile.Join(src, "sub", "file.txt"), "content"))
+		defer gfile.Remove(src)
+		t.AssertNil(os.Mkdir(dst, 0700))
+		defer gfile.Remove(dst)
+
+		t.AssertNil(gfile.CopyDir(src, dst, gfile.CopyOption{Mode: mode}))
+		assertDirMode(t, dst, 0700)
+		assertDirMode(t, gfile.Join(dst, "sub"), mode)
+	})
+}
+
+// assertDirMode asserts the permission bits of a directory.
+// Windows does not store them for directories.
+func assertDirMode(t *gtest.T, path string, mode os.FileMode) {
+	if runtime.GOOS == "windows" {
+		return
+	}
+	stat, err := gfile.Stat(path)
+	t.AssertNil(err)
+	t.Assert(stat.Mode().Perm(), mode)
+}
+
+func Test_CopyDir_Error(t *testing.T) {
+	// The destination directory cannot be created.
+	gtest.C(t, func(t *gtest.T) {
+		var (
+			src  = gfile.Temp(guid.S())
+			file = gfile.Temp(guid.S())
+		)
+		t.AssertNil(gfile.Mkdir(src))
+		defer gfile.Remove(src)
+		t.AssertNil(gfile.PutContents(file, "content"))
+		defer gfile.Remove(file)
+
+		t.AssertNE(gfile.CopyDir(src, gfile.Join(file, "sub")), nil)
+	})
+	// The mode is also set if copying an entry fails.
+	gtest.C(t, func(t *gtest.T) {
+		if runtime.GOOS == "windows" {
+			return
+		}
+		var (
+			src = gfile.Temp(guid.S())
+			dst = gfile.Temp(guid.S())
+		)
+		t.AssertNil(gfile.Mkdir(src))
+		// A socket cannot be opened as a file, not even by root.
+		listener, err := net.Listen("unix", gfile.Join(src, "s"))
+		t.AssertNil(err)
+		t.AssertNil(gfile.Chmod(src, 0555))
+		defer func() {
+			t.AssertNil(gfile.Chmod(src, 0755))
+			t.AssertNil(listener.Close())
+			t.AssertNil(gfile.Remove(src))
+			t.AssertNil(gfile.Chmod(dst, 0755))
+			t.AssertNil(gfile.Remove(dst))
+		}()
+
+		t.AssertNE(gfile.CopyDir(src, dst, gfile.CopyOption{PreserveMode: true}), nil)
+		assertDirMode(t, dst, 0555)
 	})
 }
