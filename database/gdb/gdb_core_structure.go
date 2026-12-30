@@ -68,10 +68,13 @@ func (c *Core) GetFieldType(ctx context.Context, fieldName, table, schema string
 // The parameter `value` should be type of *map/map/*struct/struct.
 // It supports embedded struct definition for struct.
 func (c *Core) ConvertDataForRecord(ctx context.Context, value any, table string) (map[string]any, error) {
+	data := MapOrStructToMapDeep(value, true)
+	if len(data) == 0 {
+		return data, nil
+	}
 	var (
 		err    error
 		schema = c.GetSchema()
-		data   = MapOrStructToMapDeep(value, true)
 	)
 	// The fields are looked up once for the whole record, rather than for every
 	// field of it.
@@ -82,6 +85,9 @@ func (c *Core) ConvertDataForRecord(ctx context.Context, value any, table string
 			`TableFields failed for table "%s", schema "%s": %+v`,
 			table, schema, err,
 		)
+		// A driver might return partial fields along with the error, which are discarded
+		// as the single field lookups do on failure.
+		fieldsMap = nil
 	}
 	for fieldName, fieldValue := range data {
 		var fieldType string
