@@ -172,6 +172,9 @@ func Test_PosRI(t *testing.T) {
 		// A rejected later match must not discard an overlapping earlier one.
 		t.Assert(gstr.PosRI("kkk", "KK", -3), 0)
 		t.Assert(gstr.PosRI("iii", "İi", -3), 0)
+		// An empty needle clamps to the start bound (offset + length).
+		t.Assert(gstr.PosRI("abc", "", -1), 2)
+		t.Assert(gstr.PosRI("abc", "", -3), 0)
 		t.Assert(gstr.PosRI(s1, "EF"), 11)
 		t.Assert(gstr.PosRI(s1, "abd", 0), -1)
 		t.Assert(gstr.PosRI(s1, "e", -5), 4)
