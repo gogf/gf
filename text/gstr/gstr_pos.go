@@ -49,10 +49,20 @@ func toLowerOffsets(s string) (lower string, offsets []int) {
 // if `last` is true, case-insensitively. It returns -1, -1 if `search` is not found.
 // The range can be shorter or longer than `search`, as "İ" takes two bytes and its lower case "i" one.
 func indexFold(s, search string, last bool) (start, end int) {
+	return indexFoldBounded(s, search, last, -1)
+}
+
+// indexFoldBounded acts like indexFold, but for `last` only accepts a match
+// that starts at or before byte offset `maxStart` in `s`. A negative `maxStart`
+// accepts any match.
+func indexFoldBounded(s, search string, last bool, maxStart int) (start, end int) {
 	lower, offsets := toLowerOffsets(s)
 	searchLower, _ := toLowerOffsets(search)
 	if searchLower == "" {
 		if last {
+			if maxStart >= 0 && maxStart < len(s) {
+				return maxStart, maxStart
+			}
 			return len(s), len(s)
 		}
 		return 0, 0
@@ -69,11 +79,23 @@ func indexFold(s, search string, last bool) (start, end int) {
 		}
 		end = pos + len(searchLower)
 		if offsets == nil {
-			return pos, end
+			if maxStart < 0 || pos <= maxStart {
+				return pos, end
+			}
+			// Skip this match and keep looking for an earlier one, which may overlap it.
+			to = end - 1
+			continue
 		}
 		// A match that starts or ends inside a rune of `s` is not a match.
 		if (pos == 0 || offsets[pos] != offsets[pos-1]) && offsets[end] != offsets[end-1] {
-			return offsets[pos], offsets[end]
+			if maxStart < 0 || offsets[pos] <= maxStart {
+				return offsets[pos], offsets[end]
+			}
+			// A fold can change a rune's byte width (the Kelvin sign is 3 bytes
+			// and lowers to "k", 1 byte), so a match in the folded string may
+			// start past the bound. Keep looking earlier without cutting `s`.
+			to = end - 1
+			continue
 		}
 		from, to = pos+1, end-1
 	}
@@ -190,16 +212,7 @@ func PosRI(haystack, needle string, startOffset ...int) int {
 	}
 
 	if offset < 0 {
-		bound := offset + length
-		haystack = haystack[:min(bound+len(needle), length)]
-		pos, _ = indexFold(haystack, needle, true)
-		// Case conversion can change a rune's byte width (the Kelvin sign is 3
-		// bytes and lowers to "k", 1 byte), so a match in the folded string may
-		// start past the bound the negative offset sets in the original string.
-		for pos > bound {
-			haystack = haystack[:pos]
-			pos, _ = indexFold(haystack, needle, true)
-		}
+		pos, _ = indexFoldBounded(haystack, needle, true, offset+length)
 	} else {
 		haystack = haystack[offset:]
 		pos, _ = indexFold(haystack, needle, true)

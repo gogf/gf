@@ -165,6 +165,13 @@ func Test_PosRI(t *testing.T) {
 		// The Kelvin sign (U+212A) is 3 bytes and lowers to "k" (1 byte); at
 		// offset -2 only byte 0 is a valid start.
 		t.Assert(gstr.PosRI("kk", "K", -2), 0)
+		// A rune that folds to fewer bytes must not truncate the valid match.
+		t.Assert(gstr.PosRI("İstanbul İstanbul", "istanbul", -9), 10)
+		t.Assert(gstr.PosRI("abK", "k", -3), 2)
+		t.Assert(gstr.PosRI("ⱥⱥ", "Ⱥ", -3), 3)
+		// A rejected later match must not discard an overlapping earlier one.
+		t.Assert(gstr.PosRI("kkk", "KK", -3), 0)
+		t.Assert(gstr.PosRI("iii", "İi", -3), 0)
 		t.Assert(gstr.PosRI(s1, "EF"), 11)
 		t.Assert(gstr.PosRI(s1, "abd", 0), -1)
 		t.Assert(gstr.PosRI(s1, "e", -5), 4)
