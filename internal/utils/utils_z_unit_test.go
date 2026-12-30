@@ -187,3 +187,18 @@ func TestIsASCII(t *testing.T) {
 		t.AssertEQ(utils.IsASCII("😁😭❤️😓"), false)
 	})
 }
+
+func Test_IsPlainQueryKey(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		t.Assert(utils.IsPlainQueryKey("name"), true)
+		t.Assert(utils.IsPlainQueryKey("名字"), true)
+		t.Assert(utils.IsPlainQueryKey("%6Eames"), false)
+		t.Assert(utils.IsPlainQueryKey("a+b"), false)
+		t.Assert(utils.IsPlainQueryKey(""), false)
+		t.Assert(utils.IsPlainQueryKey("a b"), false)
+		t.Assert(utils.IsPlainQueryKey("a.b"), false)
+		t.Assert(utils.IsPlainQueryKey("names[]"), false)
+		t.Assert(utils.IsPlainQueryKey("'a'"), false)
+		t.Assert(utils.IsPlainQueryKey("\xff"), false)
+	})
+}
