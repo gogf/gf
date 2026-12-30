@@ -9,7 +9,7 @@
 // This file tests that Process.Kill and Manager.KillAll reap the processes they kill, without
 // taking the exit status away from a goroutine that is already waiting.
 
-package gproc_test
+package gproc
 
 import (
 	"bytes"
@@ -22,7 +22,6 @@ import (
 	"time"
 
 	"github.com/gogf/gf/v2/os/gctx"
-	"github.com/gogf/gf/v2/os/gproc"
 	"github.com/gogf/gf/v2/test/gtest"
 )
 
@@ -33,9 +32,22 @@ func assertReaped(t *gtest.T, pid int) {
 	t.Assert(errors.Is(err, syscall.ECHILD), true)
 }
 
+// waitUntilWaiting blocks until another goroutine holds the lock taken by Wait, from then on
+// Kill leaves the process to that goroutine.
+func waitUntilWaiting(t *gtest.T, p *Process) {
+	deadline := time.Now().Add(10 * time.Second)
+	for p.waitMu.TryLock() {
+		p.waitMu.Unlock()
+		if time.Now().After(deadline) {
+			t.Fatal("timeout: no goroutine is waiting for the process")
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
 func Test_Process_Kill_ReapsProcess(t *testing.T) {
 	gtest.C(t, func(t *gtest.T) {
-		p := gproc.NewProcessCmd("sleep 60")
+		p := NewProcessCmd("sleep 60")
 		pid, err := p.Start(gctx.New())
 		t.AssertNil(err)
 		t.AssertNil(p.Kill())
@@ -46,7 +58,7 @@ func Test_Process_Kill_ReapsProcess(t *testing.T) {
 // A process that has exited on its own is a zombie until it is reaped.
 func Test_Process_Kill_ReapsExitedProcess(t *testing.T) {
 	gtest.C(t, func(t *gtest.T) {
-		p := gproc.NewProcessCmd("exit 1")
+		p := NewProcessCmd("exit 1")
 		pid, err := p.Start(gctx.New())
 		t.AssertNil(err)
 		// Let the process exit.
@@ -58,7 +70,7 @@ func Test_Process_Kill_ReapsExitedProcess(t *testing.T) {
 
 func Test_Process_Kill_NotStarted(t *testing.T) {
 	gtest.C(t, func(t *gtest.T) {
-		t.AssertNE(gproc.NewProcessCmd("sleep 60").Kill(), nil)
+		t.AssertNE(NewProcessCmd("sleep 60").Kill(), nil)
 	})
 }
 
@@ -67,21 +79,15 @@ func Test_Process_Kill_NotStarted(t *testing.T) {
 func Test_Process_Kill_KeepsExitStatusForWaiter(t *testing.T) {
 	gtest.C(t, func(t *gtest.T) {
 		for i := 0; i < 50; i++ {
-			p := gproc.NewProcessCmd("sleep 60")
+			p := NewProcessCmd("sleep 60")
 			pid, err := p.Start(gctx.New())
 			t.AssertNil(err)
 
-			var (
-				started = make(chan struct{})
-				done    = make(chan error, 1)
-			)
+			done := make(chan error, 1)
 			go func() {
-				close(started)
 				done <- p.Wait()
 			}()
-			<-started
-			// Let the goroutine block in Wait.
-			time.Sleep(5 * time.Millisecond)
+			waitUntilWaiting(t, p)
 			t.AssertNil(p.Kill())
 
 			var exitErr *exec.ExitError
@@ -98,7 +104,7 @@ func Test_Process_Kill_KeepsExitStatusForWaiter(t *testing.T) {
 // the process only, not for the pipe to be closed.
 func Test_Process_Kill_IgnoresInheritedPipe(t *testing.T) {
 	gtest.C(t, func(t *gtest.T) {
-		p := gproc.NewProcessCmd("sleep 5 & wait")
+		p := NewProcessCmd("sleep 5 & wait")
 		p.Stdout = &bytes.Buffer{}
 		pid, err := p.Start(gctx.New())
 		t.AssertNil(err)
@@ -122,7 +128,7 @@ func Test_Process_Kill_NotChild(t *testing.T) {
 		pid, err := strconv.Atoi(strings.TrimSpace(string(out)))
 		t.AssertNil(err)
 
-		manager := gproc.NewManager()
+		manager := NewManager()
 		manager.AddProcess(pid)
 		t.Assert(manager.Size(), 1)
 		t.AssertNil(manager.GetProcess(pid).Kill())
@@ -133,11 +139,11 @@ func Test_Process_Kill_NotChild(t *testing.T) {
 func Test_Manager_KillAll_ReapsProcesses(t *testing.T) {
 	gtest.C(t, func(t *gtest.T) {
 		var (
-			manager = gproc.NewManager()
+			manager = NewManager()
 			pids    []int
 		)
 		for i := 0; i < 3; i++ {
-			p := gproc.NewProcessCmd("sleep 60")
+			p := NewProcessCmd("sleep 60")
 			p.Manager = manager
 			pid, err := p.Start(gctx.New())
 			t.AssertNil(err)
