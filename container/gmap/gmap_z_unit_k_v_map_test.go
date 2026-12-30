@@ -1730,3 +1730,19 @@ func Test_KVMap_DeepCopy_Nil(t *testing.T) {
 		t.Assert(n.Get("b"), 1)
 	})
 }
+
+// deepCopyMismatch is a type whose DeepCopy function returns a value of another type.
+type deepCopyMismatch struct{}
+
+func (deepCopyMismatch) DeepCopy() any {
+	return 1
+}
+
+func Test_KVMap_DeepCopy_TypeMismatch(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		defer func() {
+			t.AssertNE(recover(), nil)
+		}()
+		gmap.NewKVMapFrom(map[string]deepCopyMismatch{"a": {}}).DeepCopy()
+	})
+}

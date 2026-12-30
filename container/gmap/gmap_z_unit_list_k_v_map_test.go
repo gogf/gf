@@ -1446,3 +1446,14 @@ func Test_ListKVMap_DeepCopy_Nil(t *testing.T) {
 		t.Assert(n.Get("b"), 1)
 	})
 }
+
+func Test_ListKVMap_DeepCopy_TypeMismatch(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		defer func() {
+			t.AssertNE(recover(), nil)
+		}()
+		m := gmap.NewListKVMap[string, deepCopyMismatch]()
+		m.Set("a", deepCopyMismatch{})
+		m.DeepCopy()
+	})
+}

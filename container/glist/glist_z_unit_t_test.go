@@ -938,3 +938,19 @@ func TestTList_DeepCopy_Nil(t *testing.T) {
 		t.Assert(l.DeepCopy().(*TList[any]).FrontAll(), l.FrontAll())
 	})
 }
+
+// deepCopyMismatch is a type whose DeepCopy function returns a value of another type.
+type deepCopyMismatch struct{}
+
+func (deepCopyMismatch) DeepCopy() any {
+	return 1
+}
+
+func TestTList_DeepCopy_TypeMismatch(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		defer func() {
+			t.AssertNE(recover(), nil)
+		}()
+		NewTFrom([]deepCopyMismatch{{}}).DeepCopy()
+	})
+}

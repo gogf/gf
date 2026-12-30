@@ -852,7 +852,9 @@ func (a *TArray[T]) DeepCopy() any {
 	newSlice := make([]T, len(a.array))
 	for i, v := range a.array {
 		// The copy of a nil value is an untyped nil, which leaves the zero value of T here.
-		newSlice[i], _ = deepcopy.Copy(v).(T)
+		if copied := deepcopy.Copy(v); copied != nil {
+			newSlice[i] = copied.(T)
+		}
 	}
 	return NewTArrayFrom(newSlice, a.mu.IsSafe())
 }
