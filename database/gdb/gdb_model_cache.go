@@ -9,6 +9,9 @@ package gdb
 import (
 	"context"
 	"encoding/base64"
+	"fmt"
+	"maps"
+	"reflect"
 	"time"
 
 	"github.com/gogf/gf/v2/container/gvar"
@@ -34,8 +37,18 @@ type CacheOption struct {
 	Force bool
 }
 
-// cacheBinaryValueKey marks a base64-encoded []byte wrapper, e.g. {"__gfBytes":"AAAA"}.
-const cacheBinaryValueKey = "__gfBytes"
+// Markers for JSON-based cache adapters. All markers are single-key maps so that
+// escaping and restoring share the exact same shape set.
+const (
+	// cacheBinaryValueKey marks a base64-encoded []byte wrapper, e.g. {"__gfBytes":"AAAA"}.
+	cacheBinaryValueKey = "__gfBytes"
+
+	// cacheNilBytesKey marks a nil []byte value, e.g. {"__gfNilBytes":true}.
+	cacheNilBytesKey = "__gfNilBytes"
+
+	// cacheEscapedValueKey wraps user data that happens to match a marker shape.
+	cacheEscapedValueKey = "__gfEscaped"
+)
 
 // selectCacheItem is the cache item for SELECT statement result.
 type selectCacheItem struct {
@@ -43,7 +56,8 @@ type selectCacheItem struct {
 	FirstResultColumn string // The first column name of result, for Value/Count functions.
 }
 
-// MarshalJSON wraps []byte values with the binary marker for JSON-based cache adapters.
+// MarshalJSON wraps []byte values with binary markers and escapes user values that
+// match a marker shape for JSON-based cache adapters.
 // The memory adapter stores the item directly and never calls this method.
 func (item selectCacheItem) MarshalJSON() ([]byte, error) {
 	// The alias avoids recursive marshaling.
@@ -53,77 +67,195 @@ func (item selectCacheItem) MarshalJSON() ([]byte, error) {
 	return json.Marshal(&encodedItem)
 }
 
-// UnmarshalJSON restores binary markers to []byte; UnmarshalUseNumber keeps json.Number
-// for numbers. It decodes into a fresh object, so shared cached maps are never mutated.
+// UnmarshalJSON restores binary markers to []byte and unwraps escaped user values;
+// UnmarshalUseNumber keeps json.Number for numbers. It decodes into a fresh object,
+// so shared cached maps are never mutated.
 func (item *selectCacheItem) UnmarshalJSON(data []byte) error {
 	type selectCacheItemAlias selectCacheItem
 	var decodedItem selectCacheItemAlias
 	if err := json.UnmarshalUseNumber(data, &decodedItem); err != nil {
 		return err
 	}
-	restoreBinaryValues(context.Background(), decodedItem.Result)
+	if err := restoreBinaryValues(decodedItem.Result); err != nil {
+		return err
+	}
 	*item = selectCacheItem(decodedItem)
 	return nil
 }
 
-// encodeBinaryValues returns a copy with []byte values wrapped as JSON markers.
-func encodeBinaryValues(result Result) Result {
-	var hasBinary bool
-	for _, row := range result {
-		for _, value := range row {
-			if _, ok := value.Val().([]byte); ok {
-				hasBinary = true
-				break
+// matchesMarkerShape reports whether serialized JSON content has the shape that
+// restoreBinaryValues interprets for the given marker key. Checking the serialized
+// form keeps escaping symmetric with restoring for arbitrary Go types, including
+// structs and custom json.Marshaler implementations.
+func matchesMarkerShape(key string, content []byte) bool {
+	if len(content) == 0 {
+		return false
+	}
+	switch key {
+	case cacheBinaryValueKey:
+		return content[0] == '"'
+	case cacheNilBytesKey:
+		return string(content) == "true"
+	case cacheEscapedValueKey:
+		return content[0] == '{'
+	}
+	return false
+}
+
+// needsEscape reports whether value serializes to a single-key JSON object that
+// restoreBinaryValues would interpret as a cache marker. Checking the serialized
+// shape of the whole value keeps escaping symmetric with restoring even when the
+// cell itself is a struct or a custom json.Marshaler rather than a Go map.
+func needsEscape(value any) bool {
+	if m, ok := value.(map[string]any); ok {
+		if len(m) != 1 {
+			return false
+		}
+		for key, v := range m {
+			switch key {
+			case cacheBinaryValueKey:
+				if _, ok := v.(string); ok {
+					return true
+				}
+			case cacheNilBytesKey:
+				if b, ok := v.(bool); ok && b {
+					return true
+				}
+			case cacheEscapedValueKey:
+				if inner, ok := v.(map[string]any); ok && inner != nil {
+					return true
+				}
+			default:
+				return false
 			}
 		}
-		if hasBinary {
-			break
+	}
+	rv := reflect.ValueOf(value)
+	if !rv.IsValid() {
+		return false
+	}
+	// Fast path: built-in scalars cannot serialize to a JSON object unless they
+	// implement MarshalJSON themselves.
+	switch rv.Kind() {
+	case reflect.Map, reflect.Struct, reflect.Pointer, reflect.Slice, reflect.Array:
+	default:
+		if _, ok := value.(interface{ MarshalJSON() ([]byte, error) }); !ok {
+			return false
 		}
 	}
-	if !hasBinary {
+	content, err := json.Marshal(value)
+	if err != nil || len(content) == 0 || content[0] != '{' {
+		return false
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(content, &object); err != nil || len(object) != 1 {
+		return false
+	}
+	for key, raw := range object {
+		if matchesMarkerShape(key, raw) {
+			return true
+		}
+	}
+	return false
+}
+
+// encodeBinaryValues returns a copy with []byte values wrapped as JSON markers and
+// user values matching a marker shape escaped. It scans the result once and copies
+// rows lazily, so results that need no encoding stay unchanged and the original
+// result is never mutated.
+func encodeBinaryValues(result Result) Result {
+	var encodedResult Result
+	for i, row := range result {
+		var encodedRow Record
+		if encodedResult != nil {
+			encodedRow = make(Record, len(row))
+			encodedResult[i] = encodedRow
+		}
+		for columnName, value := range row {
+			var (
+				v            = value.Val()
+				encodedValue = value
+				changed      bool
+			)
+			switch typed := v.(type) {
+			case []byte:
+				changed = true
+				if typed == nil {
+					encodedValue = gvar.New(map[string]any{cacheNilBytesKey: true})
+				} else {
+					encodedValue = gvar.New(map[string]any{
+						cacheBinaryValueKey: base64.StdEncoding.EncodeToString(typed),
+					})
+				}
+			default:
+				if needsEscape(v) {
+					changed = true
+					encodedValue = gvar.New(map[string]any{cacheEscapedValueKey: v})
+				}
+			}
+			if encodedResult == nil {
+				if !changed {
+					continue
+				}
+				encodedResult = make(Result, len(result))
+				for j := range i {
+					encodedResult[j] = make(Record, len(result[j]))
+					maps.Copy(encodedResult[j], result[j])
+				}
+				encodedRow = make(Record, len(row))
+				maps.Copy(encodedRow, row)
+				encodedResult[i] = encodedRow
+			}
+			encodedRow[columnName] = encodedValue
+		}
+	}
+	if encodedResult == nil {
 		return result
 	}
-	var encoded = make(Result, len(result))
-	for i, row := range result {
-		var newRow = make(Record, len(row))
-		for columnName, value := range row {
-			if bytesValue, ok := value.Val().([]byte); ok {
-				newRow[columnName] = gvar.New(map[string]any{
-					cacheBinaryValueKey: base64.StdEncoding.EncodeToString(bytesValue),
-				})
-			} else {
-				newRow[columnName] = value
-			}
-		}
-		encoded[i] = newRow
-	}
-	return encoded
+	return encodedResult
 }
 
 // restoreBinaryValues restores binary markers in result to []byte in place.
-func restoreBinaryValues(ctx context.Context, result Result) {
+// Escaped values are unwrapped once without recursion so user data is never
+// re-interpreted as a marker. A corrupted binary marker returns an error so the
+// cached item is rejected instead of exposing the internal marker to business code.
+func restoreBinaryValues(result Result) error {
 	for _, row := range result {
 		for columnName, value := range row {
 			marker, ok := value.Val().(map[string]any)
 			if !ok || len(marker) != 1 {
 				continue
 			}
-			encoded, ok := marker[cacheBinaryValueKey].(string)
-			if !ok {
-				continue
+			for key, raw := range marker {
+				switch key {
+				case cacheBinaryValueKey:
+					encoded, ok := raw.(string)
+					if !ok {
+						continue
+					}
+					bytesValue, err := base64.StdEncoding.DecodeString(encoded)
+					if err != nil {
+						return fmt.Errorf(
+							`restore binary value of column "%s" failed: %+v`,
+							columnName, err,
+						)
+					}
+					row[columnName] = gvar.New(bytesValue)
+
+				case cacheNilBytesKey:
+					if isNil, ok := raw.(bool); ok && isNil {
+						row[columnName] = gvar.New([]byte(nil))
+					}
+
+				case cacheEscapedValueKey:
+					if original, ok := raw.(map[string]any); ok {
+						row[columnName] = gvar.New(original)
+					}
+				}
 			}
-			bytesValue, err := base64.StdEncoding.DecodeString(encoded)
-			if err != nil {
-				intlog.Printf(
-					ctx,
-					`restore binary value of column "%s" failed: %+v`,
-					columnName, err,
-				)
-				continue
-			}
-			row[columnName] = gvar.New(bytesValue)
 		}
 	}
+	return nil
 }
 
 // Cache sets the cache feature for the model. It caches the result of the sql, which means
