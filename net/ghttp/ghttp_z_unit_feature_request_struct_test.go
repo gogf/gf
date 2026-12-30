@@ -8,6 +8,7 @@ package ghttp_test
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -116,6 +117,30 @@ func Test_Params_ParseForm(t *testing.T) {
 }
 
 // https://github.com/gogf/gf/pull/4143
+// The rebuilt form parameters keep every value of the `name[]` fields in order, and a repeated
+// plain field keeps its last value.
+func Test_Params_ParseForm_RepeatedKeys(t *testing.T) {
+	s := g.Server(guid.S())
+	s.BindHandler("/parse-form", func(r *ghttp.Request) {
+		r.Response.WriteExit(r.Get("dup").String(), "|", strings.Join(r.Get("tags").Strings(), ","))
+	})
+	s.SetDumpRouterMap(false)
+	s.Start()
+	defer s.Shutdown()
+
+	time.Sleep(100 * time.Millisecond)
+	gtest.C(t, func(t *gtest.T) {
+		c := g.Client()
+		c.SetPrefix(fmt.Sprintf("http://127.0.0.1:%d", s.GetListenedPort()))
+		t.Assert(
+			c.ContentType("application/x-www-form-urlencoded").PostContent(
+				ctx, "/parse-form", `dup=first&dup=last&tags[]=a%26b&tags[]=c`,
+			),
+			`last|a&b,c`,
+		)
+	})
+}
+
 func Test_Params_ParseForm_FixMakeBodyRepeatableRead(t *testing.T) {
 	type User struct {
 		Id   int
