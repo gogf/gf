@@ -63,9 +63,9 @@ func (j *Json) Get(pattern string, def ...any) *gvar.Var {
 		return nil
 	}
 
-	result := j.getPointerByPattern(pattern)
-	if result != nil {
-		return gvar.New(*result)
+	result, ok := j.getValueByPattern(pattern)
+	if ok {
+		return gvar.New(result)
 	}
 	if len(def) > 0 {
 		return gvar.New(def[0])
@@ -144,13 +144,13 @@ func (j *Json) Contains(pattern string) bool {
 func (j *Json) Len(pattern string) int {
 	j.mu.RLock()
 	defer j.mu.RUnlock()
-	p := j.getPointerByPattern(pattern)
-	if p != nil {
-		switch (*p).(type) {
+	value, ok := j.getValueByPattern(pattern)
+	if ok {
+		switch v := value.(type) {
 		case map[string]any:
-			return len((*p).(map[string]any))
+			return len(v)
 		case []any:
-			return len((*p).([]any))
+			return len(v)
 		default:
 			return -1
 		}
@@ -161,19 +161,19 @@ func (j *Json) Len(pattern string) int {
 // Append appends value to the value by specified `pattern`.
 // The target value by `pattern` should be type of slice.
 func (j *Json) Append(pattern string, value any) error {
-	p := j.getPointerByPattern(pattern)
-	if p == nil || *p == nil {
+	current, ok := j.getValueByPattern(pattern)
+	if !ok || current == nil {
 		if pattern == "." {
 			return j.Set("0", value)
 		}
 		return j.Set(fmt.Sprintf("%s.0", pattern), value)
 	}
-	switch (*p).(type) {
+	switch array := current.(type) {
 	case []any:
 		if pattern == "." {
-			return j.Set(fmt.Sprintf("%d", len((*p).([]any))), value)
+			return j.Set(fmt.Sprintf("%d", len(array)), value)
 		}
-		return j.Set(fmt.Sprintf("%s.%d", pattern, len((*p).([]any))), value)
+		return j.Set(fmt.Sprintf("%s.%d", pattern, len(array)), value)
 	}
 	return gerror.NewCodef(gcode.CodeInvalidParameter, "invalid variable type of %s", pattern)
 }

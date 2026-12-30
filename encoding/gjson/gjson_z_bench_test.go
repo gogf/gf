@@ -18,6 +18,7 @@ var (
 	jsonStr2 = `{"CallbackCommand":"Group.CallbackAfterSendMsg","From_Account":"61934946","GroupId":"@TGS#2FLGX67FD","MsgBody":[{"MsgContent":{"Text":"是的"},"MsgType":"TIMTextElem"}],"MsgSeq":23,"MsgTime":1567032819,"Operator_Account":"61934946","Random":2804799576,"Type":"Public"}`
 	jsonObj1 = gjson.New(jsonStr1)
 	jsonObj2 = gjson.New(jsonStr2)
+	jsonObj3 = gjson.New(`{"a":{"b":{"c":1}}}`)
 )
 
 func Benchmark_Validate_Simple_Json(b *testing.B) {
@@ -42,6 +43,20 @@ func Benchmark_Get_Complicated_Json(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		jsonObj2.Get("GroupId")
 	}
+}
+
+func Benchmark_Get_MultiLevel_Json(b *testing.B) {
+	for i := 0; i < b.N; i++ {
+		jsonObj3.Get("a.b.c")
+	}
+}
+
+func Benchmark_Get_MultiLevel_Json_Parallel(b *testing.B) {
+	b.RunParallel(func(pb *testing.PB) {
+		for pb.Next() {
+			jsonObj3.Get("a.b.c")
+		}
+	})
 }
 
 func Benchmark_Stdlib_Json_Unmarshal_Simple_Json(b *testing.B) {

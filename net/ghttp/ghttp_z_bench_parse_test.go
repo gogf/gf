@@ -6,6 +6,7 @@ package ghttp
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -89,6 +90,29 @@ func newBenchParseFormBody() string {
 	}.Encode()
 }
 
+func newBenchParseWideFormValues() url.Values {
+	values := url.Values{}
+	for i := 0; i < 24; i++ {
+		values.Set(fmt.Sprintf("field%d", i), fmt.Sprintf("value%d", i))
+	}
+	values["dup"] = []string{"first", "last"}
+	values["tags[]"] = []string{"alpha", "beta", "gamma"}
+	return values
+}
+
+func newBenchParseFormRequest(postForm url.Values) *Request {
+	return &Request{
+		Request: &http.Request{
+			Method:        http.MethodPost,
+			Header:        http.Header{HeaderContentType: []string{"application/x-www-form-urlencoded"}},
+			Body:          http.NoBody,
+			ContentLength: 1,
+			PostForm:      postForm,
+			Form:          postForm,
+		},
+	}
+}
+
 // BenchmarkParse_RequestOnly measures the request object creation and routing
 // only, which is the common overhead of the following benchmarks.
 func BenchmarkParse_RequestOnly(b *testing.B) {
@@ -157,6 +181,30 @@ func BenchmarkParse_FormPost(b *testing.B) {
 			b.Fatal(err)
 		}
 	}
+}
+
+// Benchmark_ParseForm_WideForm measures form parsing with 24 plain fields and
+// two repeated fields, which exercises the parameter rebuilding loop.
+func Benchmark_ParseForm_WideForm(b *testing.B) {
+	postForm := newBenchParseWideFormValues()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		r := newBenchParseFormRequest(postForm)
+		r.parseForm()
+	}
+}
+
+func Benchmark_ParseForm_WideForm_Parallel(b *testing.B) {
+	postForm := newBenchParseWideFormValues()
+	b.ReportAllocs()
+	b.ResetTimer()
+	b.RunParallel(func(pb *testing.PB) {
+		for pb.Next() {
+			r := newBenchParseFormRequest(postForm)
+			r.parseForm()
+		}
+	})
 }
 
 // BenchmarkParseHandlerFunc_JSONPost measures the whole router function of a
