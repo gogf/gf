@@ -36,7 +36,10 @@ func IsMatch(pattern string, src []byte) bool {
 
 // IsMatchString checks whether given string `src` matches `pattern`.
 func IsMatchString(pattern string, src string) bool {
-	return IsMatch(pattern, []byte(src))
+	if r, err := getRegexp(pattern); err == nil {
+		return r.MatchString(src)
+	}
+	return false
 }
 
 // Match return bytes slice that matched `pattern`.
@@ -86,8 +89,11 @@ func Replace(pattern string, replace, src []byte) ([]byte, error) {
 
 // ReplaceString replace all matched `pattern` in string `src` with string `replace`.
 func ReplaceString(pattern, replace, src string) (string, error) {
-	r, e := Replace(pattern, []byte(replace), []byte(src))
-	return string(r), e
+	if r, err := getRegexp(pattern); err == nil {
+		return r.ReplaceAllString(src, replace), nil
+	} else {
+		return "", err
+	}
 }
 
 // ReplaceFunc replace all matched `pattern` in bytes `src`
@@ -133,10 +139,11 @@ func ReplaceFuncMatch(pattern string, src []byte, replaceFunc func(match [][]byt
 // ReplaceStringFunc replace all matched `pattern` in string `src`
 // with custom replacement function `replaceFunc`.
 func ReplaceStringFunc(pattern string, src string, replaceFunc func(s string) string) (string, error) {
-	bytes, err := ReplaceFunc(pattern, []byte(src), func(bytes []byte) []byte {
-		return []byte(replaceFunc(string(bytes)))
-	})
-	return string(bytes), err
+	if r, err := getRegexp(pattern); err == nil {
+		return r.ReplaceAllStringFunc(src, replaceFunc), nil
+	} else {
+		return "", err
+	}
 }
 
 // ReplaceStringFuncMatch replace all matched `pattern` in string `src`
