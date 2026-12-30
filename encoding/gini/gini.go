@@ -23,7 +23,7 @@ import (
 func Decode(data []byte) (res map[string]any, err error) {
 	res = make(map[string]any)
 	var (
-		scanner     = bufio.NewScanner(bytes.NewReader(data))
+		scanner     = bufio.NewScanner(bytes.NewReader(bytes.TrimPrefix(data, []byte("\uFEFF"))))
 		fieldMap    = make(map[string]any)
 		section     string
 		lastSection string
@@ -41,14 +41,10 @@ func Decode(data []byte) (res map[string]any, err error) {
 		if line[0] == ';' || line[0] == '#' {
 			continue
 		}
-		var (
-			sectionBeginPos = strings.Index(line, "[")
-			sectionEndPos   = strings.Index(line, "]")
-		)
-		// The end bracket must appear after the begin bracket, otherwise the
-		// section slice below panics on input like "a]b[c".
-		if sectionBeginPos >= 0 && sectionEndPos >= 2 && sectionEndPos > sectionBeginPos {
-			section = line[sectionBeginPos+1 : sectionEndPos]
+		// Only a line starting with "[" is a section header, brackets elsewhere
+		// belong to a key or value like "hosts=[a, b]".
+		if sectionEndPos := strings.Index(line, "]"); line[0] == '[' && sectionEndPos >= 2 {
+			section = line[1:sectionEndPos]
 			if lastSection == "" {
 				lastSection = section
 			} else if lastSection != section {
@@ -56,11 +52,13 @@ func Decode(data []byte) (res map[string]any, err error) {
 				fieldMap = make(map[string]any)
 			}
 			haveSection = true
-		} else if !haveSection {
+			continue
+		}
+		if !haveSection {
 			continue
 		}
 
-		if key, value, found := strings.Cut(line, "="); found && haveSection {
+		if key, value, found := strings.Cut(line, "="); found {
 			fieldMap[strings.TrimSpace(key)] = strings.TrimSpace(value)
 			res[section] = fieldMap
 		}
