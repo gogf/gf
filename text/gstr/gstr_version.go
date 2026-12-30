@@ -121,17 +121,17 @@ func CompareVersionGo(a, b string) int {
 		rawA = a
 		rawB = b
 	)
-	if isPseudoVersion(a) {
-		a = a[:PosR(a, "-")]
-	}
-	if isPseudoVersion(b) {
-		b = b[:PosR(b, "-")]
-	}
 	if i := Pos(a, "+"); i > 0 {
 		a = a[:i]
 	}
 	if i := Pos(b, "+"); i > 0 {
 		b = b[:i]
+	}
+	if isPseudoVersion(a) {
+		a = a[:PosR(a, "-")]
+	}
+	if isPseudoVersion(b) {
+		b = b[:PosR(b, "-")]
 	}
 	coreA, preA, hasA := strings.Cut(a, "-")
 	coreB, preB, hasB := strings.Cut(b, "-")

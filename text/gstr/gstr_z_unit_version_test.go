@@ -92,5 +92,31 @@ func Test_CompareVersionGo(t *testing.T) {
 		t.AssertEQ(gstr.CompareVersionGo("v1.2.3-alpha", "v1.2.3-1"), 1)
 		t.AssertEQ(gstr.CompareVersionGo("v1.2.3-beta.2", "v1.2.3-beta.10"), -1)
 
+		// A + suffix must not hide the trailing hash of a pseudo-version.
+		t.AssertEQ(gstr.CompareVersionGo("v2.0.0-20190626092158-b2ccc519800e+incompatible", "v2.0.0-20190626092158-b2ccc519800e"), -1)
+		t.AssertEQ(gstr.CompareVersionGo("v2.0.0-20190626092158-b2ccc519800e", "v2.0.0-20190626092158-b2ccc519800e+incompatible"), 1)
+		t.AssertEQ(gstr.CompareVersionGo("v2.0.0-20190626092158-b2ccc519800e+incompatible", "v2.0.0"), -1)
+		t.AssertEQ(gstr.CompareVersionGo("v2.0.0-20190626092158-b2ccc519800e+incompatible", "v2.0.0-20190626092158-b2ccc519800e+incompatible"), 0)
+
+		// Non-pseudo-versions stay intact so every rejection path in
+		// isPseudoVersion is exercised through CompareVersionGo.
+		t.AssertEQ(gstr.CompareVersionGo("v0.0.0-20190626092158-b2ccc519800", "v0.0.0"), -1)
+		t.AssertEQ(gstr.CompareVersionGo("v0.0.0-20190626092158-zzzzzzzzzzzz", "v0.0.0"), -1)
+		t.AssertEQ(gstr.CompareVersionGo("v0.0.0-20190626092158-zzzzzzzzzzzz", "v0.0.0-20190626092158-zzzzzzzzzzzz"), 0)
+		t.AssertEQ(gstr.CompareVersionGo("v1.2.3-rc-abcdef012345", "v1.2.3"), -1)
+		t.AssertEQ(gstr.CompareVersionGo("v1.2.3-abcdefghijklmn-abcdef012345", "v1.2.3"), -1)
+		t.AssertEQ(gstr.CompareVersionGo("v1.2.3-rc20190626092158-abcdef012345", "v1.2.3"), -1)
+		t.AssertEQ(gstr.CompareVersionGo("v1.2.3-rc20190626092158-abcdef012345", "v1.2.3-rc20190626092158-abcdef012345"), 0)
+		t.AssertEQ(gstr.CompareVersionGo("v0.1.0-20190626092158-abcdef012345", "v0.1.0"), -1)
+		t.AssertEQ(gstr.CompareVersionGo("v0.0.1-20190626092158-abcdef012345", "v0.0.1"), -1)
+		t.AssertEQ(gstr.CompareVersionGo("va.0.0-20190626092158-abcdef012345", "va.0.0"), -1)
+		t.AssertEQ(gstr.CompareVersionGo("v1.2.3-pre.1.20190626092158-abcdef012345", "v1.2.3"), -1)
+		t.AssertEQ(gstr.CompareVersionGo("v1.2.3-pre0.20190626092158-abcdef012345", "v1.2.3"), -1)
+
+		// The second pseudo-version form vX.Y.Z-pre.0.<ts>-<hash>.
+		t.AssertEQ(gstr.CompareVersionGo("v1.2.3-pre.0.20190626092158-abcdef012345", "v1.2.3"), -1)
+		t.AssertEQ(gstr.CompareVersionGo("v1.2.3-pre.0.20190626092158-abcdef012345", "v1.2.3-pre.0.20190626092158-abcdef012345"), 0)
+		t.AssertEQ(gstr.CompareVersionGo("v1.2.3-pre.0.20190626092158-abcdef012345", "v1.2.3-pre.0.20190626092159-abcdef012345"), -1)
+
 	})
 }
