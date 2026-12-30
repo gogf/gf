@@ -13,6 +13,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1006,5 +1009,66 @@ func TestClient_SetTransportTimeout_ZeroValues(t *testing.T) {
 		t.Assert(transport.ResponseHeaderTimeout, 0*time.Second)
 		t.Assert(transport.TLSHandshakeTimeout, 0*time.Second)
 		t.Assert(transport.ExpectContinueTimeout, 0*time.Second)
+	})
+}
+
+// TestClient_SetRetry_SharedClient checks that every request of a shared client has
+// the full configured retry count, no matter how many retries other requests used.
+func TestClient_SetRetry_SharedClient(t *testing.T) {
+	const retryCount = 2
+
+	// newServer creates a server that drops the connection of a request without
+	// response if `drop` returns true for the sequence number of the request.
+	newServer := func(attempts *atomic.Int64, drop func(attempt int64) bool) *httptest.Server {
+		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			if drop(attempts.Add(1)) {
+				panic(http.ErrAbortHandler)
+			}
+			if _, err := io.WriteString(w, "ok"); err != nil {
+				t.Error(err)
+			}
+		}))
+	}
+
+	// Sequential requests, each one succeeds at its last retry.
+	gtest.C(t, func(t *gtest.T) {
+		var attempts atomic.Int64
+		s := newServer(&attempts, func(attempt int64) bool {
+			return attempt%(retryCount+1) != 0
+		})
+		defer s.Close()
+
+		client := gclient.New().SetRetry(retryCount, time.Millisecond)
+		for i := 1; i <= 3; i++ {
+			resp, err := client.Get(ctx, s.URL)
+			t.AssertNil(err)
+			t.Assert(resp.ReadAllString(), "ok")
+			t.AssertNil(resp.Close())
+			t.Assert(attempts.Load(), i*(retryCount+1))
+		}
+	})
+
+	// Concurrent requests, all of them fail after using their own retries.
+	gtest.C(t, func(t *gtest.T) {
+		const requests = 5
+		var (
+			attempts atomic.Int64
+			failures atomic.Int64
+			wg       sync.WaitGroup
+		)
+		s := newServer(&attempts, func(int64) bool { return true })
+		defer s.Close()
+
+		client := gclient.New().SetRetry(retryCount, time.Millisecond)
+		for range requests {
+			wg.Go(func() {
+				if _, err := client.Get(ctx, s.URL); err != nil {
+					failures.Add(1)
+				}
+			})
+		}
+		wg.Wait()
+		t.Assert(failures.Load(), requests)
+		t.Assert(attempts.Load(), requests*(retryCount+1))
 	})
 }
