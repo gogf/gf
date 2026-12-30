@@ -105,14 +105,8 @@ func (l *Logger) printWithCaller(
 	ctx context.Context, level int, callerPC uintptr, stack string, values ...any,
 ) {
 	// Lazy initialize for rotation feature.
-	// It uses atomic reading operation to enhance the performance checking.
-	// It here uses CAP for performance and concurrent safety.
-	// It just initializes once for each logger.
 	if l.config.RotateSize > 0 || l.config.RotateExpire > 0 {
-		if !l.config.rotatedHandlerInitialized.Val() && l.config.rotatedHandlerInitialized.Cas(false, true) {
-			l.rotateChecksTimely(ctx)
-			intlog.Printf(ctx, "logger rotation initialized: every %s", l.config.RotateCheckInterval.String())
-		}
+		l.initRotateChecks(ctx)
 	}
 
 	var (

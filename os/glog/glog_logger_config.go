@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gogf/gf/v2/container/gmap"
 	"github.com/gogf/gf/v2/container/gtype"
 	"github.com/gogf/gf/v2/errors/gcode"
 	"github.com/gogf/gf/v2/errors/gerror"
@@ -51,7 +52,8 @@ type Config struct {
 }
 
 type internalConfig struct {
-	rotatedHandlerInitialized *gtype.Bool // Whether the rotation feature initialized.
+	rotatedHandlerInitialized *gtype.Bool     // Whether the rotation feature initialized.
+	rotatingFiles             *gmap.StrAnyMap // The *rotatingFile items to check, which are shared with cloned loggers.
 }
 
 // DefaultConfig returns the default configuration for logger.
@@ -70,6 +72,7 @@ func DefaultConfig() Config {
 		RotateCheckInterval: time.Hour,
 		internalConfig: internalConfig{
 			rotatedHandlerInitialized: gtype.NewBool(),
+			rotatingFiles:             gmap.NewStrAnyMap(true),
 		},
 	}
 	for k, v := range defaultLevelPrefixes {

@@ -9,7 +9,10 @@ package glog
 import (
 	"context"
 	"fmt"
+	"path/filepath"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/gogf/gf/v2/container/garray"
@@ -107,10 +110,160 @@ func (l *Logger) doRotateFile(ctx context.Context, filePath string) error {
 	return nil
 }
 
-// rotateChecksTimely timely checks the backups expiration and the compression.
+// rotatingFile is the logging file that the rotation feature takes care of.
+type rotatingFile struct {
+	logger atomic.Pointer[Logger] // The logger that printed to the file last, its configuration is used for the checks.
+	path   string                 // Logging directory path.
+	file   string                 // Format pattern for logging file.
+}
+
+// initRotateChecks initializes the rotation checks for current logging file.
+// It checks the file immediately for the first time, and leaves it to the timely checks after then.
+func (l *Logger) initRotateChecks(ctx context.Context) {
+	if l.config.Path == "" {
+		return
+	}
+	key := l.config.Path + gfile.Separator + l.config.File
+	if v := l.config.rotatingFiles.Get(key); v != nil {
+		v.(*rotatingFile).logger.Store(l)
+		return
+	}
+	f := &rotatingFile{path: l.config.Path, file: l.config.File}
+	f.logger.Store(l)
+	if !l.config.rotatingFiles.SetIfNotExist(key, f) {
+		return
+	}
+	// The timely checks are started just once for the logger and all its cloned loggers.
+	if l.config.rotatedHandlerInitialized.Cas(false, true) {
+		defer func() {
+			gtimer.AddOnce(ctx, l.config.RotateCheckInterval, l.rotateChecksTimely)
+			intlog.Printf(ctx, "logger rotation initialized: every %s", l.config.RotateCheckInterval.String())
+		}()
+	}
+	// It does not block the logging if there are checks running in the same directory.
+	memoryLockKey := memoryLockPrefixForRotating + f.path
+	if !gmlock.TryLock(memoryLockKey) {
+		return
+	}
+	defer gmlock.Unlock(memoryLockKey)
+	files, err := scanRotatingFiles(f.path)
+	if err != nil {
+		intlog.Errorf(ctx, `%+v`, err)
+		return
+	}
+	f.rotateChecks(ctx, files)
+}
+
+// scanRotatingFiles retrieves the logging files and their rotated files under `path`.
+// The key of the returned map is the logging file name relative to `path`, eg:
+// access.log -> [access.log, access.20200326101301899002.log, access.20200326101301899002.log.gz]
+func scanRotatingFiles(path string) (map[string][]string, error) {
+	files, err := gfile.ScanDirFile(path, "*.log, *.gz", true)
+	if err != nil {
+		return nil, err
+	}
+	var (
+		result  = make(map[string][]string)
+		dirPath = absDirPath(path)
+	)
+	for _, file := range files {
+		name, _ := gregex.ReplaceString(`\.\d{20}\.log(\.gz)?$`, ".log", strings.TrimPrefix(file, dirPath))
+		result[name] = append(result[name], file)
+	}
+	return result, nil
+}
+
+// absDirPath returns the absolute path of directory `path`, which ends with a separator.
+func absDirPath(path string) string {
+	return strings.TrimRight(gfile.Abs(path), gfile.Separator) + gfile.Separator
+}
+
+// filter returns the items of `files` that belong to current logging file, and removes them from `files`,
+// so that they are not handled again if another format pattern also matches them.
+// The parameter `files` is the result of scanRotatingFiles.
+func (f *rotatingFile) filter(files map[string][]string) []string {
+	const placeholder = "\uE000"
+	var (
+		now     = gtime.Now()
+		formats []string
+	)
+	// The datetime formats are replaced with placeholders, as they may contain path separators.
+	name, _ := gregex.ReplaceStringFunc(`{.+?}`, f.file, func(s string) string {
+		// The formatted datetime shows where digits and letters are, eg: {Y-m-d} -> \d+-\d+-\d+
+		format := gregex.Quote(filepath.FromSlash(now.Format(strings.Trim(s, "{}"))))
+		format, _ = gregex.ReplaceString(`[A-Za-z]+`, `[A-Za-z]+`, format)
+		format, _ = gregex.ReplaceString(`[0-9]+`, `\d+`, format)
+		formats = append(formats, format)
+		return placeholder
+	})
+	name = strings.TrimPrefix(gfile.Abs(gfile.Join(f.path, name)), absDirPath(f.path))
+	if len(formats) == 0 {
+		result := files[name]
+		delete(files, name)
+		return result
+	}
+	pattern := gregex.Quote(name)
+	for _, format := range formats {
+		pattern = strings.Replace(pattern, placeholder, format, 1)
+	}
+	var result []string
+	for k, v := range files {
+		if gregex.IsMatchString("^"+pattern+"$", k) {
+			result = append(result, v...)
+			delete(files, k)
+		}
+	}
+	slices.Sort(result)
+	return result
+}
+
+// rotateChecksTimely timely checks the backups expiration and the compression
+// for the files of the logger and all its cloned loggers.
 func (l *Logger) rotateChecksTimely(ctx context.Context) {
 	defer gtimer.AddOnce(ctx, l.config.RotateCheckInterval, l.rotateChecksTimely)
 
+	pathFiles := make(map[string][]*rotatingFile)
+	l.config.rotatingFiles.Iterator(func(_ string, v any) bool {
+		f := v.(*rotatingFile)
+		pathFiles[f.path] = append(pathFiles[f.path], f)
+		return true
+	})
+	for path, rotatingFiles := range pathFiles {
+		rotateChecksInPath(ctx, path, rotatingFiles)
+	}
+}
+
+// rotateChecksInPath does the rotation checks for `rotatingFiles`, which are all in directory `path`.
+func rotateChecksInPath(ctx context.Context, path string, rotatingFiles []*rotatingFile) {
+	// It here uses memory lock to guarantee the concurrent safety. It waits for the lock, as whoever
+	// holds it might be another logger, which does not check these files.
+	memoryLockKey := memoryLockPrefixForRotating + path
+	gmlock.Lock(memoryLockKey)
+	defer gmlock.Unlock(memoryLockKey)
+
+	files, err := scanRotatingFiles(path)
+	if err != nil {
+		intlog.Errorf(ctx, `%+v`, err)
+		return
+	}
+	for _, f := range rotatingFiles {
+		f.rotateChecks(ctx, files)
+	}
+}
+
+// rescan scans the logging directory again and returns the files that belong to current logging file.
+func (f *rotatingFile) rescan(ctx context.Context) []string {
+	files, err := scanRotatingFiles(f.path)
+	if err != nil {
+		intlog.Errorf(ctx, `%+v`, err)
+	}
+	return f.filter(files)
+}
+
+// rotateChecks checks the backups expiration and the compression for current logging file.
+// The parameter `scannedFiles` is the result of scanRotatingFiles.
+func (f *rotatingFile) rotateChecks(ctx context.Context, scannedFiles map[string][]string) {
+	l := f.logger.Load()
 	// Checks whether file rotation not enabled.
 	if l.config.RotateSize <= 0 && l.config.RotateExpire == 0 {
 		intlog.Printf(
@@ -121,27 +274,12 @@ func (l *Logger) rotateChecksTimely(ctx context.Context) {
 		return
 	}
 
-	// It here uses memory lock to guarantee the concurrent safety.
-	memoryLockKey := memoryLockPrefixForRotating + l.config.Path
-	if !gmlock.TryLock(memoryLockKey) {
-		return
-	}
-	defer gmlock.Unlock(memoryLockKey)
-
 	var (
-		now        = time.Now()
-		pattern    = "*.log, *.gz"
-		files, err = gfile.ScanDirFile(l.config.Path, pattern, true)
+		err   error
+		now   = time.Now()
+		files = f.filter(scannedFiles)
 	)
-	if err != nil {
-		intlog.Errorf(ctx, `%+v`, err)
-	}
 	intlog.Printf(ctx, "logging rotation start checks: %+v", files)
-	// get file name regex pattern
-	// access-{y-m-d}-test.log => access-$-test.log => access-\$-test\.log => access-(.+?)-test\.log
-	fileNameRegexPattern, _ := gregex.ReplaceString(`{.+?}`, "$", l.config.File)
-	fileNameRegexPattern = gregex.Quote(fileNameRegexPattern)
-	fileNameRegexPattern = strings.ReplaceAll(fileNameRegexPattern, "\\$", "(.+?)")
 	// =============================================================
 	// Rotation of expired file checks.
 	// =============================================================
@@ -154,10 +292,6 @@ func (l *Logger) rotateChecksTimely(ctx context.Context) {
 		for _, file := range files {
 			// ignore backup file
 			if gregex.IsMatchString(`.+\.\d{20}\.log`, gfile.Basename(file)) || gfile.ExtName(file) == "gz" {
-				continue
-			}
-			// ignore not matching file
-			if !gregex.IsMatchString(fileNameRegexPattern, file) {
 				continue
 			}
 			mtime = gfile.MTime(file)
@@ -183,10 +317,7 @@ func (l *Logger) rotateChecksTimely(ctx context.Context) {
 		}
 		if expireRotated {
 			// Update the files array.
-			files, err = gfile.ScanDirFile(l.config.Path, pattern, true)
-			if err != nil {
-				intlog.Errorf(ctx, `%+v`, err)
-			}
+			files = f.rescan(ctx)
 		}
 	}
 
@@ -198,11 +329,6 @@ func (l *Logger) rotateChecksTimely(ctx context.Context) {
 		for _, file := range files {
 			// Eg: access.20200326101301899002.log.gz
 			if gfile.ExtName(file) == "gz" {
-				continue
-			}
-			// ignore not matching file
-			originalLoggingFilePath, _ := gregex.ReplaceString(`\.\d{20}`, "", file)
-			if !gregex.IsMatchString(fileNameRegexPattern, originalLoggingFilePath) {
 				continue
 			}
 			// Eg:
@@ -224,10 +350,7 @@ func (l *Logger) rotateChecksTimely(ctx context.Context) {
 				}
 			}
 			// Update the files array.
-			files, err = gfile.ScanDirFile(l.config.Path, pattern, true)
-			if err != nil {
-				intlog.Errorf(ctx, `%+v`, err)
-			}
+			files = f.rescan(ctx)
 		}
 	}
 
@@ -242,6 +365,10 @@ func (l *Logger) rotateChecksTimely(ctx context.Context) {
 			file2  = b.(string)
 			result = gfile.MTimestampMilli(file1) - gfile.MTimestampMilli(file2)
 		)
+		if result == 0 {
+			// The files may be compressed at the same time, the file name contains the rotation time.
+			result = int64(strings.Compare(file1, file2))
+		}
 		if result <= 0 {
 			return -1
 		}
@@ -249,11 +376,6 @@ func (l *Logger) rotateChecksTimely(ctx context.Context) {
 	})
 	if l.config.RotateBackupLimit > 0 || l.config.RotateBackupExpire > 0 {
 		for _, file := range files {
-			// ignore not matching file
-			originalLoggingFilePath, _ := gregex.ReplaceString(`\.\d{20}`, "", file)
-			if !gregex.IsMatchString(fileNameRegexPattern, originalLoggingFilePath) {
-				continue
-			}
 			if gregex.IsMatchString(`.+\.\d{20}\.log`, gfile.Basename(file)) {
 				backupFiles.Add(file)
 			}
