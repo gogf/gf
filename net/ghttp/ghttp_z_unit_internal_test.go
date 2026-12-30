@@ -773,6 +773,22 @@ func Test_HasRepeatedQueryKey_ManyKeys(t *testing.T) {
 		raw = "names=a&names=%Q"
 		t.Assert(hasRepeatedQueryKey(raw), true)
 		t.Assert(len(parseRepeatedQueryValues(raw)), 0)
+
+		// A repeated key within the first 32 parameters is found when the map takes over.
+		query.Reset()
+		for i := range 40 {
+			if i > 0 {
+				query.WriteByte('&')
+			}
+			if i == 1 {
+				query.WriteString("k0=v2")
+				continue
+			}
+			query.WriteString("k")
+			query.WriteString(strconv.Itoa(i))
+			query.WriteString("=v")
+		}
+		t.Assert(hasRepeatedQueryKey(query.String()), true)
 	})
 }
 

@@ -237,19 +237,42 @@ func (r *Request) getRepeatedQueryValues() map[string][]string {
 // comparing the keys as they are stored by gstr.Parse.
 //
 // Only the keys that gstr.Parse changes are parsed for the checking, so a query string like
-// `page=1&size=10` is checked without allocating for each parameter.
+// `page=1&size=10` is checked without allocating for each parameter. Narrow query strings are
+// checked by sorting the keys collected on the stack, while wide ones are checked by a map,
+// which stops at the first repeated key.
 func hasRepeatedQueryKey(rawQuery string) bool {
-	// Most query strings have fewer than 32 parameters; larger ones grow the slice on the heap.
+	// Most query strings have fewer than 32 parameters; wider ones are checked by the map.
 	var (
 		storage [32]string
 		keys    = storage[:0]
+		seen    map[string]struct{}
 	)
 	for part := range strings.SplitSeq(rawQuery, "&") {
 		p, ok := repeatedQueryPart(part)
 		if !ok {
 			continue
 		}
+		if seen != nil {
+			if _, exists := seen[p.key]; exists {
+				return true
+			}
+			seen[p.key] = struct{}{}
+			continue
+		}
 		keys = append(keys, p.key)
+		if len(keys) == len(storage) {
+			seen = make(map[string]struct{}, len(keys))
+			for _, key := range keys {
+				if _, exists := seen[key]; exists {
+					return true
+				}
+				seen[key] = struct{}{}
+			}
+			keys = nil
+		}
+	}
+	if seen != nil {
+		return false
 	}
 	slices.Sort(keys)
 	for i := 1; i < len(keys); i++ {
@@ -285,7 +308,10 @@ func repeatedQueryPart(part string) (result repeatedQueryPartResult, ok bool) {
 	// escaped or invalid UTF-8 characters, is parsed alone to be compared in the same way as
 	// the one stored in r.queryMap.
 	if !gstr.IsPlainQueryKey(rawKey) {
-		m, _ := gstr.Parse(part)
+		m, err := gstr.Parse(part)
+		if err != nil {
+			return result, false
+		}
 		for k, v := range m {
 			if s, isString := v.(string); isString {
 				return repeatedQueryPartResult{key: k, value: s}, true
