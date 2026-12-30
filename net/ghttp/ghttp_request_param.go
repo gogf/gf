@@ -503,7 +503,7 @@ func (r *Request) parseForm() {
 		}
 		if len(r.PostForm) > 0 {
 			// Parse the form data using united parsing way.
-			params := ""
+			var params strings.Builder
 			for name, values := range r.PostForm {
 				// Invalid parameter name.
 				// Only allow chars of: '\w', '[', ']', '-'.
@@ -514,35 +514,41 @@ func (r *Request) parseForm() {
 					if s := gstr.Trim(name + strings.Join(values, " ")); len(s) > 0 {
 						if s[0] == '{' && s[len(s)-1] == '}' || s[0] == '<' && s[len(s)-1] == '>' {
 							r.bodyContent = []byte(s)
-							params = ""
+							params.Reset()
 							break
 						}
 					}
 				}
 				if len(values) == 1 {
-					if len(params) > 0 {
-						params += "&"
+					if params.Len() > 0 {
+						params.WriteByte('&')
 					}
-					params += name + "=" + gurl.Encode(values[0])
+					params.WriteString(name)
+					params.WriteByte('=')
+					params.WriteString(gurl.Encode(values[0]))
 				} else {
 					if len(name) > 2 && name[len(name)-2:] == "[]" {
 						name = name[:len(name)-2]
 						for _, v := range values {
-							if len(params) > 0 {
-								params += "&"
+							if params.Len() > 0 {
+								params.WriteByte('&')
 							}
-							params += name + "[]=" + gurl.Encode(v)
+							params.WriteString(name)
+							params.WriteString("[]=")
+							params.WriteString(gurl.Encode(v))
 						}
 					} else {
-						if len(params) > 0 {
-							params += "&"
+						if params.Len() > 0 {
+							params.WriteByte('&')
 						}
-						params += name + "=" + gurl.Encode(values[len(values)-1])
+						params.WriteString(name)
+						params.WriteByte('=')
+						params.WriteString(gurl.Encode(values[len(values)-1]))
 					}
 				}
 			}
-			if params != "" {
-				if r.formMap, err = gstr.Parse(params); err != nil {
+			if params.Len() > 0 {
+				if r.formMap, err = gstr.Parse(params.String()); err != nil {
 					panic(gerror.WrapCode(gcode.CodeInvalidParameter, err, "Parse request parameters failed"))
 				}
 			}

@@ -112,11 +112,11 @@ func BeEncodeBool(b bool) []byte {
 }
 
 func BeEncodeInt(i int) []byte {
-	if i <= math.MaxInt8 {
+	if i >= math.MinInt8 && i <= math.MaxInt8 {
 		return BeEncodeInt8(int8(i))
-	} else if i <= math.MaxInt16 {
+	} else if i >= math.MinInt16 && i <= math.MaxInt16 {
 		return BeEncodeInt16(int16(i))
-	} else if i <= math.MaxInt32 {
+	} else if i >= math.MinInt32 && i <= math.MaxInt32 {
 		return BeEncodeInt32(int32(i))
 	} else {
 		return BeEncodeInt64(int64(i))
@@ -193,15 +193,19 @@ func BeEncodeFloat64(f float64) []byte {
 	return b
 }
 
+// BeDecodeToInt decodes `b` as a signed integer in big-endian byte order. It reverses BeEncodeInt.
+//
+// A value of 1, 2, 4 or 8 bytes with its highest bit set is negative, e.g. the byte 0xff decodes to -1.
+// Use BeDecodeToUint for unsigned values, it decodes the same byte to 255.
 func BeDecodeToInt(b []byte) int {
 	if len(b) < 2 {
-		return int(BeDecodeToUint8(b))
+		return int(BeDecodeToInt8(b))
 	} else if len(b) < 3 {
-		return int(BeDecodeToUint16(b))
+		return int(BeDecodeToInt16(b))
 	} else if len(b) < 5 {
-		return int(BeDecodeToUint32(b))
+		return int(BeDecodeToInt32(b))
 	} else {
-		return int(BeDecodeToUint64(b))
+		return int(BeDecodeToInt64(b))
 	}
 }
 

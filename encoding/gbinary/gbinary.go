@@ -81,6 +81,10 @@ func EncodeFloat64(f float64) []byte {
 	return LeEncodeFloat64(f)
 }
 
+// DecodeToInt decodes `b` as a signed integer in little-endian byte order. It reverses EncodeInt.
+//
+// A value of 1, 2, 4 or 8 bytes with its highest bit set is negative, e.g. the byte 0xff decodes to -1.
+// Use DecodeToUint for unsigned values, it decodes the same byte to 255.
 func DecodeToInt(b []byte) int {
 	return LeDecodeToInt(b)
 }

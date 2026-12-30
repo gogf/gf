@@ -8,6 +8,7 @@ package gbinary_test
 
 import (
 	"math"
+	"strconv"
 	"testing"
 
 	"github.com/gogf/gf/v2/encoding/gbinary"
@@ -148,5 +149,95 @@ func Test_EncodeBitsToBytes(t *testing.T) {
 		backing := []gbinary.Bit{1, 1, 0, 1, 1, 1}
 		t.Assert(gbinary.EncodeBitsToBytes(backing[:3]), []byte{0xC0})
 		t.Assert(backing, []gbinary.Bit{1, 1, 0, 1, 1, 1})
+	})
+}
+
+func Test_EncodeAndDecodeInt(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		type intCase struct {
+			value    int
+			byteSize int
+		}
+		cases := []intCase{
+			{math.MinInt8, 1},
+			{-1, 1},
+			{0, 1},
+			{math.MaxInt8, 1},
+			{math.MinInt16, 2},
+			{-1000, 2},
+			{math.MinInt8 - 1, 2},
+			{math.MaxInt8 + 1, 2},
+			{math.MaxInt16, 2},
+			{math.MinInt32, 4},
+			{-100000, 4},
+			{math.MinInt16 - 1, 4},
+			{math.MaxInt16 + 1, 4},
+			{math.MaxInt32, 4},
+		}
+		if strconv.IntSize == 64 {
+			// Compute 64-bit boundary values via int64 variables so this compiles on 32-bit targets.
+			var (
+				belowMinInt32 = int64(math.MinInt32) - 1
+				aboveMaxInt32 = int64(math.MaxInt32) + 1
+			)
+			cases = append(cases,
+				intCase{math.MinInt, 8},
+				intCase{int(belowMinInt32), 8},
+				intCase{int(aboveMaxInt32), 8},
+				intCase{math.MaxInt, 8},
+			)
+		}
+
+		for _, tc := range cases {
+			encoded := gbinary.EncodeInt(tc.value)
+			t.Assert(len(encoded), tc.byteSize)
+			t.Assert(gbinary.DecodeToInt(encoded), tc.value)
+
+			leEncoded := gbinary.LeEncodeInt(tc.value)
+			t.Assert(len(leEncoded), tc.byteSize)
+			t.Assert(gbinary.LeDecodeToInt(leEncoded), tc.value)
+
+			beEncoded := gbinary.BeEncodeInt(tc.value)
+			t.Assert(len(beEncoded), tc.byteSize)
+			t.Assert(gbinary.BeDecodeToInt(beEncoded), tc.value)
+
+			// Verify Encode / LeEncode / BeEncode dispatch for int as well.
+			t.Assert(gbinary.DecodeToInt(gbinary.Encode(tc.value)), tc.value)
+			t.Assert(gbinary.LeDecodeToInt(gbinary.LeEncode(tc.value)), tc.value)
+			t.Assert(gbinary.BeDecodeToInt(gbinary.BeEncode(tc.value)), tc.value)
+		}
+	})
+}
+
+func Test_DecodeToInt_RawBytes(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		cases := []struct {
+			le     []byte
+			signed int
+			raw    uint
+		}{
+			{[]byte{0x7f}, 127, 127},
+			{[]byte{0x80}, -128, 128},
+			{[]byte{0xff}, -1, 255},
+			{[]byte{0xff, 0x7f}, 32767, 32767},
+			{[]byte{0x18, 0xfc}, -1000, 64536},
+			{[]byte{0xff, 0xff}, -1, 65535},
+			{[]byte{0x60, 0x79, 0xfe, 0xff}, -100000, 4294867296},
+			{[]byte{0xff, 0xff, 0xff, 0xff}, -1, math.MaxUint32},
+			{[]byte{0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff}, -1, math.MaxUint},
+		}
+		for _, tc := range cases {
+			t.Assert(gbinary.DecodeToInt(tc.le), tc.signed)
+			t.Assert(gbinary.DecodeToUint(tc.le), tc.raw)
+			t.Assert(gbinary.LeDecodeToInt(tc.le), tc.signed)
+			t.Assert(gbinary.LeDecodeToUint(tc.le), tc.raw)
+
+			be := make([]byte, len(tc.le))
+			for i, b := range tc.le {
+				be[len(be)-1-i] = b
+			}
+			t.Assert(gbinary.BeDecodeToInt(be), tc.signed)
+			t.Assert(gbinary.BeDecodeToUint(be), tc.raw)
+		}
 	})
 }
