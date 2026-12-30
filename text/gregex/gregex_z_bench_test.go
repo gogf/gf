@@ -35,15 +35,19 @@ func Benchmark_GF_IsMatchString_Parallel(b *testing.B) {
 
 func Benchmark_GF_ReplaceString(b *testing.B) {
 	for i := 0; i < b.N; i++ {
-		_, _ = gregex.ReplaceString(`\s+`, " ", src)
+		if _, err := gregex.ReplaceString(`\s+`, " ", src); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
 
 func Benchmark_GF_ReplaceStringFunc(b *testing.B) {
 	for i := 0; i < b.N; i++ {
-		_, _ = gregex.ReplaceStringFunc(`\s+`, src, func(s string) string {
+		if _, err := gregex.ReplaceStringFunc(`\s+`, src, func(s string) string {
 			return s
-		})
+		}); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
 
