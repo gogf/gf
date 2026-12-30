@@ -817,7 +817,10 @@ func hasRepeatedQueryKeyByParse(rawQuery string) bool {
 		}
 		if strings.ContainsAny(key, "%+ .['\"") || !utf8.ValidString(key) {
 			var isPlain bool
-			m, _ := gstr.Parse(part)
+			m, err := gstr.Parse(part)
+			if err != nil {
+				continue
+			}
 			for k, v := range m {
 				key = k
 				_, isPlain = v.(string)
