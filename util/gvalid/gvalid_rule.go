@@ -4,6 +4,8 @@
 // If a copy of the MIT was not distributed with this file,
 // You can obtain one at https://github.com/gogf/gf.
 
+// This file provides the unified resolution and dispatch of validation rules.
+
 package gvalid
 
 import (
@@ -35,6 +37,8 @@ type ruleInput struct {
 	caseInsensitive bool
 }
 
+// builtinRuleEntries stores a read-only snapshot of the built-in rules and their default
+// messages, collected once at package initialization.
 var builtinRuleEntries = func() map[string]ruleEntry {
 	rules := builtin.AllRules()
 	entries := make(map[string]ruleEntry, len(rules))
