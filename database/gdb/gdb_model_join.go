@@ -255,6 +255,8 @@ func (m *Model) getTableNameByPrefixOrAlias(prefixOrAlias string) string {
 // getTableNameForPrefix returns the name of the table that the column prefix `prefix` of a where
 // condition refers to, for mapping and filtering the fields of a struct condition: the name of the
 // matching table reference without its alias and schema parts, or "" if no reference matches.
+// The bare name of a table is matched only for a reference without alias, as an alias of another
+// table shadows it.
 func (m *Model) getTableNameForPrefix(prefix string) string {
 	if prefix == "" {
 		return ""
@@ -265,7 +267,7 @@ func (m *Model) getTableNameForPrefix(prefix string) string {
 			continue
 		}
 		table := m.db.GetCore().guessPrimaryTableName(ref.table)
-		if m.unquoteIdentifier(ref.prefix) == prefix || (table != "" && table == prefix) {
+		if m.unquoteIdentifier(ref.prefix) == prefix || (!ref.alias && table == prefix) {
 			return table
 		}
 	}

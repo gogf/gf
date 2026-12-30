@@ -11,6 +11,7 @@ package gdb
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/gogf/gf/v2/test/gtest"
@@ -152,5 +153,54 @@ func Test_Model_Having_AutoPrefix(t *testing.T) {
 			Having(query{Id: 1}).
 			getFormattedSqlAndArgs(ctx, SelectTypeDefault, false)
 		t.Assert(sql, `SELECT * FROM "s"."a" LEFT JOIN "s"."b" ON (s.b.id=s.a.id) HAVING "a"."id"=?`)
+	})
+}
+
+// perTableFieldsFakeDB returns the fields of each table by its name.
+type perTableFieldsFakeDB struct {
+	*dialectFakeDB
+	tableColumns map[string][]string
+}
+
+func newPerTableFieldsFakeDB(tableColumns map[string][]string) *perTableFieldsFakeDB {
+	db := &perTableFieldsFakeDB{
+		dialectFakeDB: newDialectFakeDB(),
+		tableColumns:  tableColumns,
+	}
+	db.Core.db = db
+	return db
+}
+
+func (d *perTableFieldsFakeDB) TableFields(_ context.Context, table string, schema ...string) (map[string]*TableField, error) {
+	d.lookups = append(d.lookups, strings.Join(schema, ",")+"#"+table)
+	columns := d.tableColumns[table]
+	fields := make(map[string]*TableField, len(columns))
+	for i, column := range columns {
+		fields[column] = &TableField{Index: i, Name: column, Type: "datetime"}
+	}
+	return fields, nil
+}
+
+// Test_Model_WherePrefix_AliasShadowsTableName asserts that the alias of a joined table shadows
+// the bare name of the main table: the conditions with the prefix `a` are mapped by the joined
+// table `b` that is aliased as `a`, not by the main table `a`.
+func Test_Model_WherePrefix_AliasShadowsTableName(t *testing.T) {
+	var ctx = context.Background()
+	gtest.C(t, func(t *gtest.T) {
+		db := newPerTableFieldsFakeDB(map[string][]string{
+			"a": {"id", "lang"},
+			"b": {"id", "title"},
+		})
+		type query struct {
+			Id    int
+			Title string
+		}
+		sql, args := db.Model("a x").
+			LeftJoin("b", "a", "b.id=a.id").
+			WherePrefix("a", query{Id: 1, Title: "t"}).
+			getFormattedSqlAndArgs(ctx, SelectTypeDefault, false)
+		t.Assert(sql, `SELECT * FROM "a" x LEFT JOIN "b" AS "a" ON (b.id=a.id) WHERE a."id"=? AND a."title"=?`)
+		t.Assert(args, []any{1, "t"})
+		t.Assert(db.lookups[0], "#b")
 	})
 }
