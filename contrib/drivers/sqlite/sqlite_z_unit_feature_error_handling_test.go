@@ -8,6 +8,7 @@ package sqlite_test
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	"github.com/gogf/gf/v2/database/gdb"
@@ -124,6 +125,42 @@ func Test_Model_Scan_InvalidPointer(t *testing.T) {
 		var str string
 		err := db.Model(table).Where("id", 1).Scan(&str)
 		t.AssertNE(err, nil)
+	})
+}
+
+// Test_Model_Scan_BuiltinTypeSlice tests Scan with slices of builtin types,
+// which returns an error the same as Scan with a single builtin type value.
+func Test_Model_Scan_BuiltinTypeSlice(t *testing.T) {
+	table := createInitTable()
+	defer dropTable(table)
+
+	gtest.C(t, func(t *gtest.T) {
+		var ids []int
+		err := db.Model(table).Fields("id").Scan(&ids)
+		t.AssertNE(err, nil)
+		t.Assert(len(ids), 0)
+
+		var passports []string
+		err = db.Model(table).Fields("passport").Scan(&passports)
+		t.AssertNE(err, nil)
+		t.Assert(len(passports), 0)
+
+		err = db.GetScan(ctx, &ids, fmt.Sprintf("SELECT id FROM %s", table))
+		t.AssertNE(err, nil)
+		t.Assert(len(ids), 0)
+	})
+	// It returns the same error when no record is found.
+	gtest.C(t, func(t *gtest.T) {
+		var ids []int
+		err := db.Model(table).Fields("id").Where("id > ?", 1000).Scan(&ids)
+		t.AssertNE(err, nil)
+	})
+	// Array retrieves the values of a single column.
+	gtest.C(t, func(t *gtest.T) {
+		array, err := db.Model(table).Fields("id").OrderAsc("id").Array()
+		t.AssertNil(err)
+		t.Assert(len(array), TableSize)
+		t.Assert(array[0].Int(), 1)
 	})
 }
 
