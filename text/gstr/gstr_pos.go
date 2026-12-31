@@ -7,6 +7,7 @@
 package gstr
 
 import (
+	"sort"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -67,7 +68,22 @@ func indexFoldBounded(s, search string, last bool, maxStart int) (start, end int
 		}
 		return 0, 0
 	}
-	for from, to := 0, len(lower); ; {
+	// Clamp the end once so that every match in `lower[:to]` starts at or before
+	// `maxStart` in `s`. Stepping back on each match past the bound would be
+	// O(N * M) on strings with many matches after it.
+	to := len(lower)
+	if last && maxStart >= 0 {
+		maxPos := maxStart
+		if offsets != nil {
+			// `offsets` is non-decreasing and offsets[0] is 0, so this is the last
+			// folded index whose original byte offset is at most maxStart.
+			maxPos = sort.Search(len(lower), func(i int) bool { return offsets[i] > maxStart }) - 1
+		}
+		if maxPos < len(lower)-len(searchLower) {
+			to = maxPos + len(searchLower)
+		}
+	}
+	for from := 0; ; {
 		var pos int
 		if last {
 			pos = strings.LastIndex(lower[:to], searchLower)
@@ -79,23 +95,11 @@ func indexFoldBounded(s, search string, last bool, maxStart int) (start, end int
 		}
 		end = pos + len(searchLower)
 		if offsets == nil {
-			if maxStart < 0 || pos <= maxStart {
-				return pos, end
-			}
-			// Skip this match and keep looking for an earlier one, which may overlap it.
-			to = end - 1
-			continue
+			return pos, end
 		}
 		// A match that starts or ends inside a rune of `s` is not a match.
 		if (pos == 0 || offsets[pos] != offsets[pos-1]) && offsets[end] != offsets[end-1] {
-			if maxStart < 0 || offsets[pos] <= maxStart {
-				return offsets[pos], offsets[end]
-			}
-			// A fold can change a rune's byte width (the Kelvin sign is 3 bytes
-			// and lowers to "k", 1 byte), so a match in the folded string may
-			// start past the bound. Keep looking earlier without cutting `s`.
-			to = end - 1
-			continue
+			return offsets[pos], offsets[end]
 		}
 		from, to = pos+1, end-1
 	}

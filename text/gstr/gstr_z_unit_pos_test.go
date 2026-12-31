@@ -9,7 +9,9 @@
 package gstr_test
 
 import (
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/gogf/gf/v2/test/gtest"
 	"github.com/gogf/gf/v2/text/gstr"
@@ -193,6 +195,18 @@ func Test_PosRI(t *testing.T) {
 		t.Assert(gstr.PosRI("İstanbul İstanbul", "istanbul"), 10)
 		t.Assert(gstr.PosRI("istanbul istanbul", "İstanbul"), 9)
 		t.Assert(gstr.PosRI("\xb8世界", "\xb8"), 0)
+	})
+}
+
+// A negative offset with many matches past the start bound must stay linear:
+// the search is clamped once instead of stepping back match by match.
+func Test_PosRI_NegativeOffsetRepeatedMatches(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		haystack := strings.Repeat("a", 50000)
+		needle := strings.Repeat("a", 25000)
+		start := time.Now()
+		t.Assert(gstr.PosRI(haystack, needle, -50000), 0)
+		t.Assert(time.Since(start) < 100*time.Millisecond, true)
 	})
 }
 
