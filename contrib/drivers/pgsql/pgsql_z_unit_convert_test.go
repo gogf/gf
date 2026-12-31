@@ -431,6 +431,7 @@ func Test_ConvertValueForLocal(t *testing.T) {
 // Test_ConvertValueForField_Slice tests that only the structure of a slice is converted for an
 // array field, and that its strings, and bytes written to a text field, keep their content.
 func Test_ConvertValueForField_Slice(t *testing.T) {
+	type payload []byte
 	var (
 		ctx    = context.Background()
 		driver = pgsql.Driver{}
@@ -458,6 +459,10 @@ func Test_ConvertValueForField_Slice(t *testing.T) {
 			// Bytes for other fields.
 			{"text", []byte(`{"a":["b\u003cc"]}`), `{"a":["b\u003cc"]}`},
 			{"varchar", json.RawMessage(`[1,2]`), `[1,2]`},
+			{"text", []byte(`[ 1, 2 ]`), `[ 1, 2 ]`},
+			{"text", json.RawMessage(`[ 1, 2 ]`), `[ 1, 2 ]`},
+			{"text", payload(`[ 1, 2 ]`), `[ 1, 2 ]`},
+			{"_int4", json.RawMessage(`[ 1, 2 ]`), `{ 1, 2 }`},
 		} {
 			result, err := driver.ConvertValueForField(ctx, item.fieldType, item.value)
 			t.AssertNil(err)

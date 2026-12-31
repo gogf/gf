@@ -54,12 +54,15 @@ var arrayElementReplacer = strings.NewReplacer(`\`, `\\`, `"`, `\"`)
 // they are kept as they are. The exception is a JSON array in bytes for an array field, whose
 // type name starts with "_": like any other slice, it is formatted as an array literal.
 func formatSliceValue(fieldType string, value any) string {
-	content := gconv.String(value)
-	if reflect.TypeOf(value).Elem().Kind() == reflect.Uint8 &&
-		!(strings.HasPrefix(fieldType, "_") && strings.HasPrefix(strings.TrimSpace(content), "[")) {
+	if reflect.TypeOf(value).Elem().Kind() == reflect.Uint8 {
+		// Read named byte slices directly. JSON marshaling may compact or base64-encode them.
+		content := string(reflect.ValueOf(value).Bytes())
+		if strings.HasPrefix(fieldType, "_") && strings.HasPrefix(strings.TrimSpace(content), "[") {
+			return formatArrayLiteral(content)
+		}
 		return content
 	}
-	return formatArrayLiteral(content)
+	return formatArrayLiteral(gconv.String(value))
 }
 
 // formatArrayLiteral converts the JSON array `content` to an array literal, for example
