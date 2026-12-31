@@ -178,6 +178,40 @@ func newTestServingRequest(t testing.TB, handler any, body string, headers ...ma
 	return serveTestRequest(t, s, funcInfo, body, headers...)
 }
 
+// Test_HandleAfterRequestDone_Panic keeps the recorded status consistent with the wire response.
+func Test_HandleAfterRequestDone_Panic(t *testing.T) {
+	for _, flushed := range []bool{false, true} {
+		gtest.C(t, func(t *gtest.T) {
+			var (
+				s        = GetServer(guid.S())
+				recorder = httptest.NewRecorder()
+				logs     strings.Builder
+				want     = http.StatusInternalServerError
+			)
+			s.sessionManager = gsession.New(time.Hour, gsession.NewStorageMemory())
+			s.SetErrorLogEnabled(true)
+			s.SetLogStdout(false)
+			s.Logger().SetWriter(&logs)
+			r := newRequest(s, httptest.NewRequest(http.MethodGet, "/", nil), recorder)
+			r.Response.WriteHeader(http.StatusOK)
+			r.Response.Write("body")
+			if flushed {
+				r.Response.Flush()
+				want = http.StatusOK
+			}
+			func() {
+				defer s.handleAfterRequestDone(r)
+				panic(gerror.New("uncoded hook panic"))
+			}()
+			t.Assert(recorder.Code, want)
+			t.Assert(r.Response.Status, want)
+			t.Assert(recorder.Body.String(), "body")
+			t.Assert(r.Response.BufferLength(), 0)
+			t.Assert(strings.Contains(logs.String(), "uncoded hook panic"), true)
+		})
+	}
+}
+
 // Test_RequestTags_Scan tests the prechecking of the struct tag usages at
 // handler registration.
 func Test_RequestTags_Scan(t *testing.T) {

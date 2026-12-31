@@ -190,14 +190,13 @@ func (s *Server) handleAfterRequestDone(request *Request) {
 		s.handleErrorLog(request.error, request)
 	}
 	if exception != nil {
-		if request.Response.BufferLength() > 0 {
-			request.Response.WriteHeader(http.StatusInternalServerError)
-		} else {
-			request.Response.WriteStatus(http.StatusInternalServerError)
-		}
-		// The panic skipped the output of ServeHTTP. Without the flush, http.Server would respond
-		// with status 200 and empty content.
+		// Record the error even after output, but keep the status already sent to the client.
 		if !request.Response.IsHeaderWrote() {
+			if request.Response.BufferLength() > 0 {
+				request.Response.WriteHeader(http.StatusInternalServerError)
+			} else {
+				request.Response.WriteStatus(http.StatusInternalServerError)
+			}
 			request.Response.Flush()
 		}
 		if v, ok := exception.(error); ok {
