@@ -4,7 +4,7 @@ description: >-
   在 GoFrame（gogf/gf）仓库内做两个版本/提交之间的性能基准对比：请求级用公开 API 基准走完整 ServeHTTP（JSON、无 v 标签、Query、重复 key、Form 等场景），组件级用各包自带基准外加 gstr 等自建基准；两个干净 worktree、同一份基准代码、同容器交替采样，过滤校准样本与伪变化，归因到 PR，按用户选择只回复结论或输出不含本机信息的对比文档。
   仅当用户明确要求对比两个版本/提交（release、tag、branch、commit）的性能、分配或 allocs，或复盘某一年度的性能提升，或点名 gf-bench-compare 时使用；单次改动的回归基准、单个函数/包的 profile 分析、泛泛的性能咨询不要使用。开始测试前必须确认基线与目标版本、测试范围（请求级 / 组件级 / 两者，组件级全包筛选或指定包）以及输出形式（仅回复 / 仓库内文档 / 对外文档）；用户未明确给出时先用结构化选项询问（版本选项写当时真实的 tag/commit），不得自行假定。禁止在脏工作区或不同基准代码上对比；ghash、grpool、有状态容器基准不得纳入结论。
   仅用于 GoFrame 仓库内的版本性能对比，必须由用户手动触发，禁止自动运行。
-compatibility: 需要 git、Docker（官方 golang:1.25 镜像）、Python 3、bash；容器需挂载模块缓存与构建缓存（任意 Docker 卷或宿主 GOMODCACHE/GOCACHE）；Windows Git Bash 下必须设置 MSYS_NO_PATHCONV=1。
+compatibility: 需要 git、Docker（官方 golang:1.25 镜像）、bash；容器需挂载模块缓存与构建缓存（任意 Docker 卷或宿主 GOMODCACHE/GOCACHE）；Windows Git Bash 下必须设置 MSYS_NO_PATHCONV=1。
 ---
 
 # GF Bench Compare
@@ -24,9 +24,10 @@ compatibility: 需要 git、Docker（官方 golang:1.25 镜像）、Python 3、b
 
 ## 环境与目录约定
 
+- 开始前先确认环境可用：`docker info` 正常、`docker run --rm golang:1.25 go version` 可运行（本地无镜像时首次会联网拉取）、当前仓库能建 git worktree、宿主 `GOMODCACHE`/`GOCACHE` 存在可挂载；任一不满足就停下告诉用户缺什么，不要继续。
 - worktree：`.worktree/perf-base`、`.worktree/perf-target`；若 `.worktree` 未被 `.git/info/exclude`/`.gitignore` 排除，先加入排除或改用仓库外临时目录。
 - 基准产物：`<TEMP>/gf2-bench/`（按本机临时目录自定，如 `/tmp/gf2-bench`、`$TEMP/gf2-bench`）；文件按 `<类型>-<side>-r<n>.txt` 命名（如 `ghttp-target-r1.txt`、`comp-base-r1.txt`、`focus-target-r2.txt`）。
-- 本 skill 附带文件：`zz_alloc_investigate_test.go.txt`（请求级公开 API 基准）、`zz_gstr_bench_test.go.txt`（gstr.Parse 组件基准）、`parse_bench.py`（结果解析）。
+- 本 skill 附带文件：`zz_alloc_investigate_test.go.txt`（请求级公开 API 基准）、`zz_gstr_bench_test.go.txt`（gstr.Parse 组件基准）、`parse_bench.py`（可选解析脚本，需要 Python 3）。
 - 容器：统一 `golang:1.25` 镜像（两侧 go.mod 的 go 指令为 1.23/1.25，同一镜像即可）；挂 `<repo worktree>:/gf`、`<bench-out>:/out`、模块缓存/构建缓存（宿主 `GOMODCACHE`/`GOCACHE` 或命名 Docker 卷，卷不存在会自动建空卷、首次需联网）到 `/go/pkg/mod`、`/root/.cache/go-build`；`-w /gf -e TZ=Asia/Shanghai`。Git Bash 下先 `export MSYS_NO_PATHCONV=1`。
 - 远端名以仓库实际配置为准（GoFrame 官方仓库常用 `upstream`，只有 `origin` 时替换）。
 
@@ -85,7 +86,7 @@ MSYS_NO_PATHCONV=1 docker run --rm \
 - 同步基准文件与编译检查同第 2 节。
 - 筛选轮（全包时）：`-p 1 <pkgs> -run '^$' -bench . -benchmem -benchtime 100ms -count 3`，交替 2 轮；抓出 `|CPU|>=5%`、B/op 或 allocs 变化的条目。
 - 聚焦轮（筛选轮有变化的包与关键包）：`-benchtime 200ms -count 5`，交替 2 轮。
-- 解析：`python parse_bench.py --base comp-base-r1.txt comp-base-r2.txt --target comp-target-r1.txt comp-target-r2.txt`（脚本在 skill 目录）。
+- 解析：有 Python 环境可直接 `python parse_bench.py --base comp-base-r1.txt comp-base-r2.txt --target comp-target-r1.txt comp-target-r2.txt`（脚本在 skill 目录）；没有 Python 则按第 5 节规则汇总各轮输出（剔除校准样本，CPU 取中位数，B/op、allocs/op 取众数），对比两侧变化。
 
 ## 5. 解析与判定
 
