@@ -10,6 +10,8 @@ package tpl
 import (
 	"context"
 	"errors"
+	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -292,6 +294,24 @@ func TestTableField_BuildTags(t *testing.T) {
 	})
 }
 
+// TestTableField_TagRoundTrip exercises the Go literal and the reflect tag grammar.
+func TestTableField_TagRoundTrip(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		for _, value := range []string{"say \"hi\"", "a\\b\nwith `ticks`"} {
+			field := &TableField{CustomTags: map[string]string{
+				"json": value, "orm": value, "description": value, "validate": value,
+			}}
+			tag, err := strconv.Unquote(field.BuildTags(TagBuildInput{WithOrmTag: true, DescriptionTag: true}))
+			t.AssertNil(err)
+			for name := range field.CustomTags {
+				got, ok := reflect.StructTag(tag).Lookup(name)
+				t.Assert(ok, true)
+				t.Assert(got, value)
+			}
+		}
+	})
+}
+
 func TestTableField_NameHelpers(t *testing.T) {
 	gtest.C(t, func(t *gtest.T) {
 		field := &TableField{
@@ -493,6 +513,9 @@ func TestTplObj_GetTables(t *testing.T) {
 		tables, err = tplObj.GetTables()
 		t.AssertNil(err)
 		t.Assert(len(tables), 0)
+		tplObj.in.Clear = true
+		_, err = tplObj.GetTables()
+		t.AssertNE(err, nil)
 		db.fieldsErr = nil
 
 		db.tablesErr = errors.New("tables error")

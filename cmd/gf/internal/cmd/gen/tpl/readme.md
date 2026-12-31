@@ -54,7 +54,7 @@ OPTION
     -c, --descriptionTag        add comment to description tag for each field
     -k, --noJsonTag             no json tag will be added for each field
     -m, --noModelComment        no model comment will be added for each field
-    -a, --clear                 delete all generated template files that do not exist in database
+    -a, --clear                 remove stale files from this template set and configured group (disabled with --link)
     -y, --typeMapping           custom local type mapping for generated struct attributes relevant to fields of table
     -fm, --fieldMapping         custom local type mapping for generated struct attributes relevant to specific fields of
                                 table

@@ -11,6 +11,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/gogf/gf/v2/database/gdb"
@@ -232,19 +233,23 @@ func (f *TableField) BuildTags(in TagBuildInput) string {
 	// JSON tag
 	if !in.NoJsonTag {
 		jsonValue := f.JsonTag(in.JsonOmitempty, in.JsonOmitemptyAuto)
-		tags = append(tags, fmt.Sprintf(`json:"%s"`, jsonValue))
+		tags = append(tags, "json:"+strconv.Quote(jsonValue))
 	}
 
 	// ORM tag
 	if in.WithOrmTag {
 		ormValue := f.OrmTag()
-		tags = append(tags, fmt.Sprintf(`orm:"%s"`, ormValue))
+		tags = append(tags, "orm:"+strconv.Quote(ormValue))
 	}
 
 	// Description tag
 	if in.DescriptionTag {
-		descValue := f.DescriptionTag()
-		tags = append(tags, fmt.Sprintf(`description:"%s"`, descValue))
+		// DescriptionTag already escapes quotes for templates. Quote the raw value once here.
+		descValue, ok := f.CustomTags["description"]
+		if !ok {
+			descValue = f.Comment
+		}
+		tags = append(tags, "description:"+strconv.Quote(descValue))
 	}
 
 	// Custom tags from CustomTags map
@@ -262,7 +267,7 @@ func (f *TableField) BuildTags(in TagBuildInput) string {
 
 		for _, k := range keys {
 			v := f.CustomTags[k]
-			tags = append(tags, fmt.Sprintf(`%s:"%s"`, k, v))
+			tags = append(tags, fmt.Sprintf("%s:%s", k, strconv.Quote(v)))
 		}
 	}
 
@@ -270,7 +275,12 @@ func (f *TableField) BuildTags(in TagBuildInput) string {
 		return ""
 	}
 
-	return "`" + strings.Join(tags, " ") + "`"
+	text := strings.Join(tags, " ")
+	// A backtick cannot be expressed inside a raw Go string literal.
+	if strings.Contains(text, "`") {
+		return strconv.Quote(text)
+	}
+	return "`" + text + "`"
 }
 
 // TagBuildInput for building tags

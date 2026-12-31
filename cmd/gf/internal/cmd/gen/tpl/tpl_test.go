@@ -382,6 +382,134 @@ func TestTpl_DefaultWithOrmTag(t *testing.T) {
 	})
 }
 
+// TestTpl_OfflineSQLite_DirectClear keeps outputs of other links even with matching group and table names.
+func TestTpl_OfflineSQLite_DirectClear(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		var (
+			root = t.TempDir()
+			in   = tpl.CGenTplInput{
+				Path: filepath.Join(root, "output"), TplPath: filepath.Join(root, "templates"),
+				Group: "default", Tables: "table_user", Clear: true,
+			}
+			primary = filepath.Join(in.Path, "table_user.primary.go")
+			archive = filepath.Join(in.Path, "table_user.archive.go")
+		)
+		t.AssertNil(gfile.PutContents(filepath.Join(in.TplPath, "model.tpl"), "package model\n"))
+		for _, name := range []string{"primary", "archive"} {
+			in.Link = createSQLiteTestDB(t, filepath.Join(root, name+".db"))
+			in.FileNamePattern = "{{.table.Name}}." + name
+			_, err := tpl.CGenTpl{}.Tpl(context.Background(), in)
+			t.AssertNil(err)
+			t.Assert(gstr.Contains(gfile.GetContents(filepath.Join(in.Path, "table_user."+name+".go")), in.Link), false)
+		}
+		t.Assert(gfile.Exists(primary), true)
+		t.Assert(gfile.Exists(archive), true)
+	})
+}
+
+// TestTpl_OfflineSQLite_BuildTag keeps a build constraint distinct from the ownership marker.
+func TestTpl_OfflineSQLite_BuildTag(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		var (
+			root = t.TempDir()
+			in   = tpl.CGenTplInput{
+				Path: filepath.Join(root, "output"), TplPath: filepath.Join(root, "templates"),
+				Link: createSQLiteTestDB(t, filepath.Join(root, "test.db")), Tables: "table_user", FileNamePattern: "model",
+			}
+			target = filepath.Join(in.Path, "model.go")
+		)
+		const original = "//go:build linux\n\npackage handwritten\n"
+		t.AssertNil(gfile.PutContents(filepath.Join(in.TplPath, "model.tpl"), "//go:build linux\n\npackage model\n"))
+		t.AssertNil(gfile.PutContents(target, original))
+		_, err := tpl.CGenTpl{}.Tpl(context.Background(), in)
+		t.AssertNE(err, nil)
+		t.Assert(gfile.GetContents(target), original)
+		t.AssertNil(gfile.RemoveFile(target))
+		for range 2 {
+			_, err = tpl.CGenTpl{}.Tpl(context.Background(), in)
+			t.AssertNil(err)
+			t.Assert(gstr.Contains(gfile.GetContents(target), "//go:build linux"), true)
+		}
+	})
+}
+
+// TestTpl_OfflineSQLite_Clear limits formatting and cleanup to this generator's output.
+func TestTpl_OfflineSQLite_Clear(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		var (
+			root      = t.TempDir()
+			out       = filepath.Join(root, "output")
+			templates = filepath.Join(root, "templates")
+			manual    = filepath.Join(out, "manual.go")
+			generated = filepath.Join(out, "table_user.gen.go")
+			source    = filepath.Join(templates, "{{.table.Name}}.gen.tpl")
+			link      = createSQLiteTestDB(t, filepath.Join(root, "test.db"))
+			in        = tpl.CGenTplInput{Path: out, TplPath: templates, Group: guid.S(), Tables: "table_user"}
+		)
+		t.AssertNil(gdb.AddConfigNode(in.Group, gdb.ConfigNode{Link: link}))
+		const original = "package   model\n"
+		t.AssertNil(gfile.PutContents(manual, original))
+		t.AssertNil(gfile.PutContents(source, "package model\n"))
+		_, err := tpl.CGenTpl{}.Tpl(context.Background(), in)
+		t.AssertNil(err)
+		t.Assert(gfile.GetContents(manual), original)
+		t.Assert(gfile.Exists(generated), true)
+		// Filtered generation must preserve an unselected table.
+		content := gfile.GetContents(generated)
+		t.Assert(gstr.Contains(content, link), false)
+		otherTable := filepath.Join(out, "other_table.gen.go")
+		t.AssertNil(gfile.PutContents(otherTable, gstr.Replace(content, "table_user", "other_table")))
+		in.Clear = true
+		in.FileNamePattern = "{{.table.Name}}.new"
+		// A second template set for the same group and table owns different files.
+		other := in
+		other.TplPath = filepath.Join(root, "other")
+		other.FileNamePattern = "{{.table.Name}}.other"
+		t.AssertNil(gfile.PutContents(filepath.Join(other.TplPath, "model.tpl"), "package model\n"))
+		_, err = tpl.CGenTpl{}.Tpl(context.Background(), other)
+		t.AssertNil(err)
+		t.Assert(gfile.Exists(generated), true)
+		// Use distinct paths to avoid depending on the view cache's file watcher.
+		t.AssertNil(gfile.RemoveFile(source))
+		badTemplate := filepath.Join(templates, "invalid-template.tpl")
+		t.AssertNil(gfile.PutContents(badTemplate, "{{if}}"))
+		_, err = tpl.CGenTpl{}.Tpl(context.Background(), in)
+		t.AssertNE(err, nil)
+		t.Assert(gfile.GetContents(manual), original)
+		t.Assert(gfile.Exists(generated), true)
+		// Successfully rendered but invalid Go must fail before any writes or cleanup.
+		t.AssertNil(gfile.RemoveFile(badTemplate))
+		badGo := filepath.Join(templates, "invalid-go.tpl")
+		t.AssertNil(gfile.PutContents(badGo, "package model\nfunc broken("))
+		_, err = tpl.CGenTpl{}.Tpl(context.Background(), in)
+		t.AssertNE(err, nil)
+		t.Assert(gfile.Exists(generated), true)
+		t.Assert(gfile.Exists(filepath.Join(out, "table_user.new.go")), false)
+		t.AssertNil(gfile.RemoveFile(badGo))
+		t.AssertNil(gfile.PutContents(source, "package model\n"))
+		_, err = tpl.CGenTpl{}.Tpl(context.Background(), in)
+		t.AssertNil(err)
+		t.Assert(gfile.GetContents(manual), original)
+		t.Assert(gfile.Exists(generated), false)
+		t.Assert(gfile.Exists(otherTable), true)
+		t.Assert(gfile.Exists(filepath.Join(out, "table_user.other.go")), true)
+		t.Assert(gfile.Exists(filepath.Join(out, "table_user.new.go")), true)
+		// A full configured-group run may clear a dropped table in this template set.
+		in.Tables = ""
+		_, err = tpl.CGenTpl{}.Tpl(context.Background(), in)
+		t.AssertNil(err)
+		t.Assert(gfile.Exists(otherTable), false)
+		t.Assert(gfile.Exists(filepath.Join(out, "table_user.other.go")), true)
+		// A manually maintained file at the intended destination also survives.
+		in.Tables = "table_user"
+		in.FileNamePattern = "manual"
+		_, err = tpl.CGenTpl{}.Tpl(context.Background(), in)
+		t.AssertNE(err, nil)
+		t.Assert(gfile.GetContents(manual), original)
+		t.Assert(gfile.Exists(filepath.Join(out, "table_user.new.go")), true)
+	})
+}
+
 func TestTpl_OfflineSQLite_DuplicateOutputFileName(t *testing.T) {
 	gtest.C(t, func(t *gtest.T) {
 		var (

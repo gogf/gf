@@ -204,13 +204,17 @@ func (t *TplObj) GetTables() (Tables, error) {
 
 	tables := make(Tables, 0, len(nameList))
 	for _, v := range nameList {
-		t, err := NewTable(t, v)
+		table, err := NewTable(t, v)
 		if err != nil {
+			// Incomplete metadata cannot identify stale output safely.
+			if t.in.Clear {
+				return nil, err
+			}
 			continue
 		}
 
-		t.SortFields(true)
-		tables = append(tables, t)
+		table.SortFields(true)
+		tables = append(tables, table)
 	}
 
 	return tables, nil
