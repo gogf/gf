@@ -304,50 +304,65 @@ func isWrappedOnCondition(tables string, open int) bool {
 	return false
 }
 
-// isTopLevel checks whether tables[pos] is outside every parenthesis group, quote and comment of
-// the tables string, so that a join clause found inside a sub query is not taken as a join of the
-// outer query.
-func isTopLevel(tables string, pos int) bool {
+// maskNestedTables returns a copy of the tables string of the same length in which the content of
+// every parenthesis group, quote and comment is blanked out, so that only the joins of the outer
+// query are found in it and their positions are valid for the original string.
+func maskNestedTables(tables string) string {
 	var (
-		depth int
-		quote byte
+		masked = []byte(tables)
+		depth  int
+		fill   = func(from, to int, c byte) {
+			for i := from; i < to; i++ {
+				masked[i] = c
+			}
+		}
 	)
-	for i := 0; i < pos && i < len(tables); i++ {
-		c := tables[i]
-		if quote != 0 {
-			if c == quote {
-				quote = 0
+	for i := 0; i < len(tables); i++ {
+		var (
+			c   = tables[i]
+			end = -1
+		)
+		switch {
+		case c == '\'' || c == '"' || c == '`':
+			// A quoted name is still a name of the join clause: keep it as one word.
+			if end = strings.IndexByte(tables[i+1:], c); end == -1 {
+				end = len(tables)
+			} else {
+				end += i + 2
 			}
-			continue
-		}
-		if c == '/' && i+1 < len(tables) && tables[i+1] == '*' {
-			end := strings.Index(tables[i+2:], "*/")
-			if end == -1 || i+end+3 >= pos {
-				return false
+			fill(i, end, 'x')
+			i = end - 1
+		case strings.HasPrefix(tables[i:], "/*"):
+			if end = strings.Index(tables[i+2:], "*/"); end == -1 {
+				end = len(tables)
+			} else {
+				end += i + 4
 			}
-			i += end + 3
-			continue
-		}
-		if c == '-' && i+1 < len(tables) && tables[i+1] == '-' {
-			end := strings.IndexByte(tables[i:], '\n')
-			if end == -1 || i+end >= pos {
-				return false
+			fill(i, end, ' ')
+			i = end - 1
+		case strings.HasPrefix(tables[i:], "--"):
+			if end = strings.IndexByte(tables[i:], '\n'); end == -1 {
+				end = len(tables)
+			} else {
+				end += i
 			}
-			i += end
-			continue
-		}
-		switch c {
-		case '\'', '"', '`':
-			quote = c
-		case '(':
-			depth++
-		case ')':
+			fill(i, end, ' ')
+			i = end - 1
+		case c == '(':
 			if depth > 0 {
-				depth--
+				masked[i] = 'x'
 			}
+			depth++
+		case c == ')' && depth > 0:
+			depth--
+			if depth > 0 {
+				masked[i] = 'x'
+			}
+		case depth > 0:
+			masked[i] = 'x'
 		}
 	}
-	return depth == 0 && quote == 0
+	return string(masked)
 }
 
 // getDeleteCondition builds the soft delete condition of the tables of the Model. If
@@ -364,9 +379,12 @@ func (m *softTimeMaintainer) getDeleteCondition(
 	}
 	conditionArray := garray.NewStrArray()
 	if gstr.Contains(tables, " JOIN ") {
+		// Only the joins of the outer query are looked up: the tables of a join inside a sub query
+		// are out of scope here, and a join inside a comment does not exist.
+		masked := maskNestedTables(tables)
 		// Base table.
-		if tableMatch := softDeletingBaseTablePattern.FindStringSubmatch(tables); len(tableMatch) > 1 {
-			conditionArray.Append(m.getConditionOfTableStringForSoftDeleting(ctx, tableMatch[1]))
+		if loc := softDeletingBaseTablePattern.FindStringSubmatchIndex(masked); loc != nil {
+			conditionArray.Append(m.getConditionOfTableStringForSoftDeleting(ctx, tables[loc[2]:loc[3]]))
 		}
 		// Multiple joined tables, exclude the sub query sql which contains char '(' and ')'.
 		var (
@@ -374,11 +392,7 @@ func (m *softTimeMaintainer) getDeleteCondition(
 			last    int
 			changed bool
 		)
-		for _, loc := range softDeletingJoinPrefixPattern.FindAllStringSubmatchIndex(tables, -1) {
-			// A join inside a sub query belongs to that query: its table is out of scope here.
-			if !isTopLevel(tables, loc[0]) {
-				continue
-			}
+		for _, loc := range softDeletingJoinPrefixPattern.FindAllStringSubmatchIndex(masked, -1) {
 			var (
 				prefix = tables[loc[0]:loc[1]]
 				table  = tables[loc[4]:loc[5]]

@@ -359,6 +359,23 @@ func Test_Model_SoftDelete_Join_RawTables(t *testing.T) {
 					`LEFT JOIN c z ON ("z"."deleted_at" IS NULL) AND (z.id=x.id) WHERE "x"."deleted_at" IS NULL`,
 			},
 			{
+				// A join that is only in a comment is not a join of the query.
+				`a x LEFT JOIN b y ON (y.id=x.id /* LEFT JOIN c z ON (z.id=x.id) */)`,
+				`SELECT * FROM "a" x LEFT JOIN b y ON ("y"."deleted_at" IS NULL) AND ` +
+					`(y.id=x.id /* LEFT JOIN c z ON (z.id=x.id) */) WHERE "x"."deleted_at" IS NULL`,
+			},
+			{
+				"a x -- LEFT JOIN c z ON (z.id=x.id)\nLEFT JOIN b y ON (y.id=x.id)",
+				"SELECT * FROM \"a\" x -- LEFT JOIN c z ON (z.id=x.id)\nLEFT JOIN b y ON (\"y\".\"deleted_at\" IS NULL) AND " +
+					`(y.id=x.id) WHERE "x"."deleted_at" IS NULL`,
+			},
+			{
+				// An unfinished join in a comment does not hide the join after it.
+				`a x /* LEFT JOIN c */ LEFT JOIN b y ON (y.id=x.id)`,
+				`SELECT * FROM "a" x /* LEFT JOIN c */ LEFT JOIN b y ON ("y"."deleted_at" IS NULL) AND (y.id=x.id) ` +
+					`WHERE "x"."deleted_at" IS NULL`,
+			},
+			{
 				// The join inside the sub query belongs to it: c is out of scope of the outer query.
 				`a x LEFT JOIN (SELECT b.id FROM b LEFT JOIN c ON (c.id=b.id)) AS y ON (y.id=x.id)`,
 				`SELECT * FROM "a" x LEFT JOIN (SELECT b.id FROM b LEFT JOIN c ON (c.id=b.id)) AS y ON (y.id=x.id) ` +
@@ -410,25 +427,25 @@ func Test_isWrappedOnCondition(t *testing.T) {
 	})
 }
 
-// Test_isTopLevel checks that a join clause is taken as a join of the outer query only outside
-// every parenthesis group, quote and comment of the tables string.
-func Test_isTopLevel(t *testing.T) {
+// Test_maskNestedTables checks that the content of every parenthesis group, quote and comment is
+// blanked out without moving the rest of the tables string.
+func Test_maskNestedTables(t *testing.T) {
 	gtest.C(t, func(t *gtest.T) {
-		const subQuery = `a x LEFT JOIN (SELECT b.id FROM b LEFT JOIN c ON (c.id=b.id)) AS y ON (y.id=x.id) LEFT JOIN d z ON (z.id=x.id)`
 		for _, c := range []struct {
 			tables string
-			pos    int
-			expect bool
+			expect string
 		}{
-			{subQuery, strings.Index(subQuery, "LEFT JOIN ("), true},
-			{subQuery, strings.Index(subQuery, "LEFT JOIN c"), false},
-			{subQuery, strings.Index(subQuery, "LEFT JOIN d"), true},
-			{`a x LEFT JOIN b y ON (y.t='(') LEFT JOIN c z ON (z.id=x.id)`, 31, true},
-			{`a x /* ( */ LEFT JOIN b y ON (y.id=x.id)`, 12, true},
-			{`a x /* LEFT JOIN b y ON (y.id=x.id) */`, 7, false},
-			{"a x -- LEFT JOIN b y ON (y.id=x.id)", 7, false},
+			{"a x LEFT JOIN b y ON (y.id=x.id)", "a x LEFT JOIN b y ON (xxxxxxxxx)"},
+			{"a JOIN (b JOIN (c)) y ON (1)", "a JOIN (xxxxxxxxxx) y ON (x)"},
+			{"a JOIN `b c` y ON (y.t=')')", "a JOIN xxxxx y ON (xxxxxxx)"},
+			{"a /* JOIN b */ JOIN c", "a              JOIN c"},
+			{"a -- JOIN b\nJOIN c", "a          \nJOIN c"},
+			{"a /* JOIN b", "a          "},
+			{"a -- JOIN b", "a          "},
+			{"a 'JOIN b", "a xxxxxxx"},
+			{"a ) JOIN b", "a ) JOIN b"},
 		} {
-			t.Assert(isTopLevel(c.tables, c.pos), c.expect)
+			t.Assert(maskNestedTables(c.tables), c.expect)
 		}
 	})
 }
