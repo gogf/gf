@@ -280,11 +280,15 @@ func (app *cRunApp) Rebuild(ctx context.Context, outputPath string) {
 		app.outputPath = outputPath
 	}
 	state := app.stateManager()
-	if app.isStopping() {
+	app.processMu.Lock()
+	if app.stopping {
+		app.processMu.Unlock()
 		return
 	}
+	previousGeneration := app.generation
 	previousStatus := state.Status()
 	state.BeginBuild(time.Now())
+	app.processMu.Unlock()
 	mlog.Printf("build: %s", app.File)
 	state.AppendLog(runstate.LogSourceRun, runstate.LogStreamInfo, fmt.Sprintf("build: %s", app.File))
 
@@ -298,9 +302,7 @@ func (app *cRunApp) Rebuild(ctx context.Context, outputPath string) {
 		}
 		state.CompleteBuild(buildResult)
 		appendBuildOutputLogs(state, buildResult.Output)
-		if previousStatus.PID > 0 && app.processAlive() {
-			state.RestoreProcessAfterBuildFailure(previousStatus.PID, previousStatus.Port)
-		}
+		app.restoreAfterBuildFailure(previousGeneration, previousStatus)
 		errorText := "build failed"
 		if buildErr != nil {
 			errorText = buildErr.Error()
@@ -336,7 +338,7 @@ func (app *cRunApp) Rebuild(ctx context.Context, outputPath string) {
 	}
 	callbacks := runstate.ProcessCallbacks{
 		OnLine: func(stream, line string) {
-			app.handleApplicationLine(stream, line)
+			app.handleApplicationLine(generation, stream, line)
 		},
 		OnExit: func(exitCode int, exitErr error) {
 			app.handleProcessExit(generation, exitCode, exitErr)
@@ -428,11 +430,18 @@ func appendBuildOutputLogs(state *runstate.Manager, output string) {
 }
 
 // handleApplicationLine records application output, detects the listen port and mirrors output.
-func (app *cRunApp) handleApplicationLine(stream, line string) {
+func (app *cRunApp) handleApplicationLine(generation uint64, stream, line string) {
 	state := app.stateManager()
 	state.AppendLog(runstate.LogSourceApp, runstate.LogStream(stream), line)
 	if port := runstate.DetectPortFromLine(line); port > 0 {
-		state.SetPort(port)
+		// While building, only an early callback from the new, unattached process
+		// may publish its port. The old process can still be writing to its pipes.
+		app.processMu.Lock()
+		if !app.stopping && app.generation == generation && app.exitedGeneration != generation &&
+			(app.process == nil || state.Status().Phase == runstate.PhaseRunning) {
+			state.SetPort(port)
+		}
+		app.processMu.Unlock()
 	}
 	writer := os.Stdout
 	if stream == "stderr" {
@@ -518,19 +527,18 @@ func (app *cRunApp) attachProcess(proc runProcess, generation uint64, port int) 
 	return true
 }
 
-// processAlive reports whether an attached application process is still running.
-func (app *cRunApp) processAlive() bool {
+// restoreAfterBuildFailure serializes the liveness check and restore with handleProcessExit.
+func (app *cRunApp) restoreAfterBuildFailure(generation uint64, previous runstate.Status) {
 	app.processMu.Lock()
-	proc := app.process
-	app.processMu.Unlock()
-	if proc == nil {
-		return false
+	defer app.processMu.Unlock()
+	if app.stopping || app.generation != generation || app.process == nil || previous.PID <= 0 {
+		return
 	}
 	select {
-	case <-proc.Done():
-		return false
+	case <-app.process.Done():
+		return
 	default:
-		return true
+		app.stateManager().RestoreProcessAfterBuildFailure(previous.PID, previous.Port)
 	}
 }
 
