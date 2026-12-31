@@ -233,6 +233,28 @@ func setupDefaultGroupTest(t *gtest.T, groups ...string) {
 	SetDefaultGroup(DefaultGroupName)
 }
 
+// Test_LookupInstance verifies that cache probes never create instances or outlive invalidation.
+func Test_LookupInstance(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		setupDefaultGroupTest(t, DefaultGroupName, "")
+		SetDefaultGroup("")
+		db, ok := LookupInstance()
+		t.Assert(ok, false)
+		t.AssertNil(db)
+
+		shared, err := Instance()
+		t.AssertNil(err)
+		t.Assert(shared.GetGroup(), "")
+		db, ok = LookupInstance("")
+		t.Assert(ok, true)
+		t.Assert(db == shared, true)
+
+		t.AssertNil(SetConfig(Config{}))
+		_, ok = LookupInstance("")
+		t.Assert(ok, false)
+	})
+}
+
 // Test_SetDefaultGroup_Concurrent checks both default lookups during and after group changes.
 func Test_SetDefaultGroup_Concurrent(t *testing.T) {
 	gtest.C(t, func(t *gtest.T) {

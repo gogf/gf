@@ -19,7 +19,6 @@ import (
 	"github.com/gogf/gf/v2/errors/gerror"
 	"github.com/gogf/gf/v2/frame/g"
 	"github.com/gogf/gf/v2/frame/gins"
-	"github.com/gogf/gf/v2/internal/instance"
 	"github.com/gogf/gf/v2/os/gcfg"
 	"github.com/gogf/gf/v2/os/gfile"
 	"github.com/gogf/gf/v2/os/glog"
@@ -79,14 +78,12 @@ func setupDatabase(t *gtest.T, config gdb.Config, adapter gcfg.Adapter) {
 		originalAdapter = gins.Config().GetAdapter()
 	)
 	t.Cleanup(func() {
-		instance.Clear()
 		gins.Config().SetAdapter(originalAdapter)
 		gdb.SetDefaultGroup(originalGroup)
 		if err := gdb.SetConfig(originalConfig); err != nil {
 			t.Errorf("restore database config: %v", err)
 		}
 	})
-	instance.Clear()
 	gins.Config().SetAdapter(adapter)
 	t.AssertNil(gdb.SetConfig(config))
 }
@@ -105,14 +102,12 @@ func Test_Database_DefaultGroupCache(t *testing.T) {
 		// An implicit lookup must not populate the literal "default" cache entry.
 		db := g.DB()
 		t.Assert(db.GetGroup(), reportGroup)
-		t.Assert(g.DB(gdb.DefaultGroupName).GetGroup(), gdb.DefaultGroupName)
+		explicit := g.DB(gdb.DefaultGroupName)
+		t.Assert(explicit.GetGroup(), gdb.DefaultGroupName)
 		t.Assert(g.DB(reportGroup) == db, true)
 		t.Assert(g.DB("") == db, true)
 
-		// An explicitly cached group must not mask the current default group.
-		instance.Clear()
-		explicit := g.DB(gdb.DefaultGroupName)
-		t.Assert(g.DB().GetGroup(), reportGroup)
+		// Both entry points must observe the same cache invalidation.
 		gdb.SetDefaultGroup(gdb.DefaultGroupName)
 		current, err := gdb.Instance(gdb.DefaultGroupName)
 		t.AssertNil(err)
@@ -176,6 +171,7 @@ func Test_Database_ConfigPrecedence(t *testing.T) {
 		wantErr gcode.Code
 	}{
 		{"mixed", `{"database":{"default":{"type":"default","host":"file"},"report":{"type":"default","host":"reports"}}}`, nil},
+		{"list", `{"database":{"report":[null,{"type":"default","host":"reports"}]}}`, nil},
 		{"grouped", `{"database":{"default":{"type":"default","host":"file"}}}`, gcode.CodeInvalidConfiguration},
 		{"single", `{"database":{"type":"default","host":"file"}}`, gcode.CodeInvalidConfiguration},
 		{"invalid", `{"database":{"report":{"link":"invalid"}}}`, gcode.CodeInvalidParameter},
@@ -203,41 +199,107 @@ func Test_Database_ConfigPrecedence(t *testing.T) {
 	}
 }
 
-// Test_Database_UnifiedInstance checks that the facade and gdb share the same cached instance.
+// failingDriver counts attempts to initialize a configured group.
+type failingDriver struct {
+	calls int
+	err   error
+}
+
+// New fails even when the driver is selected from a valid configuration.
+func (d *failingDriver) New(*gdb.Core, *gdb.ConfigNode) (gdb.DB, error) {
+	d.calls++
+	return nil, d.err
+}
+
+// Test_Database_DriverError ensures a configured driver is never retried as a missing group.
+func Test_Database_DriverError(t *testing.T) {
+	const driverName = "gins_failing_driver"
+	for _, code := range []gcode.Code{gcode.CodeInternalError, gcode.CodeInvalidConfiguration} {
+		t.Run(code.Message(), func(t *testing.T) {
+			gtest.C(t, func(t *gtest.T) {
+				driver := &failingDriver{err: gerror.NewCode(code, "driver initialization failed")}
+				t.AssertNil(gdb.Register(driverName, driver))
+				adapter, err := gcfg.NewAdapterContent(`{"database":{"report":{"type":"default"}}}`)
+				t.AssertNil(err)
+				setupDatabase(t, gdb.Config{reportGroup: {{Type: driverName}}}, adapter)
+
+				err = g.Try(t.Context(), func(context.Context) { g.DB(reportGroup) })
+				t.Assert(driver.calls, 1)
+				t.Assert(err == driver.err, true)
+			})
+		})
+	}
+}
+
+// Test_Database_MissingConfig checks both missing files and missing database sections.
+func Test_Database_MissingConfig(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		file, err := gcfg.NewAdapterFile(gfile.Join(t.TempDir(), "missing.toml"))
+		t.AssertNil(err)
+		setupDatabase(t, gdb.Config{}, file)
+		lookup := func(context.Context) { g.DB() }
+		err = g.Try(t.Context(), lookup)
+		t.Assert(gerror.Code(err), gcode.CodeMissingConfiguration)
+		t.Assert(gerror.HasCode(err, gcode.CodeNotFound), true)
+
+		content, err := gcfg.NewAdapterContent(`{"other":true}`)
+		t.AssertNil(err)
+		gins.Config().SetAdapter(content)
+		err = g.Try(t.Context(), lookup)
+		t.Assert(gerror.Code(err), gcode.CodeMissingConfiguration)
+		t.Assert(gerror.HasCode(err, gcode.CodeNotFound), false)
+	})
+}
+
+// Test_Database_LoggerError verifies that a failed logger setup is not marked as complete.
+func Test_Database_LoggerError(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		adapter, err := gcfg.NewAdapterContent(`{"database":{"logger":{"level":"invalid"}}}`)
+		t.AssertNil(err)
+		setupDatabase(t, gdb.Config{reportGroup: {{Type: testDBDriver}}}, adapter)
+		err = g.Try(t.Context(), func(context.Context) { g.DB(reportGroup) })
+		t.Assert(gerror.Code(err), gcode.CodeInvalidParameter)
+
+		t.AssertNil(adapter.SetContent(`{"database":{"logger":{"prefix":"recovered"}}}`))
+		logger := g.DB(reportGroup).GetLogger().(*glog.Logger)
+		t.Assert(logger.GetConfig().Prefix, "recovered")
+	})
+}
+
+// Test_Database_UnifiedInstance checks that concurrent callers see the same ready instance
+// even if the empty default switches while the first caller reads configuration.
 func Test_Database_UnifiedInstance(t *testing.T) {
 	gtest.C(t, func(t *gtest.T) {
+		const workers = 64
 		adapter, err := gcfg.NewAdapterContent(`{"database":{"logger":{"prefix":"db-test"}}}`)
 		t.AssertNil(err)
 		setupDatabase(t, gdb.Config{
-			gdb.DefaultGroupName: {{Type: testDBDriver}},
-			reportGroup:          {{Type: testDBDriver, Host: "program"}},
-		}, adapter)
-		gdb.SetDefaultGroup(reportGroup)
+			reportGroup: {{Type: testDBDriver, Host: "program"}},
+		}, &switchingAdapter{Adapter: adapter})
+		gdb.SetDefaultGroup("")
 
 		var (
-			workers = 64
-			dbs     = make(chan gdb.DB, workers)
-			group   sync.WaitGroup
+			start = make(chan struct{})
+			dbs   [workers]gdb.DB
+			group sync.WaitGroup
 		)
-		for i := 0; i < workers; i++ {
-			group.Add(1)
-			go func() {
-				defer group.Done()
-				dbs <- g.DB(reportGroup)
-			}()
+		for i := range dbs {
+			group.Go(func() {
+				<-start
+				dbs[i] = g.DB()
+				logger, ok := dbs[i].GetLogger().(*glog.Logger)
+				if !ok || logger.GetConfig().Prefix != "db-test" {
+					t.Errorf("worker %d received an uninitialized logger", i)
+				}
+			})
 		}
+		close(start)
 		group.Wait()
-		close(dbs)
-		db := <-dbs
-		for concurrentDB := range dbs {
-			t.Assert(concurrentDB == db, true)
-		}
-		instanceDB, err := gdb.Instance(reportGroup)
+		db, err := gdb.Instance(reportGroup)
 		t.AssertNil(err)
-		t.Assert(db == instanceDB, true)
 		t.Assert(db.GetConfig().Host, "program")
-		logger, ok := db.GetLogger().(*glog.Logger)
-		t.Assert(ok, true)
-		t.Assert(logger.GetConfig().Prefix, "db-test")
+		for _, got := range dbs {
+			t.Assert(got == db, true)
+		}
 	})
 }

@@ -1045,6 +1045,12 @@ func newDBByConfigNode(node *ConfigNode, group string) (db DB, err error) {
 	return nil, gerror.NewCodef(gcode.CodeInvalidConfiguration, errorMsg, node.Type, node.Type)
 }
 
+// LookupInstance returns the cached instance without creating one.
+// Like Instance, an omitted or empty name selects the default group.
+func LookupInstance(name ...string) (DB, bool) {
+	return instances.Search(resolveGroup(name))
+}
+
 // Instance returns an instance for DB operations.
 // The parameter `name` specifies the configuration group name,
 // which is DefaultGroupName in default.
