@@ -142,9 +142,8 @@ func (c *Core) DoExec(ctx context.Context, link Link, sql string, args ...any) (
 		Type:          SqlTypeExecContext,
 		IsTransaction: link.IsTransaction(),
 	})
-	if err != nil {
-		return nil, err
-	}
+	// RowsAffected can fail after Exec succeeded. Preserve that result so
+	// callers can invalidate cached reads even when the count is unavailable.
 	return out.Result, err
 }
 

@@ -535,7 +535,7 @@ func TestSpecialWritesSQLPreview(t *testing.T) {
 }
 
 func TestInsertErrorsAfterWriteInvalidateNamedCache(t *testing.T) {
-	for _, operation := range []string{"batch", "mixed batch", "first write failed", "generated key"} {
+	for _, operation := range []string{"batch", "mixed batch", "first write failed", "affected rows failed", "generated key"} {
 		t.Run(operation, func(t *testing.T) {
 			db, mock := newRecordedDB(t)
 			gtest.C(t, func(t *gtest.T) {
@@ -574,6 +574,14 @@ func TestInsertErrorsAfterWriteInvalidateNamedCache(t *testing.T) {
 					result, insertErr := write.Batch(1).Insert(gdb.List{{"tenant": 2, "note": "failed"}, {"tenant": 2}})
 					err = insertErr
 					t.AssertNil(result)
+				case "affected rows failed":
+					// The database executed the write before the driver failed to report its count.
+					mock.ExpectExec(insert).WithArgs(2, "after").WillReturnResult(sqlmock.NewErrorResult(failed))
+					result, insertErr := write.Insert(gdb.Map{"tenant": 2, "note": "after"})
+					err = insertErr
+					t.AssertNE(result, nil)
+					_, affectedErr := result.RowsAffected()
+					t.Assert(errors.Is(affectedErr, failed), true)
 				case "generated key":
 					mock.ExpectQuery(generatedKeyFieldsQuery).WithArgs("items").WillReturnRows(sqlmock.NewRows(
 						[]string{"table_owner", "column_name", "is_primary"}).AddRow("app", "id", 1))
