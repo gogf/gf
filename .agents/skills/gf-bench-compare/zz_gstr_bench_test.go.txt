@@ -1,0 +1,36 @@
+// Temporary component benchmark using public API only,
+// so that it compiles against multiple GoFrame releases.
+package gstr_test
+
+import (
+	"testing"
+
+	"github.com/gogf/gf/v2/text/gstr"
+)
+
+const benchParsePlainQuery = "id=1&name=john&email=john%40example.com&phone=1234567890" +
+	"&age=18&score=99.5&active=true&region=cn&city=shanghai" +
+	"&address=street+1&company=acme&department=dev&title=engineer" +
+	"&tags=a&remark=hello+world&created_at=2026-01-02+03%3A04%3A05" +
+	"&updated_at=2026-01-02+03%3A04%3A06&creator_id=2&updater_id=3&tenant_id=4" +
+	"&status=1&extra1=x1&extra2=x2&extra3=x3"
+
+const benchParseComplexQuery = "user[name]=john&user[age]=18&ids[]=1&ids[]=2&file.name=a.txt&data=%E4%BD%A0%E5%A5%BD&a+b=c+d"
+
+func Benchmark_Parse_PlainQuery(b *testing.B) {
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		if _, err := gstr.Parse(benchParsePlainQuery); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func Benchmark_Parse_ComplexQuery(b *testing.B) {
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		if _, err := gstr.Parse(benchParseComplexQuery); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
