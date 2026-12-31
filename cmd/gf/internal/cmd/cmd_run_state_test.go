@@ -208,6 +208,39 @@ func TestRunApp_DetectedPortPreserved(t *testing.T) {
 	})
 }
 
+// TestRunApp_ReloadIgnoresOldPort covers late output during the build and shutdown.
+func TestRunApp_ReloadIgnoresOldPort(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		var (
+			root = t.TempDir()
+			app  = &cRunApp{File: "main.go", WorkspaceRoot: root, State: runstate.NewManager(root)}
+			old  runstate.ProcessCallbacks
+		)
+		app.buildFunc = func(context.Context, string) (runstate.BuildResult, error) {
+			if old.OnLine != nil {
+				old.OnLine("stdout", "Server started at :8080")
+			}
+			return runstate.BuildResult{Success: true}, nil
+		}
+		app.startFunc = func(_ context.Context, _ string, _ []string, cb runstate.ProcessCallbacks) (runProcess, error) {
+			if old.OnLine != nil {
+				return newFakeRunProcess(43), nil
+			}
+			old = cb
+			return &callbackRunProcess{
+				fakeRunProcess: newFakeRunProcess(42),
+				onTerminate:    func() { cb.OnLine("stdout", "Server started at :9090") },
+			}, nil
+		}
+		app.Rebuild(context.Background(), filepath.Join(root, "app"))
+		app.Rebuild(context.Background(), filepath.Join(root, "app"))
+		t.Assert(app.State.Status().PID, 43)
+		t.Assert(app.State.Status().Port, 0)
+		old.OnLine("stdout", "Server started at :7070")
+		t.Assert(app.State.Status().Port, 0)
+	})
+}
+
 func TestRunApp_ExitBeforeAttachStaysCrashed(t *testing.T) {
 	gtest.C(t, func(t *gtest.T) {
 		root := t.TempDir()
@@ -317,6 +350,27 @@ func TestRunApp_BuildFailureKeepsPreviousProcess(t *testing.T) {
 		t.Assert(status.LastError, "build failed")
 		t.Assert(status.Build.Success, false)
 		t.Assert(len(status.Build.Errors), 1)
+	})
+}
+
+// TestRunApp_ExitDuringFailedBuild verifies that a detached process cannot be restored.
+func TestRunApp_ExitDuringFailedBuild(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		var (
+			root = t.TempDir()
+			app  = &cRunApp{File: "main.go", WorkspaceRoot: root, State: runstate.NewManager(root)}
+			proc = newFakeRunProcess(42)
+		)
+		app.process = proc
+		app.generation = 1
+		app.State.MarkProcessStarted(proc.PID(), 8080)
+		app.buildFunc = func(context.Context, string) (runstate.BuildResult, error) {
+			app.handleProcessExit(1, 1, errors.New("exited"))
+			return runstate.BuildResult{ExitCode: 1}, errors.New("build failed")
+		}
+		app.Rebuild(context.Background(), filepath.Join(root, "app"))
+		t.Assert(app.State.Status().PID, 0)
+		t.Assert(app.State.Status().Phase, runstate.PhaseCrashed)
 	})
 }
 

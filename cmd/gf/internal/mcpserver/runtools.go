@@ -803,7 +803,9 @@ func (s *Server) findAliveRunTaskByRoot(root string) *runTask {
 // registerRunTask stores a newly started managed task.
 func (s *Server) registerRunTask(task *runTask) {
 	s.runMu.Lock()
-	if _, exists := s.runTasks[task.id]; !exists {
+	// A status request may have discovered this session before startup completed.
+	// Replace that snapshot so Close retains ownership of the local process.
+	if existing := s.runTasks[task.id]; existing == nil || !existing.managed {
 		s.runTasks[task.id] = task
 	}
 	s.runMu.Unlock()

@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -843,6 +844,42 @@ func TestRunTools_ServerCloseStopsManagedTask(t *testing.T) {
 		discovery, err := runstate.ReadDiscovery(rootDir)
 		t.AssertNil(err)
 		t.Assert(discovery, nil)
+		t.Assert(len(server.runTasks), 0)
+	})
+}
+
+// TestRunTools_DiscoveryBeforeRegistration checks ownership when a status request wins the race.
+func TestRunTools_DiscoveryBeforeRegistration(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		isolateRunTestTempDir(t)
+		var (
+			server  = newRunTestServer(t, nil, time.Second)
+			root    = server.workspace.root
+			manager = runstate.NewManager(root)
+			proc    = newFakeRunProcess(os.Getpid())
+			stops   atomic.Int32
+		)
+		control, err := runstate.StartControl(runstate.ControlOptions{
+			Root: root, Manager: manager,
+			Stop: func(context.Context) error {
+				stops.Add(1)
+				manager.MarkStopped()
+				proc.finish(0, nil)
+				return nil
+			},
+		})
+		t.AssertNil(err)
+		defer func() { t.AssertNil(control.Close(context.Background())) }()
+		discovery, err := runstate.ReadDiscovery(root)
+		t.AssertNil(err)
+		t.AssertNE(discovery, nil)
+		t.Assert(server.taskFromDiscovery(discovery).managed, false)
+		server.registerRunTask(&runTask{
+			id: discovery.SessionID, root: root, managed: true, process: proc, discovery: *discovery,
+		})
+		server.Close(context.Background())
+		server.Close(context.Background())
+		t.Assert(stops.Load(), 1)
 		t.Assert(len(server.runTasks), 0)
 	})
 }
