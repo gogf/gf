@@ -10,6 +10,7 @@ package gmeta
 import (
 	"maps"
 	"reflect"
+	"strings"
 	"sync"
 
 	"github.com/gogf/gf/v2/container/gvar"
@@ -47,14 +48,15 @@ func Get(object any, key string) *gvar.Var {
 // The returned map is shared, so it must not be modified.
 func data(object any) map[string]string {
 	cacheKey := dataCacheKey(object)
-	if cacheKey == nil {
-		return parseData(object)
+	if cacheKey != nil {
+		if v, ok := cachedData.Load(cacheKey); ok {
+			return v.(map[string]string)
+		}
 	}
-	if v, ok := cachedData.Load(cacheKey); ok {
-		return v.(map[string]string)
+	metadata, cacheable := parseData(object)
+	if cacheKey != nil && cacheable {
+		cachedData.Store(cacheKey, metadata)
 	}
-	metadata := parseData(object)
-	cachedData.Store(cacheKey, metadata)
 	return metadata
 }
 
@@ -80,16 +82,19 @@ func dataCacheKey(object any) reflect.Type {
 	}
 }
 
-// parseData parses and returns all metadata from `object`.
-func parseData(object any) map[string]string {
+// parseData reports whether the metadata is independent of startup tag overrides.
+func parseData(object any) (map[string]string, bool) {
 	reflectType, err := gstructs.StructType(object)
 	if err != nil {
-		return nil
+		return nil, false
 	}
 	if field, ok := reflectType.FieldByName(metaAttributeName); ok {
 		if field.Type == metaType {
-			return gstructs.ParseTag(string(field.Tag))
+			// ParseTag unquotes values before expanding gtag placeholders. An opening
+			// brace can also be represented by an escape sequence in the raw tag.
+			tag := string(field.Tag)
+			return gstructs.ParseTag(tag), !strings.ContainsAny(tag, `{\`)
 		}
 	}
-	return map[string]string{}
+	return map[string]string{}, true
 }
