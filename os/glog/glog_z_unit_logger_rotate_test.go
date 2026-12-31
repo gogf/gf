@@ -167,6 +167,36 @@ func Test_Rotate_IgnoreFilesOfOtherLoggers(t *testing.T) {
 	})
 }
 
+// Test_Rotate_FixedDateWidth keeps shorter numeric names out of expiry and backup cleanup.
+func Test_Rotate_FixedDateWidth(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		var (
+			path   = t.TempDir()
+			live   = gfile.Join(path, "app-42.log")
+			backup = rotateTestBackup(t, path, "app-42.log", 3*time.Hour)
+			own    = gfile.Join(path, "app-19980221.log")
+			old    = time.Now().Add(-2 * time.Hour)
+		)
+		for _, file := range []string{live, own} {
+			t.AssertNil(gfile.PutContents(file, "content"))
+			t.AssertNil(os.Chtimes(file, old, old))
+		}
+		l := glog.New()
+		t.AssertNil(l.SetConfigWithMap(g.Map{
+			"Path":               path,
+			"File":               "app-{Ymd}.log",
+			"StdoutPrint":        false,
+			"RotateExpire":       time.Hour,
+			"RotateBackupExpire": time.Hour,
+			"RotateBackupLimit":  0,
+		}))
+		l.Print(ctx, "test")
+		t.Assert(gfile.Exists(own), false)
+		t.Assert(gfile.GetContents(live), "content")
+		t.Assert(gfile.GetContents(backup), "content")
+	})
+}
+
 // The cloned loggers share the rotation feature, which should check the files of all of them.
 func Test_Rotate_ClonedLoggers(t *testing.T) {
 	gtest.C(t, func(t *gtest.T) {

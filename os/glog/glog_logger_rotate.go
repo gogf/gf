@@ -10,6 +10,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -27,6 +28,15 @@ import (
 
 const (
 	memoryLockPrefixForRotating = "glog.rotateChecksTimely:"
+)
+
+// Rotation matches the backup suffix and the same datetime placeholders used by getFilePath.
+var (
+	rotationSuffix  = regexp.MustCompile(`\.\d{20}\.log(\.gz)?$`)
+	rotationDate    = regexp.MustCompile(`{.+?}`)
+	rotationToken   = regexp.MustCompile(`\\.|.`)
+	rotationLetters = regexp.MustCompile(`[A-Za-z]+`)
+	rotationDigit   = regexp.MustCompile(`[0-9]`)
 )
 
 // rotateFileBySize rotates the current logging file according to the
@@ -167,7 +177,7 @@ func scanRotatingFiles(path string) (map[string][]string, error) {
 		dirPath = absDirPath(path)
 	)
 	for _, file := range files {
-		name, _ := gregex.ReplaceString(`\.\d{20}\.log(\.gz)?$`, ".log", strings.TrimPrefix(file, dirPath))
+		name := rotationSuffix.ReplaceAllString(strings.TrimPrefix(file, dirPath), ".log")
 		result[name] = append(result[name], file)
 	}
 	return result, nil
@@ -188,11 +198,25 @@ func (f *rotatingFile) filter(files map[string][]string) []string {
 		formats []string
 	)
 	// The datetime formats are replaced with placeholders, as they may contain path separators.
-	name, _ := gregex.ReplaceStringFunc(`{.+?}`, f.file, func(s string) string {
-		// The formatted datetime shows where digits and letters are, eg: {Y-m-d} -> \d+-\d+-\d+
-		format := gregex.Quote(filepath.FromSlash(now.Format(strings.Trim(s, "{}"))))
-		format, _ = gregex.ReplaceString(`[A-Za-z]+`, `[A-Za-z]+`, format)
-		format, _ = gregex.ReplaceString(`[0-9]+`, `\d+`, format)
+	name := rotationDate.ReplaceAllStringFunc(f.file, func(s string) string {
+		// Match fixed-width fields digit for digit, even next to unpadded fields.
+		format := rotationToken.ReplaceAllStringFunc(strings.Trim(s, "{}"), func(token string) string {
+			switch token[0] {
+			case 'j', 'n', 'g', 'G', 'W':
+				return `\d{1,2}`
+			case 'z':
+				return `\d{1,3}`
+			case 'U':
+				return `\d+`
+			}
+			// Literal and escaped characters must still match exactly.
+			formatted := now.Format(token)
+			value := gregex.Quote(filepath.FromSlash(formatted))
+			if token[0] == '\\' || formatted == token {
+				return value
+			}
+			return rotationDigit.ReplaceAllString(rotationLetters.ReplaceAllString(value, `[A-Za-z]+`), `\d`)
+		})
 		formats = append(formats, format)
 		return placeholder
 	})
