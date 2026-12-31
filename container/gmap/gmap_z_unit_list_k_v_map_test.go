@@ -1184,9 +1184,12 @@ func Test_ListKVMap_MarshalJSON_EscapeKeyAndError(t *testing.T) {
 	})
 	gtest.C(t, func(t *gtest.T) {
 		m := gmap.NewListKVMap[string, any]()
+		// A later encoding error must discard any prefix already written.
+		m.Set("valid", 1)
 		m.Set("f", func() {})
-		_, err := m.MarshalJSON()
+		b, err := m.MarshalJSON()
 		t.AssertNE(err, nil)
+		t.Assert(b == nil, true)
 	})
 }
 
