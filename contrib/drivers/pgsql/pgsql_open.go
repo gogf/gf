@@ -62,6 +62,10 @@ func configNodeToSource(config *gdb.ConfigNode) (string, error) {
 			)
 		}
 		for k, v := range extraMap {
+			// A schema selected by DB.Schema or gen dao takes precedence over the link.
+			if config.Namespace != "" && gstr.Equal(k, "search_path") {
+				continue
+			}
 			source += fmt.Sprintf(` %s=%s`, k, v)
 		}
 	}

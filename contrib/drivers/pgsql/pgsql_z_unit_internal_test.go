@@ -17,6 +17,26 @@ import (
 	"github.com/gogf/gf/v2/test/gtest"
 )
 
+// Test_ConfigNodeToSource_SearchPath checks that an explicit schema wins over link options.
+func Test_ConfigNodeToSource_SearchPath(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		node := &gdb.ConfigNode{
+			Namespace: "tenant_a",
+			Extra:     "search_path=public&application_name=gf",
+		}
+		source, err := configNodeToSource(node)
+		t.AssertNil(err)
+		t.Assert(strings.Count(source, " search_path="), 1)
+		t.Assert(strings.Contains(source, " search_path=tenant_a"), true)
+		t.Assert(strings.Contains(source, " application_name=gf"), true)
+
+		node.Namespace = ""
+		source, err = configNodeToSource(node)
+		t.AssertNil(err)
+		t.Assert(strings.Contains(source, " search_path=public"), true)
+	})
+}
+
 // Test_LocalTypeCoverage asserts that every type name the underlying driver can report has
 // an explicit local type. A name missing from localTypeMap reaches the keyword matching of
 // the core, which infers the type from substrings of the name and is wrong for any name

@@ -114,11 +114,13 @@ func Test_Gen_Dao_Default(t *testing.T) {
 	})
 }
 
-// Test_Gen_Dao_PostgreSQLSchema verifies that gen dao discovers tables in a selected PostgreSQL schema.
+// Test_Gen_Dao_PostgreSQLSchema verifies discovery and generated columns with conflicting search paths.
 func Test_Gen_Dao_PostgreSQLSchema(t *testing.T) {
 	gtest.C(t, func(t *gtest.T) {
 		var (
-			schema = "gen_dao_" + guid.S()
+			schema = "gen_dao_" + gstr.ToLower(guid.S())
+			other  = schema + "_other"
+			link   = linkPg + "?search_path=" + other
 			table  = "table_user"
 			path   = gfile.Temp(guid.S())
 		)
@@ -130,18 +132,40 @@ func Test_Gen_Dao_PostgreSQLSchema(t *testing.T) {
 			t.AssertNil(cleanupErr)
 		})
 
+		// A same-named table in the link's search path must not supply column metadata.
+		_, err = testPgDB.Exec(ctx, fmt.Sprintf("CREATE SCHEMA %s", other))
+		t.AssertNil(err)
+		t.Cleanup(func() {
+			_, cleanupErr := testPgDB.Exec(ctx, fmt.Sprintf("DROP SCHEMA %s CASCADE", other))
+			t.AssertNil(cleanupErr)
+		})
 		_, err = testPgDB.Exec(ctx, fmt.Sprintf(
-			"CREATE TABLE %s.%s (id serial PRIMARY KEY, name varchar(45))", schema, table,
+			"CREATE TABLE %s.%s (id serial PRIMARY KEY, name varchar(12) DEFAULT 'other', other_only int)", other, table,
+		))
+		t.AssertNil(err)
+		_, err = testPgDB.Exec(ctx, fmt.Sprintf(
+			"CREATE TABLE %s.%s (id serial PRIMARY KEY, name varchar(45) DEFAULT 'selected', tenant_only int)", schema, table,
 		))
 		t.AssertNil(err)
 		var group = "gen_dao_" + guid.S()
-		err = gdb.AddConfigNode(group, gdb.ConfigNode{Link: linkPg})
+		err = gdb.AddConfigNode(group, gdb.ConfigNode{Link: link})
 		t.AssertNil(err)
 		schemaDB, err := gdb.Instance(group)
 		t.AssertNil(err)
-		tables, err := schemaDB.Schema(schema).Tables(ctx)
+		selected := schemaDB.Schema(schema)
+		defer func() {
+			t.AssertNil(selected.Close(ctx))
+		}()
+		current, err := selected.GetValue(ctx, "SELECT current_schema()")
+		t.AssertNil(err)
+		t.Assert(current.String(), schema)
+		tables, err := selected.Tables(ctx)
 		t.AssertNil(err)
 		t.AssertIN(table, tables)
+		fields, err := selected.TableFields(ctx, table)
+		t.AssertNil(err)
+		t.Assert(fields["name"].Type, "varchar(45)")
+		t.Assert(gstr.Contains(fmt.Sprint(fields["name"].Default), "selected"), true)
 		err = gfile.Mkdir(path)
 		t.AssertNil(err)
 		t.Cleanup(func() {
@@ -155,7 +179,7 @@ func Test_Gen_Dao_PostgreSQLSchema(t *testing.T) {
 
 		in := gendao.CGenDaoInput{
 			Path:   path,
-			Link:   linkPg,
+			Link:   link,
 			Schema: schema,
 			Tables: "*",
 		}
@@ -172,6 +196,9 @@ func Test_Gen_Dao_PostgreSQLSchema(t *testing.T) {
 			filepath.FromSlash(path + "/model/do/table_user.go"),
 			filepath.FromSlash(path + "/model/entity/table_user.go"),
 		})
+		entity := gfile.GetContents(gfile.Join(path, "model/entity/table_user.go"))
+		t.Assert(gstr.Contains(entity, "TenantOnly"), true)
+		t.Assert(gstr.Contains(entity, "OtherOnly"), false)
 	})
 }
 

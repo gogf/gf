@@ -88,7 +88,7 @@ generated go file name case for dao/table/do/entity files, cases are as follows:
 specifying the configuration group name of database for generated ORM instance,
 it's not necessary and the default value is "default"
 `
-	CGenDaoBriefSchema   = `specifying the database schema used to discover and generate table models`
+	CGenDaoBriefSchema   = `specifying the database schema for table discovery and generation, overriding PostgreSQL search_path in the link`
 	CGenDaoBriefJsonCase = `
 generated json tag case for model struct, cases are as follows:
 | Case            | Example            |
