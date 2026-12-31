@@ -9,6 +9,7 @@ package gaussdb_test
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"testing"
 	"time"
 
@@ -485,6 +486,9 @@ func Test_ConvertValueForField_Slice(t *testing.T) {
 			{"text", json.RawMessage(`[ 1, 2 ]`), `[ 1, 2 ]`},
 			{"text", payload(`[ 1, 2 ]`), `[ 1, 2 ]`},
 			{"_int4", json.RawMessage(`[ 1, 2 ]`), `{ 1, 2 }`},
+			// Bytes with their own text.
+			{"inet", net.ParseIP("192.168.1.10"), `192.168.1.10`},
+			{"text", net.ParseIP("::1"), `::1`},
 		} {
 			result, err := driver.ConvertValueForField(ctx, item.fieldType, item.value)
 			t.AssertNil(err)

@@ -57,6 +57,10 @@ func formatSliceValue(fieldType string, value any) string {
 	if reflect.TypeOf(value).Elem().Kind() == reflect.Uint8 {
 		// Read named byte slices directly. JSON marshaling may compact or base64-encode them.
 		content := string(reflect.ValueOf(value).Bytes())
+		// The bytes of a type like net.IP are not text, its String method gives the text.
+		if stringer, ok := value.(fmt.Stringer); ok {
+			content = stringer.String()
+		}
 		if strings.HasPrefix(fieldType, "_") && strings.HasPrefix(strings.TrimSpace(content), "[") {
 			return formatArrayLiteral(content)
 		}
