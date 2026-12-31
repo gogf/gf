@@ -10,11 +10,13 @@ package ghttp
 
 import (
 	"net/http"
+	"net/url"
 	"reflect"
+	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/gogf/gf/v2/container/gvar"
+	"github.com/gogf/gf/v2/internal/utils"
 	"github.com/gogf/gf/v2/os/gstructs"
 	"github.com/gogf/gf/v2/text/gstr"
 	"github.com/gogf/gf/v2/util/gconv"
@@ -180,14 +182,22 @@ func (r *Request) mergeRepeatedQueryValues(data map[string]any, pointer any, req
 	if len(repeatedValues) == 0 {
 		return
 	}
-	fields, err := gstructs.Fields(gstructs.FieldsInput{
-		Pointer:         pointer,
-		RecursiveOption: gstructs.RecursiveOptionEmbedded,
-	})
-	if err != nil {
-		// The `pointer` is not a struct, which has no field to merge and is left to the struct
-		// converting as it is.
-		return
+	var fields []gstructs.Field
+	if r.isServeHandlerReqStruct(pointer) {
+		// The registered fields are precomputed at handler registering, which avoids the
+		// reflection of the struct fields for most requests.
+		fields = r.reqStructFields()
+	} else {
+		var err error
+		fields, err = gstructs.Fields(gstructs.FieldsInput{
+			Pointer:         pointer,
+			RecursiveOption: gstructs.RecursiveOptionEmbedded,
+		})
+		if err != nil {
+			// The `pointer` is not a struct, which has no field to merge and is left to the struct
+			// converting as it is.
+			return
+		}
 	}
 	for _, field := range fields {
 		fieldType := field.Field.Type
@@ -228,63 +238,116 @@ func (r *Request) getRepeatedQueryValues() map[string][]string {
 // comparing the keys as they are stored by gstr.Parse.
 //
 // Only the keys that gstr.Parse changes are parsed for the checking, so a query string like
-// `page=1&size=10` is checked without allocating for each parameter.
+// `page=1&size=10` is checked without allocating for each parameter. Narrow query strings are
+// checked by sorting the keys collected on the stack, while wide ones are checked by a map,
+// which stops at the first repeated key.
 func hasRepeatedQueryKey(rawQuery string) bool {
+	// Most query strings have fewer than 32 parameters; wider ones are checked by the map.
 	var (
-		part string
-		keys = make(map[string]struct{})
+		storage [32]string
+		keys    = storage[:0]
+		seen    map[string]struct{}
 	)
-	for rawQuery != "" {
-		part, rawQuery, _ = strings.Cut(rawQuery, "&")
-		key, _, found := strings.Cut(part, "=")
-		// The part without a key is ignored by gstr.Parse.
-		if !found || key == "" {
+	for part := range strings.SplitSeq(rawQuery, "&") {
+		p, ok := repeatedQueryPart(part)
+		if !ok {
 			continue
 		}
-		// The keys like `names[]` or `user[name]` are not plain ones.
-		if i := strings.IndexByte(key, '['); i >= 0 && strings.IndexByte(key[i+1:], ']') >= 0 {
+		if seen != nil {
+			if _, exists := seen[p.key]; exists {
+				return true
+			}
+			seen[p.key] = struct{}{}
 			continue
 		}
-		// The key that gstr.Parse changes, like `file.names` into `file_names` or the one with
-		// escaped or invalid UTF-8 characters, is parsed alone to be compared in the same way as
-		// the one stored in r.queryMap.
-		if strings.ContainsAny(key, "%+ .['\"") || !utf8.ValidString(key) {
-			var isPlain bool
-			m, _ := gstr.Parse(part)
-			for k, v := range m {
-				key = k
-				_, isPlain = v.(string)
+		keys = append(keys, p.key)
+		if len(keys) == len(storage) {
+			seen = make(map[string]struct{}, len(keys))
+			for _, key := range keys {
+				if _, exists := seen[key]; exists {
+					return true
+				}
+				seen[key] = struct{}{}
 			}
-			if !isPlain {
-				continue
-			}
+			keys = nil
 		}
-		if _, ok := keys[key]; ok {
+	}
+	if seen != nil {
+		return false
+	}
+	slices.Sort(keys)
+	for i := 1; i < len(keys); i++ {
+		if keys[i] == keys[i-1] {
 			return true
 		}
-		keys[key] = struct{}{}
 	}
 	return false
+}
+
+// repeatedQueryPartResult is a flat query parameter as gstr.Parse stores it.
+// When needsUnescape is true, value is raw and still needs unescaping;
+// otherwise value is already decoded.
+type repeatedQueryPartResult struct {
+	key           string
+	value         string
+	needsUnescape bool
+}
+
+// repeatedQueryPart returns the key and value of the flat parameter `part` as gstr.Parse stores
+// them.
+func repeatedQueryPart(part string) (result repeatedQueryPartResult, ok bool) {
+	rawKey, rawValue, found := strings.Cut(part, "=")
+	// The part without a key is ignored by gstr.Parse.
+	if !found || rawKey == "" {
+		return result, false
+	}
+	// The keys like `names[]` or `user[name]` are not plain ones.
+	if i := strings.IndexByte(rawKey, '['); i >= 0 && strings.IndexByte(rawKey[i+1:], ']') >= 0 {
+		return result, false
+	}
+	// The key that gstr.Parse changes, like `file.names` into `file_names`, or the one with
+	// escaped or invalid UTF-8 characters, is parsed alone to be compared in the same way as
+	// the one stored in r.queryMap.
+	if !utils.IsPlainQueryKey(rawKey) {
+		m, err := gstr.Parse(part)
+		if err != nil {
+			return result, false
+		}
+		for k, v := range m {
+			if s, isString := v.(string); isString {
+				return repeatedQueryPartResult{key: k, value: s}, true
+			}
+		}
+		return result, false
+	}
+	return repeatedQueryPartResult{key: rawKey, value: rawValue, needsUnescape: true}, true
 }
 
 // parseRepeatedQueryValues parses all the values of the repeated plain query parameters from the
 // query string `rawQuery`, by the same keys as the ones stored in r.queryMap.
 func parseRepeatedQueryValues(rawQuery string) map[string][]string {
+	// Count the plain keys first, so values of non-repeated keys are never decoded.
+	counts := make(map[string]int)
+	for part := range strings.SplitSeq(rawQuery, "&") {
+		if p, ok := repeatedQueryPart(part); ok {
+			counts[p.key]++
+		}
+	}
 	allValues := make(map[string][]string)
 	for part := range strings.SplitSeq(rawQuery, "&") {
-		// Each part is parsed alone by gstr.Parse, so that its key is changed in the same way
-		// as the whole query string parsed into r.queryMap, like `file.names` into `file_names`.
-		m, err := gstr.Parse(part)
-		if err != nil {
-			// It never happens, as the whole query string has been parsed without error.
+		p, ok := repeatedQueryPart(part)
+		if !ok || counts[p.key] < 2 {
 			continue
 		}
-		for key, value := range m {
-			// The keys like `names[]` are already parsed as slice by gstr.Parse.
-			if s, ok := value.(string); ok {
-				allValues[key] = append(allValues[key], s)
+		value := p.value
+		if p.needsUnescape {
+			decoded, err := url.QueryUnescape(value)
+			if err != nil {
+				continue
 			}
+			value = decoded
 		}
+		allValues[p.key] = append(allValues[p.key], value)
 	}
 	for key, values := range allValues {
 		if len(values) < 2 {

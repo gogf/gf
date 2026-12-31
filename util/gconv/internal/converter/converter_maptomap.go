@@ -131,6 +131,12 @@ func (c *Converter) MapToMap(
 			}
 			mapValue.Set(reflect.ValueOf(convertResult))
 		}
+		// A key of the target type is converted to itself by the builtin converting
+		// cases, which do not consult custom converters.
+		if key.Type() == pointerKeyType && isPlainConvertKeyType(pointerKeyType) {
+			dataMap.SetMapIndex(key, mapValue)
+			continue
+		}
 		convertResult, err := c.doConvert(
 			doConvertInput{
 				FromValue:  key.Interface(),
@@ -147,4 +153,22 @@ func (c *Converter) MapToMap(
 	}
 	pointerRv.Set(dataMap)
 	return nil
+}
+
+// isPlainConvertKeyType reports whether `t` is a builtin scalar type that doConvert
+// converts to itself without consulting custom converters. Named types are excluded,
+// as a custom converter registered for one of them must still apply.
+func isPlainConvertKeyType(t reflect.Type) bool {
+	if t.PkgPath() != "" {
+		return false
+	}
+	switch t.Kind() {
+	case reflect.Bool,
+		reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64,
+		reflect.Float32, reflect.Float64,
+		reflect.String:
+		return true
+	}
+	return false
 }
