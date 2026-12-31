@@ -336,7 +336,7 @@ func assertEscapingScenario(t *testing.T, cells []escapeCell) {
 			}
 			expectedJSON += cell.expectedJSON
 		}
-		expectedJSON += `}],"FirstResultColumn":""}`
+		expectedJSON += `}],"FirstResultColumn":"","BinaryVersion":1}`
 
 		cached := assertSelectCacheRoundTrip(t, Result{row}, expectedJSON)
 		// Encoding must never mutate the original Result.
@@ -344,6 +344,22 @@ func assertEscapingScenario(t *testing.T, cells []escapeCell) {
 		for _, cell := range allCells {
 			t.Assert(reflect.DeepEqual(cached.Result[0][cell.column].Val(), cell.expectedValue), true)
 		}
+	})
+}
+
+// Test_SelectCacheItem_LegacyJSON verifies that unversioned cells are user data,
+// even when an object looks exactly like a marker emitted by the new encoder.
+func Test_SelectCacheItem_LegacyJSON(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		ctx, cacheObj, model, sql := newMemoryCacheModel()
+		const legacy = `{"Result":[{"test":{"__gfBytes":"AAAA"},"empty":{"__gfNilBytes":true},"nested":{"__gfEscaped":{"a":"b"}}}],"FirstResultColumn":"test"}`
+		t.AssertNil(cacheObj.Set(ctx, model.makeSelectCacheKey(sql), legacy, 0))
+		result, err := model.getSelectResultFromCache(ctx, sql)
+		t.AssertNil(err)
+		t.Assert(len(result), 1)
+		t.Assert(result[0]["test"].Val(), map[string]any{cacheBinaryValueKey: "AAAA"})
+		t.Assert(result[0]["empty"].Val(), map[string]any{cacheNilBytesKey: true})
+		t.Assert(result[0]["nested"].Val(), map[string]any{cacheEscapedValueKey: map[string]any{"a": "b"}})
 	})
 }
 
@@ -355,7 +371,7 @@ func Test_SelectCacheItem_BinaryColumns(t *testing.T) {
 			cached := assertSelectCacheRoundTrip(t, cacheTestResult, `{"Result":[`+
 				`{"id":1,"name":"AAAA","test":{"__gfBytes":"AAAA"}},`+
 				`{"id":2,"name":"smith","test":{"__gfBytes":"ERER"}}`+
-				`],"FirstResultColumn":""}`)
+				`],"FirstResultColumn":"","BinaryVersion":1}`)
 			t.Assert(reflect.DeepEqual(cacheTestResult[0]["test"].Val(), []byte{0, 0, 0}), true)
 			t.Assert(reflect.DeepEqual(cached.Result[0]["test"].Val(), []byte{0, 0, 0}), true)
 		})
@@ -740,7 +756,7 @@ func Test_SelectCacheItem_EncodeFastPath(t *testing.T) {
 				`{"id":2,"payload":{"a":"c"}},`+
 				`{"id":3,"payload":{"__gfEscaped":{"__gfBytes":"AAAA"}}},`+
 				`{"id":4,"payload":{"a":"d"}}`+
-				`],"FirstResultColumn":""}`)
+				`],"FirstResultColumn":"","BinaryVersion":1}`)
 			t.Assert(reflect.DeepEqual(cached.Result[0]["payload"].Val(), map[string]any{"a": "b"}), true)
 			t.Assert(reflect.DeepEqual(cached.Result[1]["payload"].Val(), map[string]any{"a": "c"}), true)
 			t.Assert(reflect.DeepEqual(cached.Result[2]["payload"].Val(), map[string]any{cacheBinaryValueKey: "AAAA"}), true)
@@ -761,9 +777,10 @@ func Test_SelectCacheItem_CachedItemErrors(t *testing.T) {
 	}{
 		{name: "JSONNullIsCacheMiss", cached: "null", wantErr: false},
 		{name: "InvalidJSON", cached: "{invalid", wantErr: true},
+		{name: "UnknownBinaryVersion", cached: `{"BinaryVersion":2}`, wantErr: true},
 		{
 			name:    "CorruptedBinaryMarker",
-			cached:  `{"Result":[{"test":{"__gfBytes":"not base64!"}}],"FirstResultColumn":""}`,
+			cached:  `{"Result":[{"test":{"__gfBytes":"not base64!"}}],"FirstResultColumn":"","BinaryVersion":1}`,
 			wantErr: true,
 		},
 	}

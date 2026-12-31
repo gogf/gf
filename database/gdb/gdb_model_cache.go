@@ -40,6 +40,9 @@ type CacheOption struct {
 // Markers for JSON-based cache adapters. All markers are single-key maps so that
 // escaping and restoring share the exact same shape set.
 const (
+	// cacheBinaryVersion identifies cache entries whose object-shaped cells use markers.
+	cacheBinaryVersion = 1
+
 	// cacheBinaryValueKey marks a base64-encoded []byte wrapper, e.g. {"__gfBytes":"AAAA"}.
 	cacheBinaryValueKey = "__gfBytes"
 
@@ -56,14 +59,20 @@ type selectCacheItem struct {
 	FirstResultColumn string // The first column name of result, for Value/Count functions.
 }
 
+// selectCacheJSON keeps the version on the wire only. Old writers stored user
+// objects without escaping, so unversioned entries must bypass marker decoding.
+type selectCacheJSON struct {
+	Result            Result
+	FirstResultColumn string
+	BinaryVersion     int `json:",omitempty"`
+}
+
 // MarshalJSON wraps []byte values with binary markers and escapes user values that
 // match a marker shape for JSON-based cache adapters.
 // The memory adapter stores the item directly and never calls this method.
 func (item selectCacheItem) MarshalJSON() ([]byte, error) {
-	// The alias avoids recursive marshaling.
-	type selectCacheItemAlias selectCacheItem
-	encodedItem := selectCacheItemAlias(item)
-	encodedItem.Result = encodeBinaryValues(item.Result)
+	encodedItem := selectCacheJSON{FirstResultColumn: item.FirstResultColumn}
+	encodedItem.Result, encodedItem.BinaryVersion = encodeBinaryValues(item.Result)
 	return json.Marshal(&encodedItem)
 }
 
@@ -71,15 +80,22 @@ func (item selectCacheItem) MarshalJSON() ([]byte, error) {
 // UnmarshalUseNumber keeps json.Number for numbers. It decodes into a fresh object,
 // so shared cached maps are never mutated.
 func (item *selectCacheItem) UnmarshalJSON(data []byte) error {
-	type selectCacheItemAlias selectCacheItem
-	var decodedItem selectCacheItemAlias
+	var decodedItem selectCacheJSON
 	if err := json.UnmarshalUseNumber(data, &decodedItem); err != nil {
 		return err
 	}
-	if err := restoreBinaryValues(decodedItem.Result); err != nil {
-		return err
+	switch decodedItem.BinaryVersion {
+	case 0:
+		// Unversioned JSON has no marker semantics.
+	case cacheBinaryVersion:
+		if err := restoreBinaryValues(decodedItem.Result); err != nil {
+			return err
+		}
+	default:
+		return fmt.Errorf("unsupported select cache binary version %d", decodedItem.BinaryVersion)
 	}
-	*item = selectCacheItem(decodedItem)
+	item.Result = decodedItem.Result
+	item.FirstResultColumn = decodedItem.FirstResultColumn
 	return nil
 }
 
@@ -162,9 +178,8 @@ func needsEscape(value any) bool {
 // encodeBinaryValues returns a copy with []byte values wrapped as JSON markers and
 // user values matching a marker shape escaped. It scans the result once and copies
 // rows lazily, so results that need no encoding stay unchanged and the original
-// result is never mutated.
-func encodeBinaryValues(result Result) Result {
-	var encodedResult Result
+// result is never mutated. Plain results keep the unversioned wire format.
+func encodeBinaryValues(result Result) (encodedResult Result, version int) {
 	for i, row := range result {
 		var encodedRow Record
 		if encodedResult != nil {
@@ -210,9 +225,9 @@ func encodeBinaryValues(result Result) Result {
 		}
 	}
 	if encodedResult == nil {
-		return result
+		return result, 0
 	}
-	return encodedResult
+	return encodedResult, cacheBinaryVersion
 }
 
 // restoreBinaryValues restores binary markers in result to []byte in place.
