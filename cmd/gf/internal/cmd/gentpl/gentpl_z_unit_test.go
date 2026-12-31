@@ -344,6 +344,20 @@ func Test_Gen_Tpl_ExplicitImportPrefix(t *testing.T) {
 	})
 }
 
+// Test_Gen_Tpl_ColumnCollision verifies that generated field names are unique.
+func Test_Gen_Tpl_ColumnCollision(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		p := newTplTestProject(t, true, "CREATE TABLE users (user_id INTEGER, userId TEXT)")
+		defer p.close()
+		err := p.gen(CGenTplInput{})
+		t.AssertNE(err, nil)
+		for _, name := range []string{"user_id", "userId", "UserId"} {
+			t.Assert(gstr.Contains(err.Error(), name), true)
+		}
+		t.Assert(gfile.Exists(filepath.Join(p.path, "internal", "dao", "users.gen.go")), false)
+	})
+}
+
 func Test_Gen_Tpl_TemplateErrors(t *testing.T) {
 	gtest.C(t, func(t *gtest.T) {
 		// Invalid generated file name.
@@ -378,12 +392,31 @@ func Test_Gen_Tpl_TemplateErrors(t *testing.T) {
 		t.Assert(gstr.Contains(err.Error(), "parsing template"), true)
 		p.close()
 
+		// Invalid Go in a later template must not publish earlier files.
+		p = newTplTestProject(t, true, tplTestCreateUserSql)
+		p.putTemplate("zz/broken.tpl", "package broken\nfunc incomplete(")
+		err = p.gen(CGenTplInput{Tables: "table_user"})
+		t.AssertNE(err, nil)
+		t.Assert(gstr.Contains(err.Error(), "broken.go"), true)
+		t.Assert(gfile.Exists(filepath.Join(p.path, "internal", "dao")), false)
+		p.close()
+
 		// Duplicate output file path.
 		p = newTplTestProject(t, true, tplTestCreateUserSql, tplTestCreateLogSql)
 		p.putTemplate("docs/fixed.tpl", "package docs\n")
+		existing := filepath.Join(p.path, "internal", "docs", "fixed.go")
+		t.AssertNil(gfile.PutContents(existing, "package docs // handwritten\n"))
 		err = p.gen(CGenTplInput{})
 		t.AssertNE(err, nil)
 		t.Assert(gstr.Contains(err.Error(), "duplicate output file"), true)
+		t.Assert(gfile.GetContents(existing), "package docs // handwritten\n")
+		t.Assert(gfile.Exists(filepath.Join(p.path, "internal", "dao")), false)
+		// A single target must also leave handwritten content alone.
+		err = p.gen(CGenTplInput{Tables: "log"})
+		t.AssertNE(err, nil)
+		t.Assert(gstr.Contains(err.Error(), "handwritten"), true)
+		t.Assert(gfile.GetContents(existing), "package docs // handwritten\n")
+		t.Assert(gfile.Exists(filepath.Join(p.path, "internal", "dao")), false)
 		p.close()
 	})
 }

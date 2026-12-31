@@ -207,6 +207,7 @@ func newTplTable(ctx context.Context, db gdb.DB, tableName, group, importPrefix 
 	var (
 		imports = make(map[string]struct{})
 		fields  = make(TableFields, 0, len(fieldMap))
+		columns = make(map[string]string, len(fieldMap))
 	)
 	for _, v := range fieldMap {
 		localType, importPath, err := tplFieldLocalType(ctx, db, v.Type)
@@ -221,6 +222,12 @@ func newTplTable(ctx context.Context, db gdb.DB, tableName, group, importPrefix 
 			LocalType:  localType,
 			Tag:        fmt.Sprintf("`json:\"%s\" orm:\"%s\"`", formatTplName(v.Name, true), v.Name),
 		}
+		// Distinct SQL columns can collapse into one Go identifier.
+		name := field.NameCaseCamel()
+		if other, exists := columns[name]; exists {
+			return nil, gerror.Newf("table %q columns %q and %q both generate field %q", tableName, other, v.Name, name)
+		}
+		columns[name] = v.Name
 		field.Comment = formatTplComment(v.Comment)
 		fields = append(fields, field)
 	}
