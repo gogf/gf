@@ -8,6 +8,7 @@ package clickhouse
 
 import (
 	"testing"
+	"time"
 
 	chdriver "github.com/ClickHouse/clickhouse-go/v2"
 
@@ -56,8 +57,23 @@ func Test_configNodeToSource_parsedByConnector(t *testing.T) {
 		t.Assert(options.Auth.Username, "u")
 		t.Assert(options.Auth.Password, `p@ss/w:o?rd%`)
 		t.Assert(options.Auth.Database, "gf/db")
+		t.Assert(options.DialTimeout, 200*time.Millisecond)
 		t.Assert(len(options.Addr), 1)
 		t.Assert(options.Addr[0], "127.0.0.1:9000")
+	})
+
+	// A colon in a username without a password must stay in the username.
+	gtest.C(t, func(t *gtest.T) {
+		source := configNodeToSource(&gdb.ConfigNode{
+			User: "team:reader",
+			Host: "127.0.0.1",
+			Port: "9000",
+			Name: "default",
+		})
+		options, err := chdriver.ParseDSN(source)
+		t.AssertNil(err)
+		t.Assert(options.Auth.Username, "team:reader")
+		t.Assert(options.Auth.Password, "")
 	})
 
 	// Negative control: an unencoded password is silently split by the URL parser.
