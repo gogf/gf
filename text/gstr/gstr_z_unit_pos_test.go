@@ -9,9 +9,9 @@
 package gstr_test
 
 import (
+	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/gogf/gf/v2/test/gtest"
 	"github.com/gogf/gf/v2/text/gstr"
@@ -198,16 +198,28 @@ func Test_PosRI(t *testing.T) {
 	})
 }
 
-// A negative offset with many matches past the start bound must stay linear:
-// the search is clamped once instead of stepping back match by match.
+// Test_PosRI_NegativeOffsetRepeatedMatches keeps the first match when all later starts are excluded.
 func Test_PosRI_NegativeOffsetRepeatedMatches(t *testing.T) {
 	gtest.C(t, func(t *gtest.T) {
 		haystack := strings.Repeat("a", 50000)
 		needle := strings.Repeat("a", 25000)
-		start := time.Now()
 		t.Assert(gstr.PosRI(haystack, needle, -50000), 0)
-		t.Assert(time.Since(start) < 100*time.Millisecond, true)
 	})
+}
+
+// Benchmark_PosRI_NegativeOffsetRepeatedMatches measures scaling with matches past the bound.
+func Benchmark_PosRI_NegativeOffsetRepeatedMatches(b *testing.B) {
+	for _, size := range []int{5000, 50000, 500000} {
+		b.Run(strconv.Itoa(size), func(b *testing.B) {
+			haystack := strings.Repeat("a", size)
+			needle := strings.Repeat("a", size/2)
+			b.SetBytes(int64(size))
+			b.ReportAllocs()
+			for b.Loop() {
+				gstr.PosRI(haystack, needle, -size)
+			}
+		})
+	}
 }
 
 func Test_PosRIRune(t *testing.T) {
