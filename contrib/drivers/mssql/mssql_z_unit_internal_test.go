@@ -331,12 +331,14 @@ func Test_BuildInsertOutputSql(t *testing.T) {
 		out := buildInsertOutputSql(sql, pos, `"id"`)
 		t.Assert(
 			out,
-			`DECLARE @__gf_inserted TABLE (id BIGINT); INSERT INTO "test_table"("name") OUTPUT INSERTED."id" INTO @__gf_inserted VALUES(?); SELECT id FROM @__gf_inserted`,
+			`DECLARE @__gf_inserted TABLE (seq BIGINT IDENTITY(1,1), id BIGINT); INSERT INTO "test_table"("name") OUTPUT INSERTED."id" INTO @__gf_inserted (id) VALUES(?); SELECT id FROM @__gf_inserted ORDER BY seq`,
 		)
-		filtered := rewriteQuery(convertPlaceholders(rewriteSavePoint(out)))
+		filtered, args, err := d.DoFilter(t.Context(), nil, out, []any{"a"})
+		t.AssertNil(err)
+		t.Assert(args, []any{"a"})
 		t.Assert(
 			filtered,
-			`DECLARE @__gf_inserted TABLE (id BIGINT); INSERT INTO "test_table"("name") OUTPUT INSERTED."id" INTO @__gf_inserted VALUES(@p1); SELECT id FROM @__gf_inserted`,
+			`DECLARE @__gf_inserted TABLE (seq BIGINT IDENTITY(1,1), id BIGINT); INSERT INTO "test_table"("name") OUTPUT INSERTED."id" INTO @__gf_inserted (id) VALUES(@p1); SELECT id FROM @__gf_inserted ORDER BY seq`,
 		)
 
 		batchSql := `INSERT INTO "test_table"("name") VALUES(?),(?);`
@@ -344,8 +346,7 @@ func Test_BuildInsertOutputSql(t *testing.T) {
 		batchOut := buildInsertOutputSql(batchSql, batchPos, `"id"`)
 		t.Assert(
 			batchOut,
-			`DECLARE @__gf_inserted TABLE (id BIGINT); INSERT INTO "test_table"("name") OUTPUT INSERTED."id" INTO @__gf_inserted VALUES(?),(?); SELECT id FROM @__gf_inserted`,
+			`DECLARE @__gf_inserted TABLE (seq BIGINT IDENTITY(1,1), id BIGINT); INSERT INTO "test_table"("name") OUTPUT INSERTED."id" INTO @__gf_inserted (id) VALUES(?),(?); SELECT id FROM @__gf_inserted ORDER BY seq`,
 		)
-		t.Assert(d != nil, true)
 	})
 }

@@ -20,11 +20,11 @@ import (
 const (
 	// outputInsertedDeclare declares a table variable to receive inserted IDENTITY values,
 	// which SQL Server requires (OUTPUT ... INTO) when the target table has enabled DML triggers.
-	outputInsertedDeclare = "DECLARE @__gf_inserted TABLE (id BIGINT); "
+	outputInsertedDeclare = "DECLARE @__gf_inserted TABLE (seq BIGINT IDENTITY(1,1), id BIGINT); "
 	// outputInsertedClause is the OUTPUT ... INTO clause returning a column of the inserted rows.
-	outputInsertedClause = " OUTPUT INSERTED.%s INTO @__gf_inserted"
-	// outputInsertedSelect selects the captured IDENTITY values from the table variable.
-	outputInsertedSelect = "; SELECT id FROM @__gf_inserted"
+	outputInsertedClause = " OUTPUT INSERTED.%s INTO @__gf_inserted (id)"
+	// LastInsertId uses the first value captured by OUTPUT, even for a descending identity.
+	outputInsertedSelect = "; SELECT id FROM @__gf_inserted ORDER BY seq"
 )
 
 // The constants of GetInsertOutputSql.
@@ -217,25 +217,39 @@ type outputLink struct {
 	gdb.Link
 }
 
-// ExecContext executes the INSERT statement `query` and returns a result reporting the count of
-// the rows it returns as RowsAffected and the value of the first one as LastInsertId.
-func (l *outputLink) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
+// ExecContext reports the count and first ID from the final SELECT after any trigger results.
+func (l *outputLink) ExecContext(ctx context.Context, query string, args ...any) (result sql.Result, err error) {
 	rows, err := l.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	result := new(Result)
-	for rows.Next() {
-		if result.rowsAffected == 0 {
-			if err = rows.Scan(&result.lastInsertId); err != nil {
-				return nil, err
-			}
+	defer func() {
+		if closeErr := rows.Close(); closeErr != nil && err == nil {
+			err = closeErr
 		}
-		result.rowsAffected++
+	}()
+	for {
+		var (
+			captured Result
+			scanErr  error
+		)
+		// Drain every set before advancing. Trigger result sets can have any shape,
+		// so only the final set must scan as a single identity column.
+		for rows.Next() {
+			if captured.rowsAffected == 0 {
+				scanErr = rows.Scan(&captured.lastInsertId)
+			}
+			captured.rowsAffected++
+		}
+		if rows.NextResultSet() {
+			continue
+		}
+		if err = rows.Err(); err != nil {
+			return nil, err
+		}
+		if scanErr != nil {
+			return nil, scanErr
+		}
+		return &captured, nil
 	}
-	if err = rows.Err(); err != nil {
-		return nil, err
-	}
-	return result, nil
 }

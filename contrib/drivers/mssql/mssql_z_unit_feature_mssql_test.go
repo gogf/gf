@@ -225,7 +225,7 @@ func Test_MSSQL_Insert_ToSQL(t *testing.T) {
 		t.AssertNil(err)
 		t.Assert(id, 0)
 		t.Assert(insertUnquote(sqlStr), fmt.Sprintf(
-			"DECLARE @__gf_inserted TABLE (id BIGINT); INSERT INTO %s(NAME) OUTPUT INSERTED.ID INTO @__gf_inserted VALUES('a'); SELECT id FROM @__gf_inserted",
+			"DECLARE @__gf_inserted TABLE (seq BIGINT IDENTITY(1,1), id BIGINT); INSERT INTO %s(NAME) OUTPUT INSERTED.ID INTO @__gf_inserted (id) VALUES('a'); SELECT id FROM @__gf_inserted ORDER BY seq",
 			identityTable,
 		))
 
@@ -276,7 +276,7 @@ func Test_MSSQL_Insert_CatchSQL(t *testing.T) {
 		t.Assert(id, 1)
 		t.AssertGT(len(sqlArray), 0)
 		t.Assert(insertUnquote(sqlArray[len(sqlArray)-1]), fmt.Sprintf(
-			"DECLARE @__gf_inserted TABLE (id BIGINT); INSERT INTO %s(NAME) OUTPUT INSERTED.ID INTO @__gf_inserted VALUES('a'); SELECT id FROM @__gf_inserted",
+			"DECLARE @__gf_inserted TABLE (seq BIGINT IDENTITY(1,1), id BIGINT); INSERT INTO %s(NAME) OUTPUT INSERTED.ID INTO @__gf_inserted (id) VALUES('a'); SELECT id FROM @__gf_inserted ORDER BY seq",
 			table,
 		))
 
@@ -293,11 +293,11 @@ func Test_MSSQL_Insert_CatchSQL(t *testing.T) {
 		t.AssertNil(err)
 		t.AssertGE(len(sqlArray), 2)
 		t.Assert(insertUnquote(sqlArray[len(sqlArray)-2]), fmt.Sprintf(
-			"DECLARE @__gf_inserted TABLE (id BIGINT); INSERT INTO %s(NAME) OUTPUT INSERTED.ID INTO @__gf_inserted VALUES('b'); SELECT id FROM @__gf_inserted",
+			"DECLARE @__gf_inserted TABLE (seq BIGINT IDENTITY(1,1), id BIGINT); INSERT INTO %s(NAME) OUTPUT INSERTED.ID INTO @__gf_inserted (id) VALUES('b'); SELECT id FROM @__gf_inserted ORDER BY seq",
 			table,
 		))
 		t.Assert(insertUnquote(sqlArray[len(sqlArray)-1]), fmt.Sprintf(
-			"DECLARE @__gf_inserted TABLE (id BIGINT); INSERT INTO %s(NAME) OUTPUT INSERTED.ID INTO @__gf_inserted VALUES('c'); SELECT id FROM @__gf_inserted",
+			"DECLARE @__gf_inserted TABLE (seq BIGINT IDENTITY(1,1), id BIGINT); INSERT INTO %s(NAME) OUTPUT INSERTED.ID INTO @__gf_inserted (id) VALUES('c'); SELECT id FROM @__gf_inserted ORDER BY seq",
 			table,
 		))
 
@@ -345,6 +345,32 @@ func Test_MSSQL_Insert_IdentityTrigger(t *testing.T) {
 		names, err := db.Model(table).OrderAsc("id").Array("name")
 		t.AssertNil(err)
 		t.Assert(names, g.Slice{"a_triggered", "b_triggered", "c_triggered"})
+	})
+}
+
+// Test_MSSQL_Insert_DescendingIdentity checks the capture order and skips trigger result sets.
+func Test_MSSQL_Insert_DescendingIdentity(t *testing.T) {
+	table := insertTableName("insert_descending")
+	insertExec(fmt.Sprintf(
+		`CREATE TABLE [%s] (ID int IDENTITY(10,-1) PRIMARY KEY, NAME varchar(45))`, table,
+	))
+	defer dropTable(table)
+	insertExec(fmt.Sprintf(
+		`CREATE TRIGGER tr_%s ON [%s] AFTER INSERT AS BEGIN SET NOCOUNT ON; SELECT 42; SELECT ID, NAME FROM inserted; END`,
+		table, table,
+	))
+	gtest.C(t, func(t *gtest.T) {
+		result, err := db.Model(table).Data(g.List{{"name": "a"}, {"name": "b"}}).Insert()
+		t.AssertNil(err)
+		affected, err := result.RowsAffected()
+		t.AssertNil(err)
+		t.Assert(affected, 2)
+		id, err := result.LastInsertId()
+		t.AssertNil(err)
+		t.Assert(id, 10)
+		stored, err := db.Model(table).Where("name", "a").Value("id")
+		t.AssertNil(err)
+		t.Assert(stored.Int64(), id)
 	})
 }
 
