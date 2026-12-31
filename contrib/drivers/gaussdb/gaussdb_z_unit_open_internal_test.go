@@ -52,7 +52,7 @@ func Test_configNodeToSource(t *testing.T) {
 		t.Assert(source, `user='gf user' password='a b' host='127.0.0.1' sslmode=disable dbname='gf db'`)
 	})
 
-	// Extra is appended verbatim, so values quoted by the caller are kept as is.
+	// Parsing Extra preserves the caller's quotes around a value containing spaces.
 	gtest.C(t, func(t *gtest.T) {
 		source, err := configNodeToSource(&gdb.ConfigNode{
 			User:  "gaussdb",
@@ -70,12 +70,14 @@ func Test_configNodeToSource(t *testing.T) {
 func Test_configNodeToSource_parsedByConnector(t *testing.T) {
 	gtest.C(t, func(t *gtest.T) {
 		source, err := configNodeToSource(&gdb.ConfigNode{
-			User:  `gf'user`,
-			Pass:  `p@ss'word\`,
-			Host:  "127.0.0.1",
-			Port:  "9950",
-			Name:  `gf'db`,
-			Extra: `options='-c statement_timeout=4321'`,
+			User:      `gf'user`,
+			Pass:      `p@ss'word\`,
+			Host:      "127.0.0.1",
+			Port:      "9950",
+			Name:      `gf'db`,
+			Namespace: "tenant_a",
+			Timezone:  "Asia/Shanghai",
+			Extra:     `options='-c statement_timeout=4321'&application_name=gf%2Btest`,
 		})
 		t.AssertNil(err)
 
@@ -86,6 +88,9 @@ func Test_configNodeToSource_parsedByConnector(t *testing.T) {
 		t.Assert(config.Database, `gf'db`)
 		t.Assert(config.Host, "127.0.0.1")
 		t.Assert(config.Port, uint16(9950))
+		t.Assert(config.RuntimeParams["search_path"], "tenant_a")
+		t.Assert(config.RuntimeParams["timezone"], "Asia/Shanghai")
+		t.Assert(config.RuntimeParams["application_name"], "gf+test")
 		t.Assert(config.RuntimeParams["options"], "-c statement_timeout=4321")
 	})
 

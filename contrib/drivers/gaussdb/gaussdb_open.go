@@ -72,8 +72,8 @@ func configNodeToSource(config *gdb.ConfigNode) (string, error) {
 				`invalid extra configuration: %s`, config.Extra,
 			)
 		}
-		// Extra is appended verbatim: it is additional DSN options in the connector
-		// syntax, so callers may already provide quoting here, e.g. options='-c a=b'.
+		// Parse decodes the query options. Keep the caller's connector quoting on
+		// the decoded values, for example options='-c a=b'.
 		for k, v := range extraMap {
 			source += fmt.Sprintf(` %s=%s`, k, v)
 		}
