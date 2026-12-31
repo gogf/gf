@@ -19,6 +19,7 @@ import (
 
 	"github.com/gogf/gf/cmd/gf/v2/internal/consts"
 	"github.com/gogf/gf/cmd/gf/v2/internal/utility/mlog"
+	"github.com/gogf/gf/cmd/gf/v2/internal/utility/pathguard"
 	"github.com/gogf/gf/cmd/gf/v2/internal/utility/utils"
 )
 
@@ -94,7 +95,7 @@ func (c *apiInterfaceGenerator) doGenerate(apiModuleFolderPath string, module st
 	interfaceContent = gstr.TrimLeft(gstr.ReplaceByMap(interfaceContent, g.MapStrStr{
 		"{Interfaces}": gstr.TrimRightStr(interfaceDefinition, "\n", 2),
 	}))
-	err = gfile.PutContents(moduleFilePath, interfaceContent)
+	err = pathguard.WriteFile(moduleFilePath, interfaceContent)
 	mlog.Printf(`generated: %s`, gfile.RealPath(moduleFilePath))
 	return
 }

@@ -11,6 +11,7 @@ import (
 	"github.com/gogf/gf/v2/text/gstr"
 
 	"github.com/gogf/gf/cmd/gf/v2/internal/utility/mlog"
+	"github.com/gogf/gf/cmd/gf/v2/internal/utility/pathguard"
 )
 
 func doClear(items *CGenDaoInternalGenItems) {
@@ -40,7 +41,7 @@ func doClearItem(item CGenDaoInternalGenItem, allGeneratedFilePaths []string) {
 	}
 	for _, filePath := range generatedFilePaths {
 		if !gstr.InArray(allGeneratedFilePaths, filePath) {
-			if err := gfile.RemoveFile(filePath); err != nil {
+			if err := pathguard.RemoveFile(filePath); err != nil {
 				mlog.Print(err)
 			}
 		}

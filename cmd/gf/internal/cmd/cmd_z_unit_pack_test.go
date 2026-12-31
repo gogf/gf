@@ -8,6 +8,7 @@ package cmd
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -15,6 +16,8 @@ import (
 	"github.com/gogf/gf/v2/test/gtest"
 	"github.com/gogf/gf/v2/text/gstr"
 	"github.com/gogf/gf/v2/util/guid"
+
+	"github.com/gogf/gf/cmd/gf/v2/internal/utility/pathguard"
 )
 
 func Test_Pack_ToGoFile(t *testing.T) {
@@ -342,5 +345,46 @@ func Test_Pack_NestedDirectories(t *testing.T) {
 		// Verify content includes all files
 		content := gfile.GetContents(dstFile)
 		t.Assert(gstr.Contains(content, "package packed"), true)
+	})
+}
+
+// Test_Pack_NoInputRejectsOverwrite verifies non-interactive mode refuses to overwrite without consent.
+func Test_Pack_NoInputRejectsOverwrite(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		srcDir := t.TempDir()
+		t.AssertNil(gfile.PutContents(filepath.Join(srcDir, "a.txt"), "hello"))
+		dstFile := filepath.Join(t.TempDir(), "packed.bin")
+		t.AssertNil(gfile.PutContents(dstFile, "existing"))
+
+		_, err := Pack.Index(context.Background(), cPackInput{
+			Src:     srcDir,
+			Dst:     dstFile,
+			NoInput: true,
+		})
+		t.AssertNE(err, nil)
+		t.Assert(gstr.Contains(err.Error(), "is not empty"), true)
+	})
+}
+
+func Test_Pack_PathGuardRejectsOutsideSource(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		root := t.TempDir()
+		srcDir := filepath.Join(root, "src")
+		t.AssertNil(os.MkdirAll(srcDir, 0o755))
+		t.AssertNil(gfile.PutContents(filepath.Join(srcDir, "a.txt"), "hello"))
+		t.Setenv(pathguard.EnvAllowedRoot, root)
+
+		for _, src := range []string{
+			filepath.Join(root, "..", "outside"),
+			srcDir + "," + filepath.Join(root, "..", "outside"),
+		} {
+			_, err := Pack.Index(context.Background(), cPackInput{
+				Src:  src,
+				Dst:  filepath.Join(root, "packed.bin"),
+				Name: "packed",
+			})
+			t.AssertNE(err, nil)
+			t.Assert(gstr.Contains(err.Error(), "outside the allowed root"), true)
+		}
 	})
 }

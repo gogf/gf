@@ -30,6 +30,7 @@ import (
 	"github.com/gogf/gf/v2/text/gstr"
 
 	"github.com/gogf/gf/cmd/gf/v2/internal/utility/mlog"
+	"github.com/gogf/gf/cmd/gf/v2/internal/utility/pathguard"
 	"github.com/gogf/gf/cmd/gf/v2/internal/utility/utils"
 )
 
@@ -166,6 +167,17 @@ func doGenDaoForArray(ctx context.Context, index int, in CGenDaoInput) {
 	}
 	if dirRealPath := gfile.RealPath(in.Path); dirRealPath == "" {
 		mlog.Fatalf(`path "%s" does not exist`, in.Path)
+	}
+	for _, outputDir := range []string{
+		in.Path,
+		gfile.Join(in.Path, in.DaoPath),
+		gfile.Join(in.Path, in.DoPath),
+		gfile.Join(in.Path, in.EntityPath),
+		gfile.Join(in.Path, in.TablePath),
+	} {
+		if err = pathguard.ValidatePath(outputDir); err != nil {
+			mlog.Fatalf("%v", err)
+		}
 	}
 	removePrefixArray := gstr.SplitAndTrim(in.RemovePrefix, ",")
 

@@ -19,6 +19,7 @@ import (
 
 	"github.com/gogf/gf/cmd/gf/v2/internal/consts"
 	"github.com/gogf/gf/cmd/gf/v2/internal/utility/mlog"
+	"github.com/gogf/gf/cmd/gf/v2/internal/utility/pathguard"
 	"github.com/gogf/gf/cmd/gf/v2/internal/utility/utils"
 )
 
@@ -66,7 +67,7 @@ func generateDo(ctx context.Context, in CGenDaoInternalInput) {
 			appendImports,
 		)
 		in.genItems.AppendGeneratedFilePath(doFilePath)
-		err = gfile.PutContents(doFilePath, strings.TrimSpace(modelContent))
+		err = pathguard.WriteFile(doFilePath, strings.TrimSpace(modelContent))
 		if err != nil {
 			mlog.Fatalf(`writing content to "%s" failed: %v`, doFilePath, err)
 		} else {

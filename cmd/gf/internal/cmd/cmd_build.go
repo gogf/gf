@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"regexp"
 	"runtime"
 	"strings"
@@ -27,7 +28,10 @@ import (
 	"github.com/gogf/gf/v2/text/gstr"
 	"github.com/gogf/gf/v2/util/gtag"
 
+	"github.com/gogf/gf/cmd/gf/v2/internal/utility/buildflags"
+	"github.com/gogf/gf/cmd/gf/v2/internal/utility/cmdline"
 	"github.com/gogf/gf/cmd/gf/v2/internal/utility/mlog"
+	"github.com/gogf/gf/cmd/gf/v2/internal/utility/pathguard"
 )
 
 var Build = cBuild{
@@ -185,12 +189,35 @@ func (c cBuild) Index(ctx context.Context, in cBuildInput) (out *cBuildOutput, e
 	if len(in.Name) < 1 || in.Name == "*" {
 		mlog.Fatal("name cannot be empty")
 	}
+	for _, candidate := range []string{
+		file,
+		in.Name,
+		in.Output,
+		in.Path,
+		in.Version,
+		in.PackDst,
+	} {
+		if candidate == "" {
+			continue
+		}
+		if err = pathguard.ValidatePath(candidate); err != nil {
+			return nil, err
+		}
+	}
+	if err = pathguard.ValidatePathList(in.PackSrc); err != nil {
+		return nil, err
+	}
 	if in.Mod != "" && in.Mod != "none" {
 		mlog.Debugf(`mod is %s`, in.Mod)
 		if in.Extra == "" {
 			in.Extra = fmt.Sprintf(`-mod=%s`, in.Mod)
 		} else {
 			in.Extra = fmt.Sprintf(`-mod=%s %s`, in.Mod, in.Extra)
+		}
+	}
+	if pathguard.AllowedRoot() != "" && strings.TrimSpace(in.Extra) != "" {
+		if err = buildflags.ValidateExtra(in.Extra); err != nil {
+			return nil, err
 		}
 	}
 	if in.Extra != "" {
@@ -237,10 +264,19 @@ func (c cBuild) Index(ctx context.Context, in cBuildInput) (out *cBuildOutput, e
 			}()
 		}
 		// remove black space in separator.
-		in.PackSrc, _ = gregex.ReplaceString(`,\s+`, `,`, in.PackSrc)
-		packCmd := fmt.Sprintf(`gf pack %s %s --keepPath=true`, in.PackSrc, in.PackDst)
-		mlog.Print(packCmd)
-		gproc.MustShellRun(ctx, packCmd)
+		packSrc, replaceErr := gregex.ReplaceString(`,\s+`, `,`, in.PackSrc)
+		if replaceErr != nil {
+			return nil, replaceErr
+		}
+		in.PackSrc = packSrc
+		mlog.Printf(`pack: %s -> %s`, in.PackSrc, in.PackDst)
+		if _, packErr := Pack.Index(ctx, cPackInput{
+			Src:      in.PackSrc,
+			Dst:      in.PackDst,
+			KeepPath: true,
+		}); packErr != nil {
+			return nil, packErr
+		}
 	}
 
 	// Injected information by building flags.
@@ -310,8 +346,8 @@ func (c cBuild) doBinaryBuild(
 	singleBuild bool,
 ) {
 	var (
-		cmd string
-		ext string
+		outputArg string
+		ext       string
 	)
 	// Cross-building, output the compiled binary to specified path.
 	if system == "windows" {
@@ -321,7 +357,7 @@ func (c cBuild) doBinaryBuild(
 	genv.MustSet("GOARCH", arch)
 
 	if outputPath != "" {
-		outputPath = "-o " + outputPath
+		outputArg = outputPath
 	} else {
 		if dirPath == "" {
 			dirPath = "."
@@ -329,37 +365,52 @@ func (c cBuild) doBinaryBuild(
 			dirPath = gstr.TrimRight(dirPath, "/")
 		}
 		if singleBuild {
-			outputPath = fmt.Sprintf(
-				"-o %s/%s%s",
+			outputArg = fmt.Sprintf(
+				"%s/%s%s",
 				dirPath, name, ext,
 			)
 		} else {
-			outputPath = fmt.Sprintf(
-				"-o %s/%s/%s%s",
+			outputArg = fmt.Sprintf(
+				"%s/%s/%s%s",
 				dirPath, system+"_"+arch, name, ext,
 			)
 		}
 	}
-	cmd = fmt.Sprintf(
-		`go build %s -ldflags "%s" %s%s`,
-		outputPath, ldFlags, extra, filePath,
-	)
+	extraArgs, splitErr := cmdline.Split(strings.TrimSpace(extra))
+	if splitErr != nil {
+		mlog.Printf(
+			"failed to build, os:%s, arch:%s, error: %v",
+			system, arch, splitErr,
+		)
+		if exitWhenError {
+			os.Exit(1)
+		}
+		return
+	}
+	args := []string{"build", "-o", outputArg, "-ldflags", ldFlags}
+	args = append(args, extraArgs...)
+	args = append(args, filePath)
 	mlog.Debug(fmt.Sprintf("build for GOOS=%s GOARCH=%s", system, arch))
-	mlog.Debug(cmd)
+	mlog.Debug("go " + strings.Join(args, " "))
 	// It's not necessary printing the complete command string, filtering ldFlags.
-	cmdShow, _ := gregex.ReplaceString(`\s+(-ldflags ".+?")\s+`, " ", cmd)
+	cmdShow := fmt.Sprintf("go build -o %s -ldflags \"%s\" %s %s", outputArg, ldFlags, strings.TrimSpace(extra), filePath)
+	if filtered, replaceErr := gregex.ReplaceString(`\s+(-ldflags ".+?")\s+`, " ", cmdShow); replaceErr == nil {
+		cmdShow = filtered
+	}
 	mlog.Print(cmdShow)
-	if result, err := gproc.ShellExec(ctx, cmd); err != nil {
+	command := exec.CommandContext(ctx, "go", args...)
+	result, err := command.CombinedOutput()
+	if err != nil {
 		mlog.Printf(
 			"failed to build, os:%s, arch:%s, error:\n%s\n\n%s\n",
-			system, arch, gstr.Trim(result),
+			system, arch, gstr.Trim(string(result)),
 			`you may use command option "--debug" to enable debug info and check the details`,
 		)
 		if exitWhenError {
 			os.Exit(1)
 		}
 	} else {
-		mlog.Debug(gstr.Trim(result))
+		mlog.Debug(gstr.Trim(string(result)))
 	}
 }
 

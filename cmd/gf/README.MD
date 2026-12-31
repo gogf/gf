@@ -80,8 +80,42 @@ The `gf` commands are grouped into three categories: project and runtime, code g
 | `gf install` | Install the `gf` binary to the system (may require admin permission) |
 | `gf version` | Show version information of the current binary |
 | `gf agents` | Link local AI coding-agent paths to `.agents` and `AGENTS.md` |
+| `gf mcp` | Start an MCP server over stdio for AI coding agents |
 
-### 2.4 Full help output
+### 2.4 MCP server
+
+`gf mcp` starts a local [MCP](https://modelcontextprotocol.io) server over stdio. It exposes a reviewed allowlist of commands with schemas generated from the CLI command tree. Interactive and long-running commands are not exposed. Tools carry MCP annotations derived from their risk classes: read-only, modifies project files, or depends on external services. Composite workflow tools such as `gf_workflow_init_project` and `gf_workflow_sync_api` combine validated single-command steps and return follow-up suggestions.
+
+```shell
+gf mcp --root /path/to/your/project --timeout 2m
+```
+
+- `--root` sets the directory boundary for both tool working directories and generated output files. It defaults to the startup directory.
+- `--timeout` sets the maximum duration for one tool call. It defaults to `2m`.
+- Each tool accepts an optional `cwd` argument. Relative paths resolve against `--root`, and directories outside the root are rejected.
+- Generation tools support `dryRun` to return `plannedChanges` without writing files, and `overwrite` to explicitly allow replacing existing generated files. Paths outside `--root`, including symlink escapes, are rejected before writing. Direct `gf` CLI usage keeps its existing overwrite behavior.
+- Tool results are JSON text containing `exitCode`, `stdout`, `stderr`, `timedOut` and an optional `error`. Generation tools also return `artifacts`, `steps` and optional `plannedChanges`/`nextSteps`.
+- Set `GF_MCP_LOG_LEVEL=info` (or `debug`) to emit structured diagnostic logs with tool name, duration, exit code and error on stderr. Protocol stdout is never used for logs.
+- `gf_run_start`, `gf_run_status`, `gf_run_logs` and `gf_run_stop` expose `gf run` runtime control without keeping one tool call open for streaming logs. `gf_run_start` discovers an existing `gf run --control` session or starts a managed `gf run -control=true` child for the working directory, rejects duplicate sessions in the same workspace, and returns immediately with `taskId` and initial `run` status. `gf_run_status` returns `phase`, `build` (including compiler `errors`), `pid`, `port` and `restartCount`; `gf_run_logs` takes `cursor`/`limit` and returns `logs` with `nextCursor` and `truncated`; `gf_run_stop` requests stop, cleans up the managed process tree and confirms `stopped: true` with the final `run` status. Managed sessions are stopped when `gf mcp` exits; sessions started manually in another terminal are discovered through loopback discovery metadata and are never started twice. `gf run` itself remains excluded from the regular command allowlist.
+
+`gf run --control` enables an optional local control endpoint that remains disabled by default. It binds only to `127.0.0.1`, requires a random bearer token and the workspace root on every request, and publishes discovery metadata in the system temporary directory. The endpoint exposes structured runtime state (`building`, `running`, `crashed`, `stopped`, latest build result and compiler errors, PID, detected port, restart count), incremental logs with a cursor, and stop requests. `gf run` also enforces a single instance per workspace, ignores temporary and hidden agent directories plus output binaries when watching files, and terminates the complete application process tree on stop.
+
+Example `.mcp.json` for an MCP client:
+
+```json
+{
+  "mcpServers": {
+    "goframe": {
+      "command": "gf",
+      "args": ["mcp", "--root", "/path/to/your/project", "--timeout", "2m"]
+    }
+  }
+}
+```
+
+The directory and output checks limit where commands run and where known generation outputs are written. They do not provide operating-system-level isolation or a cross-platform sandbox; external tools invoked by commands (for example `protoc`) still run as normal host processes. Stronger isolation is deferred until an output path cannot be covered at the command layer. Command tool execution remains serialized because one process serves the stdio connection, while short run control calls use the loopback control endpoint.
+
+### 2.5 Full help output
 
 ```shell
 $ gf -h
@@ -103,6 +137,7 @@ COMMAND
     version    show version information of current binary
     doc        download GoFrame docs interactively and run locally
     agents     link local AI coding-agent paths to .agents and AGENTS.md
+    mcp        start an MCP server over stdio
 
 OPTION
     -y, --yes       all yes for all command without prompt ask

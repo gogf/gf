@@ -34,6 +34,8 @@ type Request struct {
 	// Root is the project directory that contains .agents and AGENTS.md.
 	// Empty means discover it by walking upward from the working directory.
 	Root string
+	// Boundary optionally limits upward root discovery to a parent directory.
+	Boundary string
 	// Agent is a single agent selector such as "claude".
 	Agent string
 	// Action is "link" or "unlink". Empty defaults to link.
@@ -62,7 +64,20 @@ func Run(req Request) error {
 		req.Stdin = os.Stdin
 	}
 	if req.Root == "" {
-		root, found, err := DiscoverProjectRoot()
+		var (
+			root  string
+			found bool
+			err   error
+		)
+		if req.Boundary != "" {
+			current, getwdErr := os.Getwd()
+			if getwdErr != nil {
+				return getwdErr
+			}
+			root, found, err = DiscoverProjectRootWithin(current, req.Boundary)
+		} else {
+			root, found, err = DiscoverProjectRoot()
+		}
 		if err != nil {
 			return err
 		}

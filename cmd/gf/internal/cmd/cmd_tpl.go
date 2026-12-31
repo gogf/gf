@@ -18,6 +18,7 @@ import (
 	"github.com/gogf/gf/v2/util/gutil"
 
 	"github.com/gogf/gf/cmd/gf/v2/internal/utility/mlog"
+	"github.com/gogf/gf/cmd/gf/v2/internal/utility/pathguard"
 )
 
 var (
@@ -71,6 +72,17 @@ func init() {
 func (c *cTpl) Parse(ctx context.Context, in cTplParseInput) (out *cTplParseOutput, err error) {
 	if in.Output == "" && !in.Replace {
 		return nil, gerror.New(`parameter output and replace should not be both empty`)
+	}
+	if err = pathguard.ValidatePath(in.Path); err != nil {
+		return nil, err
+	}
+	if err = pathguard.ValidatePath(in.Values); err != nil {
+		return nil, err
+	}
+	if in.Output != "" {
+		if err = pathguard.ValidatePath(in.Output); err != nil {
+			return nil, err
+		}
 	}
 	delimiters := gstr.SplitAndTrim(in.Delimiters, ",")
 	mlog.Debugf("delimiters input:%s, parsed:%#v", in.Delimiters, delimiters)
@@ -137,11 +149,11 @@ func (c *cTpl) parseFile(ctx context.Context, file string, output string, values
 	}
 	if output != "" {
 		mlog.Printf(`parse file "%s" to "%s"`, file, output)
-		return gfile.PutContents(output, content)
+		return pathguard.WriteFile(output, content)
 	}
 	if in.Replace {
 		mlog.Printf(`parse and replace file "%s"`, file)
-		return gfile.PutContents(file, content)
+		return pathguard.WriteFile(file, content)
 	}
 	return nil
 }
