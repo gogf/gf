@@ -344,3 +344,21 @@ func Test_Pack_NestedDirectories(t *testing.T) {
 		t.Assert(gstr.Contains(content, "package packed"), true)
 	})
 }
+
+// Test_Pack_NoInputRejectsOverwrite verifies non-interactive mode refuses to overwrite without consent.
+func Test_Pack_NoInputRejectsOverwrite(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		srcDir := t.TempDir()
+		t.AssertNil(gfile.PutContents(filepath.Join(srcDir, "a.txt"), "hello"))
+		dstFile := filepath.Join(t.TempDir(), "packed.bin")
+		t.AssertNil(gfile.PutContents(dstFile, "existing"))
+
+		_, err := Pack.Index(context.Background(), cPackInput{
+			Src:     srcDir,
+			Dst:     dstFile,
+			NoInput: true,
+		})
+		t.AssertNE(err, nil)
+		t.Assert(gstr.Contains(err.Error(), "is not empty"), true)
+	})
+}

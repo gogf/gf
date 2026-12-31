@@ -9,6 +9,7 @@ package utils
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 
 	"golang.org/x/tools/imports"
 
@@ -19,6 +20,7 @@ import (
 
 	"github.com/gogf/gf/cmd/gf/v2/internal/consts"
 	"github.com/gogf/gf/cmd/gf/v2/internal/utility/mlog"
+	"github.com/gogf/gf/cmd/gf/v2/internal/utility/pathguard"
 )
 
 // GoFmt formats the source file and adds or removes import statements as necessary.
@@ -33,6 +35,9 @@ import (
 // commit 9b1bd87), so the happy path spawns no subprocess again and the well-tested upstream
 // implementation is used instead of a local reimplementation.
 func GoFmt(path string) {
+	if pathguard.DryRunActive() {
+		return
+	}
 	replaceFunc := func(path, content string) string {
 		res, err := imports.Process(path, []byte(content), nil)
 		if err != nil {
@@ -75,6 +80,9 @@ func IsFileDoNotEdit(filePath string) bool {
 
 // ReplaceGeneratedContentGFV2 replaces generated go content from goframe v1 to v2.
 func ReplaceGeneratedContentGFV2(folderPath string) (err error) {
+	if pathguard.DryRunActive() {
+		return nil
+	}
 	return gfile.ReplaceDirFunc(func(path, content string) string {
 		if gstr.Contains(content, `"github.com/gogf/gf`) && !gstr.Contains(content, `"github.com/gogf/gf/v2`) {
 			content = gstr.Replace(content, `"github.com/gogf/gf"`, `"github.com/gogf/gf/v2"`)
@@ -92,8 +100,16 @@ func GetImportPath(dirPath string) string {
 	// If `filePath` does not exist, create it firstly to find the import path.
 	var realPath = gfile.RealPath(dirPath)
 	if realPath == "" {
-		_ = gfile.Mkdir(dirPath)
-		realPath = gfile.RealPath(dirPath)
+		if pathguard.DryRunActive() {
+			if absPath, err := filepath.Abs(dirPath); err == nil {
+				realPath = absPath
+			}
+		} else {
+			if err := gfile.Mkdir(dirPath); err != nil {
+				mlog.Debugf("create directory %q failed: %v", dirPath, err)
+			}
+			realPath = gfile.RealPath(dirPath)
+		}
 	}
 
 	var (

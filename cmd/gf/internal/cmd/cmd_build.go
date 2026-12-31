@@ -28,6 +28,7 @@ import (
 	"github.com/gogf/gf/v2/util/gtag"
 
 	"github.com/gogf/gf/cmd/gf/v2/internal/utility/mlog"
+	"github.com/gogf/gf/cmd/gf/v2/internal/utility/pathguard"
 )
 
 var Build = cBuild{
@@ -184,6 +185,22 @@ func (c cBuild) Index(ctx context.Context, in cBuildInput) (out *cBuildOutput, e
 	}
 	if len(in.Name) < 1 || in.Name == "*" {
 		mlog.Fatal("name cannot be empty")
+	}
+	for _, candidate := range []string{
+		file,
+		in.Name,
+		in.Output,
+		in.Path,
+		in.Version,
+		in.PackSrc,
+		in.PackDst,
+	} {
+		if candidate == "" {
+			continue
+		}
+		if err = pathguard.ValidatePath(candidate); err != nil {
+			return nil, err
+		}
 	}
 	if in.Mod != "" && in.Mod != "none" {
 		mlog.Debugf(`mod is %s`, in.Mod)

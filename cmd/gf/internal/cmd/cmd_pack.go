@@ -10,6 +10,7 @@ import (
 	"context"
 	"strings"
 
+	"github.com/gogf/gf/v2/errors/gerror"
 	"github.com/gogf/gf/v2/frame/g"
 	"github.com/gogf/gf/v2/os/gcmd"
 	"github.com/gogf/gf/v2/os/gfile"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/gogf/gf/cmd/gf/v2/internal/utility/allyes"
 	"github.com/gogf/gf/cmd/gf/v2/internal/utility/mlog"
+	"github.com/gogf/gf/cmd/gf/v2/internal/utility/pathguard"
 )
 
 var (
@@ -69,15 +71,22 @@ type cPackInput struct {
 	Name     string `name:"name"     short:"n" brief:"{cPackNameBrief}"`
 	Prefix   string `name:"prefix"   short:"p" brief:"{cPackPrefixBrief}"`
 	KeepPath bool   `name:"keepPath" short:"k" brief:"{cPackKeepPathBrief}" orphan:"true"`
+	NoInput  bool   `name:"no-input" brief:"disable interactive prompts and fail when overwrite confirmation is required" orphan:"true"`
 }
 
 type cPackOutput struct{}
 
 func (c cPack) Index(ctx context.Context, in cPackInput) (out *cPackOutput, err error) {
+	if err = pathguard.ValidatePath(in.Dst); err != nil {
+		return nil, err
+	}
 	if gfile.Exists(in.Dst) && gfile.IsDir(in.Dst) {
 		mlog.Fatalf("DST path '%s' cannot be a directory", in.Dst)
 	}
 	if !gfile.IsEmpty(in.Dst) && !allyes.Check() {
+		if in.NoInput {
+			return nil, gerror.Newf(`destination "%s" is not empty; use "yes" to overwrite or choose another destination`, in.Dst)
+		}
 		s := gcmd.Scanf("path '%s' is not empty, files might be overwrote, continue? [y/n]: ", in.Dst)
 		if strings.EqualFold(s, "n") {
 			return

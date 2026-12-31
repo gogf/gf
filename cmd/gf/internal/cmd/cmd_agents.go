@@ -14,6 +14,7 @@ import (
 	"github.com/gogf/gf/v2/util/gtag"
 
 	"github.com/gogf/gf/cmd/gf/v2/internal/cmd/agents"
+	"github.com/gogf/gf/cmd/gf/v2/internal/utility/pathguard"
 )
 
 var (
@@ -52,11 +53,12 @@ type cAgentsOutput struct{}
 // Index runs gf agents.
 func (c cAgents) Index(_ context.Context, in cAgentsInput) (*cAgentsOutput, error) {
 	err := agents.Run(agents.Request{
-		Agent:  in.Agent,
-		Action: in.Action,
-		Force:  in.Force,
-		Stdin:  os.Stdin,
-		Stdout: os.Stdout,
+		Boundary: pathguard.AllowedRoot(),
+		Agent:    in.Agent,
+		Action:   in.Action,
+		Force:    in.Force,
+		Stdin:    os.Stdin,
+		Stdout:   os.Stdout,
 	})
 	if err != nil {
 		return nil, err

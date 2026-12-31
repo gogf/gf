@@ -18,6 +18,7 @@ import (
 	"github.com/gogf/gf/v2/util/gutil"
 
 	"github.com/gogf/gf/cmd/gf/v2/internal/utility/mlog"
+	"github.com/gogf/gf/cmd/gf/v2/internal/utility/pathguard"
 )
 
 var (
@@ -137,11 +138,11 @@ func (c *cTpl) parseFile(ctx context.Context, file string, output string, values
 	}
 	if output != "" {
 		mlog.Printf(`parse file "%s" to "%s"`, file, output)
-		return gfile.PutContents(output, content)
+		return pathguard.WriteFile(output, content)
 	}
 	if in.Replace {
 		mlog.Printf(`parse and replace file "%s"`, file)
-		return gfile.PutContents(file, content)
+		return pathguard.WriteFile(file, content)
 	}
 	return nil
 }
