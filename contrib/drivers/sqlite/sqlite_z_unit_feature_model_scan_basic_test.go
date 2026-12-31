@@ -266,6 +266,24 @@ func Test_Model_Scan_BasicTypeFieldsExSameField(t *testing.T) {
 	})
 }
 
+// Test_Model_Scan_BasicTypeFilteredProjection verifies scalar and slice targets
+// against the same single column left by a mixed Fields and FieldsEx selection.
+func Test_Model_Scan_BasicTypeFilteredProjection(t *testing.T) {
+	table := createScanBasicTypeTable()
+	defer dropTable(table)
+	gtest.C(t, func(t *gtest.T) {
+		var (
+			model = db.Model(table).Safe().Fields("id", "name").FieldsEx("id")
+			name  string
+			names []string
+		)
+		t.AssertNil(model.Where("id", 1).Scan(&name))
+		t.Assert(name, "alice")
+		t.AssertNil(model.Order("id").Scan(&names))
+		t.Assert(names, []string{"alice", ""})
+	})
+}
+
 // Test_Model_Scan_BasicTypeSliceMultiColumn verifies that a projection that the
 // pre-query validation cannot recognize as multi-column is still rejected after the
 // query, instead of silently keeping only the first column.

@@ -120,6 +120,19 @@ func Test_ScanValidateSingleFieldSpecified(t *testing.T) {
 		m10 := &Model{fields: []any{"name"}, fieldsEx: []any{"age"}}
 		t.AssertNil(m10.validateSingleFieldSpecified())
 		t.Assert(m10.isSingleFieldSpecified(), true)
+
+		// Explicit fields are counted after excluding columns. A surviving
+		// wildcard or raw multi-column expression is still ambiguous.
+		for _, fields := range [][]any{{"id", "name"}, {"name", "id"}} {
+			m := &Model{fields: fields, fieldsEx: []any{"id", "id"}}
+			t.AssertNil(m.validateSingleFieldSpecified())
+			t.Assert(m.isSingleFieldSpecified(), true)
+		}
+		for _, fields := range [][]any{{"id", "age"}, {"id", "name", "title"}, {"id", "*"}, {"id", Raw("name,title")}} {
+			m := &Model{fields: fields, fieldsEx: []any{"id", "age"}}
+			t.AssertNE(m.validateSingleFieldSpecified(), nil)
+			t.Assert(m.isSingleFieldSpecified(), false)
+		}
 	})
 }
 

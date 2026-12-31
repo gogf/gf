@@ -344,35 +344,36 @@ func isExpandingFieldStr(s string) bool {
 	return false
 }
 
-// isSingleFieldSpecified reports whether the model has exactly one explicit
-// field that resolves to a single column. FieldsEx is not treated as a
-// single-field specification.
+// isSingleFieldSpecified reports whether exactly one explicit field remains
+// after FieldsEx filtering. A FieldsEx-only projection needs table metadata.
 //
 // It rejects:
 //   - gdb.Raw entries that may expand to multiple columns,
 //   - wildcard "*" and table-qualified wildcards like "a.*",
 //   - a field that FieldsEx filters out, which would leave an empty projection.
 func (m *Model) isSingleFieldSpecified() bool {
-	if len(m.fields) != 1 {
-		return false
+	if len(m.fieldsEx) == 0 {
+		return len(m.fields) == 1 && !isExpandingField(m.fields[0])
 	}
-	if isExpandingField(m.fields[0]) {
-		return false
+	excluded := gset.NewStrSetFrom(gconv.Strings(m.fieldsEx))
+	found := false
+	for _, field := range m.fields {
+		name := explicitFieldName(field)
+		if excluded.Contains(name) {
+			continue
+		}
+		if found || isExpandingFieldStr(name) {
+			return false
+		}
+		found = true
 	}
-	return !m.isFieldExcludedByFieldsEx(m.fields[0])
+	return found
 }
 
-// isFieldExcludedByFieldsEx reports whether `field` is filtered out by FieldsEx.
-// It matches the same way getFieldsFiltered does: the field string is compared
-// as written (after stripping the "-" prefix used by Fields) against the
-// FieldsEx entries.
-func (m *Model) isFieldExcludedByFieldsEx(field any) bool {
-	if len(m.fieldsEx) == 0 {
-		return false
-	}
-	fieldStr := gconv.String(field)
-	fieldStr = fieldStr[gstr.PosR(fieldStr, "-")+1:]
-	return gset.NewStrSetFrom(gconv.Strings(m.fieldsEx)).Contains(fieldStr)
+// explicitFieldName keeps Scan validation and the FieldsEx projection in sync.
+func explicitFieldName(field any) string {
+	name := gconv.String(field)
+	return name[gstr.PosR(name, "-")+1:]
 }
 
 // validateFieldsExSingleColumn checks whether FieldsEx leaves exactly one table
@@ -442,7 +443,7 @@ func (m *Model) validateSingleFieldSpecified() error {
 	if len(m.fields) == 1 {
 		// The single field is filtered out by FieldsEx, which leaves an empty
 		// projection and produces invalid SQL like "SELECT  FROM ...".
-		if m.isFieldExcludedByFieldsEx(m.fields[0]) {
+		if len(m.fieldsEx) > 0 && gset.NewStrSetFrom(gconv.Strings(m.fieldsEx)).Contains(explicitFieldName(m.fields[0])) {
 			return gerror.NewCodef(
 				gcode.CodeInvalidParameter,
 				`Scan into basic type requires exactly 1 field, but field %v is excluded by FieldsEx`,
@@ -459,6 +460,9 @@ func (m *Model) validateSingleFieldSpecified() error {
 	}
 	if len(m.fields) == 0 && len(m.fieldsEx) > 0 {
 		return m.validateFieldsExSingleColumn()
+	}
+	if len(m.fieldsEx) > 0 {
+		return gerror.NewCode(gcode.CodeInvalidParameter, "Scan into basic type requires exactly 1 non-expanding field after FieldsEx")
 	}
 	return gerror.NewCodef(
 		gcode.CodeInvalidParameter,
@@ -1229,8 +1233,7 @@ func (m *Model) getFieldsFiltered() string {
 		// Filter custom fields with fieldEx.
 		fieldsArray = make([]string, 0, 8)
 		for _, v := range m.fields {
-			field := gconv.String(v)
-			fieldsArray = append(fieldsArray, field[gstr.PosR(field, "-")+1:])
+			fieldsArray = append(fieldsArray, explicitFieldName(v))
 		}
 	} else if len(m.tableRefs) > 0 {
 		// Filter fields of all joined tables with fieldEx.
