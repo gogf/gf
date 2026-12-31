@@ -125,8 +125,8 @@ func (d *Driver) ConvertValueForLocal(ctx context.Context, fieldType string, fie
 	// configured Timezone such as Asia/Shanghai never reaches gtime.Unix.
 	// Relabel the same wall clock into that zone. An unset Timezone is left as
 	// scanned, and a civil time the zone skips is left as scanned too.
-	if location := d.zonelessTimestampLocation(); location != nil && isZonelessTimestamp(fieldType) {
-		if scanned, ok := fieldValue.(time.Time); ok {
+	if scanned, ok := fieldValue.(time.Time); ok && isZonelessTimestamp(fieldType) {
+		if location := d.zonelessTimestampLocation(); location != nil {
 			fieldValue = relabelWallClock(scanned, location)
 		}
 	}
@@ -234,13 +234,17 @@ func (d *Driver) ConvertValueForLocal(ctx context.Context, fieldType string, fie
 // isZonelessTimestamp reports a PostgreSQL timestamp that stores a wall clock
 // and no offset. timestamptz is not one of these.
 func isZonelessTimestamp(fieldType string) bool {
-	typeName, _, _ := strings.Cut(strings.ToLower(strings.TrimSpace(fieldType)), "(")
-	switch strings.TrimSpace(typeName) {
-	case "timestamp", "timestamp without time zone":
-		return true
-	default:
+	name, precision, hasPrecision := strings.Cut(strings.TrimSpace(fieldType), "(")
+	if !hasPrecision {
+		return strings.EqualFold(name, "timestamp") || strings.EqualFold(name, "timestamp without time zone")
+	}
+	// Keep the zone qualifier after the precision in timestamp(6) with time zone.
+	if !strings.EqualFold(strings.TrimSpace(name), "timestamp") {
 		return false
 	}
+	_, qualifier, closed := strings.Cut(precision, ")")
+	qualifier = strings.TrimSpace(qualifier)
+	return closed && (qualifier == "" || strings.EqualFold(qualifier, "without time zone"))
 }
 
 // zonelessTimestampLocation is the configured Timezone, or nil when it is unset

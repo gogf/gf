@@ -439,7 +439,7 @@ func Test_ConvertValueForLocal_ZonelessTimestamp(t *testing.T) {
 		})
 		t.AssertNil(err)
 		wall := time.Date(2026, 12, 8, 12, 0, 0, 0, time.FixedZone("", 0))
-		for _, fieldType := range []string{"timestamp", "timestamp(6)", "timestamp without time zone"} {
+		for _, fieldType := range []string{"timestamp", "timestamp(6)", "timestamp without time zone", "timestamp(6) without time zone"} {
 			got, err := db.ConvertValueForLocal(context.Background(), fieldType, wall)
 			t.AssertNil(err)
 			gt, ok := got.(*gtime.Time)
@@ -454,6 +454,9 @@ func Test_ConvertValueForLocal_ZonelessTimestamp(t *testing.T) {
 
 		zoned := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
 		got, err := db.ConvertValueForLocal(context.Background(), "timestamptz", zoned)
+		t.AssertNil(err)
+		t.Assert(got.(*gtime.Time).Unix(), zoned.Unix())
+		got, err = db.ConvertValueForLocal(context.Background(), "timestamp(6) with time zone", zoned)
 		t.AssertNil(err)
 		t.Assert(got.(*gtime.Time).Unix(), zoned.Unix())
 
@@ -473,6 +476,21 @@ func Test_ConvertValueForLocal_ZonelessTimestamp(t *testing.T) {
 		t.AssertNil(err)
 		t.Assert(got.(*gtime.Time).Unix(), gap.Unix())
 	})
+}
+
+// BenchmarkConvertIntegerWithTimezone tracks the cost of unrelated conversions with Timezone set.
+func BenchmarkConvertIntegerWithTimezone(b *testing.B) {
+	db, err := gdb.New(gdb.ConfigNode{Type: "pgsql", Timezone: "Asia/Shanghai"})
+	if err != nil {
+		b.Fatal(err)
+	}
+	ctx := context.Background()
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := db.ConvertValueForLocal(ctx, "int4", int64(42)); err != nil {
+			b.Fatal(err)
+		}
+	}
 }
 
 // Test_ConvertValueForField tests the ConvertValueForField method
