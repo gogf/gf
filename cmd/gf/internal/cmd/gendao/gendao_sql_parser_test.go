@@ -251,6 +251,56 @@ func Test_applyDropTable(t *testing.T) {
 	})
 }
 
+// Test_SQLFileRead checks missing and empty migration files without relying on Unix permissions.
+func Test_SQLFileRead(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		var (
+			path   = filepath.Join(t.TempDir(), "002_alter.sql")
+			tables = make(map[string]map[string]*gdb.TableField)
+			parser = &MySQLParser{}
+		)
+		err := processSQLFile(parser, path, tables)
+		t.AssertNE(err, nil)
+		t.Assert(strings.Contains(err.Error(), path), true)
+		t.AssertNil(gfile.PutContents(path, ""))
+		t.AssertNil(processSQLFile(parser, path, tables))
+		t.Assert(len(tables), 0)
+	})
+}
+
+// Test_MigrationReplay checks that guarded DDL preserves existing columns and their order.
+func Test_MigrationReplay(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		tables := make(map[string]map[string]*gdb.TableField)
+		t.AssertNil(processSQL(&PgSQLParser{}, `
+			CREATE TABLE users (id INT, name TEXT);
+			CREATE TABLE IF NOT EXISTS users (id INT);
+			CREATE TABLE IF  NOT
+				EXISTS users (status TEXT);
+			ALTER TABLE users ADD COLUMN IF NOT EXISTS id TEXT;
+			ALTER TABLE users ADD COLUMN IF NOT EXISTS age INT;
+		`, tables))
+		t.Assert(len(tables), 1)
+		t.Assert(len(tables["users"]), 3)
+		t.Assert(strings.ToLower(tables["users"]["id"].Type), "int")
+		t.Assert(tables["users"]["id"].Index, 0)
+		t.Assert(tables["users"]["age"].Index, 2)
+	})
+}
+
+// Test_RenamePairs checks left-to-right processing including a quoted comma.
+func Test_RenamePairs(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		tables := map[string]map[string]*gdb.TableField{
+			"a": {"id": {Name: "id"}}, "c": {"title": {Name: "title"}},
+		}
+		t.AssertNil(processSQL(&MySQLParser{}, "RENAME TABLE a TO b, c TO d, b TO `new, name`", tables))
+		t.Assert(len(tables), 2)
+		t.AssertNE(tables["new, name"]["id"], nil)
+		t.AssertNE(tables["d"]["title"], nil)
+	})
+}
+
 func Test_applyRenameTable_MySQL(t *testing.T) {
 	gtest.C(t, func(t *gtest.T) {
 		tables := map[string]map[string]*gdb.TableField{

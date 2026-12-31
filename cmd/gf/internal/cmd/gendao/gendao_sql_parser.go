@@ -10,6 +10,8 @@ package gendao
 
 import (
 	"cmp"
+	"fmt"
+	"os"
 	"slices"
 	"strings"
 
@@ -151,12 +153,8 @@ func ParseSQLFilesFromDir(sqlDir string, dialect SQLDialect) (
 	tableFieldsMap = make(map[string]map[string]*gdb.TableField)
 
 	for _, sqlFile := range sqlFiles {
-		content := gfile.GetContents(sqlFile)
-		if content == "" {
-			continue
-		}
-		if err = processSQL(parser, content, tableFieldsMap); err != nil {
-			mlog.Fatalf(`parsing SQL file "%s" failed: %+v`, sqlFile, err)
+		if err = processSQLFile(parser, sqlFile, tableFieldsMap); err != nil {
+			mlog.Fatal(err)
 		}
 	}
 
@@ -165,6 +163,18 @@ func ParseSQLFilesFromDir(sqlDir string, dialect SQLDialect) (
 	}
 	slices.Sort(tableNames)
 	return
+}
+
+// processSQLFile distinguishes an empty migration from a failed read.
+func processSQLFile(parser SQLParser, path string, tables map[string]map[string]*gdb.TableField) error {
+	content, err := os.ReadFile(path)
+	if err != nil {
+		return err // os.PathError includes the migration path.
+	}
+	if err = processSQL(parser, string(content), tables); err != nil {
+		return fmt.Errorf("parsing SQL file %q failed: %w", path, err)
+	}
+	return nil
 }
 
 // processSQL processes all SQL statements in a single file content,
@@ -185,6 +195,11 @@ func processSQL(
 				return err
 			}
 			if tableName != "" && len(fields) > 0 {
+				if _, exists := tables[tableName]; exists {
+					if _, guarded := createTableTarget(stmt); guarded {
+						continue
+					}
+				}
 				tables[tableName] = fields
 			}
 
@@ -322,12 +337,20 @@ func applyRenameTable(stmt string, tables map[string]map[string]*gdb.TableField)
 	}
 
 	if sqlStatementKeyword(upperWords[0]) == sqlKeywordRename && upperWords[1] == sqlKeywordTable {
-		// RENAME TABLE old_name TO new_name
-		oldName := extractUnqualifiedTableName(words[2])
-		newName := extractUnqualifiedTableName(words[4])
-		if fields, ok := tables[oldName]; ok {
-			tables[newName] = fields
-			delete(tables, oldName)
+		// Apply pairs from left to right, keeping commas in quoted identifiers.
+		_, rest := splitFirstToken(cleaned)
+		_, rest = splitFirstToken(rest)
+		for _, pair := range splitColumnsWithOptions(rest, true) {
+			from, tail := splitFirstToken(pair)
+			keyword, to := splitFirstToken(tail)
+			if !strings.EqualFold(keyword, sqlKeywordTo) || to == "" {
+				continue
+			}
+			oldName := extractUnqualifiedTableName(from)
+			if fields, ok := tables[oldName]; ok {
+				tables[extractUnqualifiedTableName(to)] = fields
+				delete(tables, oldName)
+			}
 		}
 		return
 	}
@@ -584,7 +607,14 @@ func processAlterAdd(
 		def = afterFirst
 	}
 	// Skip optional IF NOT EXISTS (PostgreSQL / MariaDB).
-	def = stripOptionalIfNotExists(def)
+	unguarded := stripOptionalIfNotExists(def)
+	if unguarded != def {
+		def = unguarded
+		column, _ := splitFirstToken(def)
+		if _, exists := fields[unquoteIdentifier(column)]; exists {
+			return true, nil
+		}
+	}
 	if def == "" {
 		return false, nil
 	}
@@ -1121,21 +1151,22 @@ func unwrapOuterParens(s string, allowBackslashEscape bool) (string, bool) {
 // It handles: CREATE TABLE name, CREATE TABLE IF NOT EXISTS name,
 // CREATE TABLE schema.name, CREATE TEMPORARY TABLE name, etc.
 func extractTableName(header string) string {
-	header = stripLeadingBlockComments(header)
-	// Remove CREATE [TEMPORARY|TEMP|GLOBAL|LOCAL|UNLOGGED] TABLE [IF NOT EXISTS]
-	upper := strings.ToUpper(header)
-	upper = strings.TrimPrefix(upper, string(sqlKeywordCreate))
-	upper = strings.TrimSpace(upper)
-	if idx := strings.Index(upper, sqlKeywordTable); idx >= 0 {
-		upper = upper[idx+len(sqlKeywordTable):]
-	}
-	upper = strings.TrimSpace(upper)
-	upper = strings.TrimPrefix(upper, "IF NOT EXISTS")
+	target, _ := createTableTarget(header)
+	return extractUnqualifiedTableName(target)
+}
 
-	// Get the actual name from the original string at the same offset to preserve casing.
-	remaining := header[len(header)-len(upper):]
-	remaining = strings.TrimSpace(remaining)
-	return extractUnqualifiedTableName(remaining)
+// createTableTarget skips CREATE modifiers and recognizes IF NOT EXISTS across whitespace.
+func createTableTarget(header string) (target string, guarded bool) {
+	rest := stripLeadingBlockComments(header)
+	for rest != "" {
+		word, tail := splitFirstToken(rest)
+		if strings.EqualFold(word, sqlKeywordTable) {
+			target = stripOptionalIfNotExists(tail)
+			return target, target != tail
+		}
+		rest = tail
+	}
+	return "", false
 }
 
 // splitColumns splits the column definitions part of a CREATE TABLE statement (or ALTER TABLE
