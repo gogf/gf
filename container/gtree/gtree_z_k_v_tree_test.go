@@ -266,6 +266,29 @@ func Test_KVTree_IteratorFrom_Stop(t *testing.T) {
 	})
 }
 
+// Test_KVTree_IteratorFrom_IndexZero checks both directions before and after the first insert.
+func Test_KVTree_IteratorFrom_IndexZero(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		for _, tree := range newKVIteratorFromTrees() {
+			var values []int
+			collect := func(_, value int) bool {
+				values = append(values, value)
+				return true
+			}
+			tree.IteratorAscFrom(0, false, collect)
+			tree.IteratorDescFrom(0, false, collect)
+			t.AssertEQ(len(values), 0)
+
+			tree.Set(7, 70)
+			tree.IteratorAscFrom(0, false, collect)
+			t.AssertEQ(values, []int{70})
+			values = nil
+			tree.IteratorDescFrom(0, false, collect)
+			t.AssertEQ(values, []int{70})
+		}
+	})
+}
+
 func Test_KVTree_IteratorFrom_IndexOutOfRange(t *testing.T) {
 	gtest.C(t, func(t *gtest.T) {
 		for _, tree := range newKVIteratorFromTrees() {
