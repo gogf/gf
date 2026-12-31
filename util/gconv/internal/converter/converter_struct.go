@@ -497,25 +497,13 @@ func bindVarToReflectValueWithInterfaceCheck(reflectValue reflect.Value, value a
 	return false, nil
 }
 
-// structSliceElementTypeName selects the converter for the element slot.
-func structSliceElementTypeName(elementType reflect.Type, value any) string {
-	if elementType.Kind() == reflect.Pointer {
-		// Convert into the dereferenced slot before taking its address.
-		// The qualified name keeps package-defined types distinct.
-		elementType = elementType.Elem()
-		if elementType == rawMessageType {
-			switch value.(type) {
-			case string, []byte:
-				// Keep the original JSON bytes for pointer elements.
-				return "[]byte"
-			}
-		}
-		return elementType.String()
+// rawMessageConverter preserves raw JSON inputs and marshals structured values.
+func rawMessageConverter(value any, name string) string {
+	switch value.(type) {
+	case string, []byte:
+		return "[]byte"
 	}
-	if name := elementType.Name(); name != "" && elementType != rawMessageType {
-		return name
-	}
-	return elementType.String()
+	return name
 }
 
 // bindVarToReflectValue sets `value` to reflect value object `structFieldValue`.
@@ -584,19 +572,30 @@ func (c *Converter) bindVarToReflectValue(structFieldValue reflect.Value, value 
 			if reflectValue.Len() > 0 {
 				var (
 					elemType     = reflectArray.Index(0).Type()
-					elemTypeName string
+					elemTypeName = elemType.Name()
 					converted    bool
+					rawPointer   = elemType.Kind() == reflect.Pointer && elemType.Elem() == rawMessageType
 				)
+				if elemTypeName == "" || elemType == rawMessageType {
+					elemTypeName = elemType.String()
+				}
 				for i := range reflectValue.Len() {
 					converted = false
 					var elem reflect.Value
 					if elemType.Kind() == reflect.Pointer {
 						elem = reflect.New(elemType.Elem()).Elem()
+						// Use the qualified type of the destination slot for all elements.
+						if i == 0 {
+							elemTypeName = elem.Type().String()
+						}
 					} else {
 						elem = reflect.New(elemType).Elem()
 					}
 					input := reflectValue.Index(i).Interface()
-					elemTypeName = structSliceElementTypeName(elemType, input)
+					name := elemTypeName
+					if rawPointer {
+						name = rawMessageConverter(input, name)
+					}
 					if elem.Kind() == reflect.Struct {
 						if err = c.Struct(input, elem, option); err == nil {
 							converted = true
@@ -606,7 +605,7 @@ func (c *Converter) bindVarToReflectValue(structFieldValue reflect.Value, value 
 						err = c.doConvertWithReflectValueSet(
 							elem, doConvertInput{
 								FromValue:  input,
-								ToTypeName: elemTypeName,
+								ToTypeName: name,
 								ReferValue: elem,
 							},
 							convertOption,
@@ -652,7 +651,14 @@ func (c *Converter) bindVarToReflectValue(structFieldValue reflect.Value, value 
 			} else {
 				elem = reflect.New(elemType).Elem()
 			}
-			elemTypeName = structSliceElementTypeName(elemType, value)
+			elemTypeName = elem.Type().String()
+			if elemType.Kind() == reflect.Pointer {
+				if elem.Type() == rawMessageType {
+					elemTypeName = rawMessageConverter(value, elemTypeName)
+				}
+			} else if name := elemType.Name(); name != "" && elemType != rawMessageType {
+				elemTypeName = name
+			}
 			if elem.Kind() == reflect.Struct {
 				if err = c.Struct(value, elem, option); err == nil {
 					converted = true

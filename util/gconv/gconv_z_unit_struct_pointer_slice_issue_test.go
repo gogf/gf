@@ -86,6 +86,29 @@ func TestStructPointerSliceCustomNamedTypeCollision(t *testing.T) {
 	})
 }
 
+// TestStructPointerSliceRawMessageMixedInput checks each element selects its own JSON representation.
+func TestStructPointerSliceRawMessageMixedInput(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		var target struct{ Values []*json.RawMessage }
+		err := gconv.NewConverter().Struct(map[string]any{
+			"Values": []any{`{"x": 1}`, map[string]any{"x": 2}, []byte(`{"x": 3}`)},
+		}, &target)
+		t.AssertNil(err)
+		t.Assert(len(target.Values), 3)
+		t.Assert(string(*target.Values[0]), `{"x": 1}`)
+		t.Assert(string(*target.Values[1]), `{"x":2}`)
+		t.Assert(string(*target.Values[2]), `{"x": 3}`)
+	})
+	gtest.C(t, func(t *gtest.T) {
+		type message *json.RawMessage
+		var target struct{ Values []message }
+		err := gconv.NewConverter().Struct(map[string]any{"Values": []string{`{"x": 1}`}}, &target)
+		t.AssertNil(err)
+		t.Assert(len(target.Values), 1)
+		t.Assert(string(*target.Values[0]), `{"x": 1}`)
+	})
+}
+
 func TestStructPointerSliceRawMessageBytesInput(t *testing.T) {
 	gtest.C(t, func(t *gtest.T) {
 		var target struct{ Values []*json.RawMessage }
