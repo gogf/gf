@@ -24,6 +24,8 @@ type CacheOption struct {
 	// Name is an optional unique name for the cache.
 	// The Name is used to bind a name to the cache, which means you can later control the cache
 	// like changing the `duration` or clearing the cache with specified Name.
+	// An explicit name replaces the generated key, including its shard information.
+	// Use distinct names per shard to isolate reads and invalidation, or leave Name empty.
 	Name string
 
 	// Force caches the query result whatever the result is nil or not.
@@ -66,7 +68,8 @@ func (m *Model) PageCache(countOption CacheOption, dataOption CacheOption) *Mode
 // cache feature is enabled.
 func (m *Model) checkAndRemoveSelectCache(ctx context.Context) {
 	if m.cacheEnabled && m.cacheOption.Duration < 0 && len(m.cacheOption.Name) > 0 {
-		var cacheKey = m.makeSelectCacheKey("")
+		// A named invalidation only needs the original name, even after a routing change.
+		cacheKey := cachePrefixSelectCache + m.cacheOption.Name
 		if _, err := m.db.GetCache().Remove(ctx, cacheKey); err != nil {
 			intlog.Errorf(ctx, `%+v`, err)
 		}
@@ -77,9 +80,12 @@ func (m *Model) getSelectResultFromCache(ctx context.Context, sql string, args .
 	if !m.cacheEnabled || m.tx != nil || TXFromCtx(ctx, m.db.GetGroup()) != nil {
 		return
 	}
+	cacheKey, err := m.makeSelectCacheKey(ctx, sql, args...)
+	if err != nil {
+		return nil, err
+	}
 	var (
 		cacheItem *selectCacheItem
-		cacheKey  = m.makeSelectCacheKey(sql, args...)
 		cacheObj  = m.db.GetCache()
 		core      = m.db.GetCore()
 	)
@@ -107,10 +113,11 @@ func (m *Model) saveSelectResultToCache(
 	if !m.cacheEnabled || m.tx != nil || TXFromCtx(ctx, m.db.GetGroup()) != nil {
 		return
 	}
-	var (
-		cacheKey = m.makeSelectCacheKey(sql, args...)
-		cacheObj = m.db.GetCache()
-	)
+	cacheKey, err := m.makeSelectCacheKey(ctx, sql, args...)
+	if err != nil {
+		return err
+	}
+	cacheObj := m.db.GetCache()
 	if m.cacheOption.Duration < 0 {
 		if _, errCache := cacheObj.Remove(ctx, cacheKey); errCache != nil {
 			intlog.Errorf(ctx, `%+v`, errCache)
@@ -156,9 +163,10 @@ func (m *Model) saveSelectResultToCache(
 	return
 }
 
-func (m *Model) makeSelectCacheKey(sql string, args ...any) string {
+// makeSelectCacheKey validates routing even for named keys, because a cache
+// hit returns before the select hook has a chance to validate it.
+func (m *Model) makeSelectCacheKey(ctx context.Context, sql string, args ...any) (string, error) {
 	var (
-		ctx        = m.GetCtx()
 		table      = m.db.GetCore().guessPrimaryTableName(m.tables)
 		group      = m.db.GetGroup()
 		schema     = m.db.GetSchema()
@@ -167,11 +175,13 @@ func (m *Model) makeSelectCacheKey(sql string, args ...any) string {
 	if m.schema != "" {
 		schema = m.schema
 	}
-	if actualSchema, err := m.getActualSchema(ctx, schema); err == nil {
-		schema = actualSchema
+	schema, err := m.getActualSchema(ctx, schema)
+	if err != nil {
+		return "", err
 	}
-	if actualTable, err := m.getActualTable(ctx, table); err == nil {
-		table = actualTable
+	table, err = m.getActualTable(ctx, table)
+	if err != nil {
+		return "", err
 	}
 	return genSelectCacheKey(
 		table,
@@ -180,5 +190,5 @@ func (m *Model) makeSelectCacheKey(sql string, args ...any) string {
 		customName,
 		sql,
 		args...,
-	)
+	), nil
 }

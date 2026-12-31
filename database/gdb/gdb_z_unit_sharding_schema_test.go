@@ -17,6 +17,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/gogf/gf/v2/container/gvar"
+	"github.com/gogf/gf/v2/errors/gcode"
 	"github.com/gogf/gf/v2/errors/gerror"
 	"github.com/gogf/gf/v2/test/gtest"
 )
@@ -245,8 +247,65 @@ func Test_Model_Sharding_Schema_HasFieldAndCacheKey(t *testing.T) {
 		t.AssertNil(err)
 		t.Assert(hasUnknown, false)
 
-		key0 := base.ShardingValue(0).makeSelectCacheKey("SELECT * FROM order", 0)
-		key1 := base.ShardingValue(1).makeSelectCacheKey("SELECT * FROM order", 0)
+		key0, err := base.ShardingValue(0).makeSelectCacheKey(t.Context(), "SELECT * FROM order", 0)
+		t.AssertNil(err)
+		key1, err := base.ShardingValue(1).makeSelectCacheKey(t.Context(), "SELECT * FROM order", 0)
+		t.AssertNil(err)
 		t.AssertNE(key0, key1)
+	})
+}
+
+// Test_Model_Sharding_CacheRouting ensures an invalid route cannot return or
+// overwrite a warm default entry, even if the caller supplied the key.
+func Test_Model_Sharding_CacheRouting(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		const query = "SELECT id FROM orders"
+		for _, name := range []string{"", "named-orders"} {
+			var (
+				ctx  = context.Background()
+				base = newShardingMockDB(t).Model("order").Safe().Cache(CacheOption{Name: name})
+				rows = Result{{"id": gvar.New(42)}}
+			)
+			t.AssertNil(base.saveSelectResultToCache(ctx, SelectTypeDefault, rows, query))
+			for _, schema := range []bool{true, false} {
+				config := newShardingTestConfig()
+				config.Schema.Enable = schema
+				missing := base.Sharding(config)
+				got, err := missing.doGetAllBySql(ctx, SelectTypeDefault, query)
+				t.Assert(gerror.Code(err), gcode.CodeInvalidParameter)
+				t.AssertNil(got)
+				err = missing.saveSelectResultToCache(ctx, SelectTypeDefault, Result{{"id": gvar.New(99)}}, query)
+				t.Assert(gerror.Code(err), gcode.CodeInvalidParameter)
+			}
+			got, err := base.getSelectResultFromCache(ctx, query)
+			t.AssertNil(err)
+			t.Assert(got[0]["id"].Int(), 42)
+		}
+	})
+}
+
+// Test_Model_Sharding_NamedCache checks that a name selects the same entry
+// for reads and invalidation, independently of automatic shard key generation.
+func Test_Model_Sharding_NamedCache(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		const query = "SELECT id FROM orders"
+		var (
+			ctx    = context.Background()
+			base   = newShardingMockDB(t).Model("order").Safe().Sharding(newShardingTestConfig())
+			first  = base.ShardingValue(0).Cache(CacheOption{Name: "orders-0"})
+			second = base.ShardingValue(1).Cache(CacheOption{Name: "orders-1"})
+		)
+		t.AssertNil(first.saveSelectResultToCache(ctx, SelectTypeDefault, Result{{"id": gvar.New(10)}}, query))
+		t.AssertNil(second.saveSelectResultToCache(ctx, SelectTypeDefault, Result{{"id": gvar.New(11)}}, query))
+		shared, err := second.Cache(CacheOption{Name: "orders-0"}).getSelectResultFromCache(ctx, query)
+		t.AssertNil(err)
+		t.Assert(shared[0]["id"].Int(), 10)
+		first.Cache(CacheOption{Name: "orders-0", Duration: -1}).checkAndRemoveSelectCache(ctx)
+		got, err := first.getSelectResultFromCache(ctx, query)
+		t.AssertNil(err)
+		t.AssertNil(got)
+		got, err = second.getSelectResultFromCache(ctx, query)
+		t.AssertNil(err)
+		t.Assert(got[0]["id"].Int(), 11)
 	})
 }
