@@ -20,6 +20,18 @@ import (
 func Test_Model_SoftTime_Subquery_GetDeleteCondition(t *testing.T) {
 	ctx := context.Background()
 
+	// A parenthesis in a comment must not hide the outer join.
+	gtest.C(t, func(t *gtest.T) {
+		for _, subquery := range []string{
+			`(SELECT /* ( */ id FROM t)`,
+			`(SELECT '/*' AS label, id FROM t)`,
+		} {
+			db := newDialectFakeDB("id", "deleted_at")
+			outer := db.Model(subquery + " AS u LEFT JOIN orders o ON (o.id=u.id)")
+			t.Assert(outer.softTimeMaintainer().GetDeleteCondition(ctx), `"o"."deleted_at" IS NULL`)
+		}
+	})
+
 	gtest.C(t, func(t *gtest.T) {
 		db := newDialectFakeDB("id", "name", "age")
 		subModel := db.Model("test_bug").Fields("name", "age")
@@ -92,6 +104,10 @@ func Test_Model_SoftTime_Subquery_GetDeleteCondition(t *testing.T) {
 func Test_MaskParenthesizedContent(t *testing.T) {
 	gtest.C(t, func(t *gtest.T) {
 		t.Assert(maskParenthesizedContent(`user u, user_detail ud`), `user u, user_detail ud`)
+		t.Assert(maskParenthesizedContent(`"t""1" u /* ) */ JOIN b ON (u.id=b.id)`), `"t""1" u   JOIN b ON ()`)
+		t.Assert(maskParenthesizedContent(`(SELECT 1 /* unfinished`), "(")
+		t.Assert(maskParenthesizedContent(`(SELECT 1 -- unfinished`), "(")
+		t.Assert(maskParenthesizedContent("(SELECT -- (\n id FROM t) AS u"), "() AS u")
 		t.Assert(
 			maskParenthesizedContent(`(SELECT COALESCE(a, b) FROM t1 WHERE s = 'x)''y\)z') as u`),
 			`() as u`,

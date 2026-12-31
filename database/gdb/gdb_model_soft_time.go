@@ -282,6 +282,27 @@ func maskParenthesizedContent(s string) string {
 			}
 			continue
 		}
+		// Comments can contain unmatched parentheses and SQL keywords. Keep a
+		// separator for top-level comments so adjacent tokens cannot run together.
+		if strings.HasPrefix(s[i:], "/*") || strings.HasPrefix(s[i:], "--") {
+			if depth == 0 {
+				builder.WriteByte(' ')
+			}
+			if ch == '/' {
+				end := strings.Index(s[i+2:], "*/")
+				if end < 0 {
+					break
+				}
+				i += end + 3
+			} else {
+				end := strings.IndexByte(s[i+2:], '\n')
+				if end < 0 {
+					break
+				}
+				i += end + 2
+			}
+			continue
+		}
 		switch ch {
 		case '\'', '"', '`':
 			quote = ch
