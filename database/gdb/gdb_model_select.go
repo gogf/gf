@@ -763,7 +763,8 @@ func (m *Model) getFormattedSqlAndArgs(
 	switch selectType {
 	case SelectTypeCount:
 		queryFields := "COUNT(1)"
-		if len(m.fields) > 0 {
+		// Non-raw grouped queries only need the number of groups.
+		if len(m.fields) > 0 && (m.rawSql != "" || len(m.groupBy) == 0) {
 			// DO NOT quote the m.fields here, in case of fields like:
 			// DISTINCT t.user_id uid
 			queryFields = fmt.Sprintf(`COUNT(%s%s)`, m.distinct, m.getFieldsAsStr())

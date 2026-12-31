@@ -263,6 +263,10 @@ func Test_Model_Count_GroupBy(t *testing.T) {
 				db.Model("t").Fields("name"),
 				`SELECT COUNT("name") FROM "t"`,
 			},
+			{
+				db.Raw("SELECT name FROM t").Fields("name").Group("name"),
+				`SELECT COUNT("name") FROM (SELECT name FROM t GROUP BY "name") AS T`,
+			},
 		} {
 			sqlWithHolder, _ := c.model.getFormattedSqlAndArgs(ctx, SelectTypeCount, false)
 			t.Assert(sqlWithHolder, c.expect)
