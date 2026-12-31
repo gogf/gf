@@ -13,25 +13,28 @@ import re
 import statistics
 from collections import Counter
 
+# Keep Go's CPU suffix in the sample key. Single-CPU runs omit it.
 LINE_RE = re.compile(
-    r'^(Benchmark\S+?)-\d+\s+(\d+)\s+([\d.]+) ns/op\s+(\d+) B/op\s+(\d+) allocs/op'
+    r'^(Benchmark\S*)\s+(\d+)\s+([\d.]+) ns/op\s+(\d+) B/op\s+(\d+) allocs/op'
 )
 PKG_RE = re.compile(r'^pkg:\s+(\S+)')
 
 
 def load(files):
-    samples, pkg = {}, None
+    samples = {}
     for path in files:
-        for line in open(path, encoding='utf-8', errors='replace'):
-            m = PKG_RE.match(line)
-            if m:
-                pkg = m.group(1)
-                continue
-            m = LINE_RE.match(line)
-            if m:
-                name = '%s %s' % (pkg or '', m.group(1))
-                samples.setdefault(name, []).append(
-                    (int(m.group(2)), float(m.group(3)), int(m.group(4)), int(m.group(5))))
+        pkg = ''
+        with open(path, encoding='utf-8', errors='replace') as stream:
+            for line in stream:
+                m = PKG_RE.match(line)
+                if m:
+                    pkg = m.group(1)
+                    continue
+                m = LINE_RE.match(line)
+                if m:
+                    name = '%s %s' % (pkg, m.group(1))
+                    samples.setdefault(name, []).append(
+                        (int(m.group(2)), float(m.group(3)), int(m.group(4)), int(m.group(5))))
     result = {}
     for name, rows in samples.items():
         max_n = max(r[0] for r in rows)
@@ -61,8 +64,11 @@ def main():
     args = ap.parse_args()
 
     base, target = load(args.base), load(args.target)
+    common = base.keys() & target.keys()
+    if not common:
+        ap.error('no comparable benchmark samples; check packages, names and CPU counts')
     rows = []
-    for name in sorted(set(base) & set(target)):
+    for name in sorted(common):
         o, n = base[name], target[name]
         rows.append((name, o['ns'], n['ns'], pct(n['ns'], o['ns']),
                      o['b'], n['b'], pct(n['b'], o['b']),
