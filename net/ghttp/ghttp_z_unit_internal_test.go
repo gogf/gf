@@ -1257,6 +1257,33 @@ func Test_Issue4252_FieldTypes(t *testing.T) {
 	}
 }
 
+// Test_Issue4252_RegisteredFields checks both the registered request and a different parse target.
+func Test_Issue4252_RegisteredFields(t *testing.T) {
+	type uploadRequest struct {
+		Files UploadFiles `p:"files" v:"required|array"`
+	}
+	gtest.C(t, func(t *gtest.T) {
+		s, _ := newTestHandler(t, func(context.Context, *uploadRequest) (*testRequestTagsRes, error) {
+			return nil, nil
+		})
+		r := newIssue4252Request(t, "files", 1)
+		r.Server = s
+		r.URL.Path = "/test"
+		r.handlers, r.serveHandler, r.hasHookHandler, r.hasServeHandler = s.getHandlersWithCache(r)
+		var req uploadRequest
+		fields, err := r.uploadStructFields(&req)
+		t.AssertNil(err)
+		t.Assert(len(fields), 1)
+		t.Assert(&fields[0] == &r.reqStructFields()[0], true)
+		t.AssertNil(r.Parse(&req))
+		t.Assert(len(req.Files), 1)
+
+		fields, err = r.uploadStructFields(&testRequestTagsNoTag{})
+		t.AssertNil(err)
+		t.Assert(len(fields), 2)
+	})
+}
+
 // Test_Issue4252_LengthRules checks missing files and upload count constraints.
 func Test_Issue4252_LengthRules(t *testing.T) {
 	for _, count := range []int{0, 1, 2, 3} {

@@ -240,10 +240,7 @@ func (r *Request) mergeUploadFiles(data map[string]any, pointer any) error {
 	if r.MultipartForm == nil || len(r.MultipartForm.File) == 0 {
 		return nil
 	}
-	fields, err := gstructs.Fields(gstructs.FieldsInput{
-		Pointer:         pointer,
-		RecursiveOption: gstructs.RecursiveOptionEmbedded,
-	})
+	fields, err := r.uploadStructFields(pointer)
 	if err != nil {
 		return err
 	}
@@ -276,26 +273,26 @@ func (r *Request) mergeUploadFiles(data map[string]any, pointer any) error {
 	return nil
 }
 
+// uploadStructFields reuses the registered fields only for the serving handler's request type.
+func (r *Request) uploadStructFields(pointer any) ([]gstructs.Field, error) {
+	if r.isServeHandlerReqStruct(pointer) {
+		return r.reqStructFields(), nil
+	}
+	return gstructs.Fields(gstructs.FieldsInput{
+		Pointer:         pointer,
+		RecursiveOption: gstructs.RecursiveOptionEmbedded,
+	})
+}
+
 // removeNonFileValues removes the request parameters that cannot be converted to the struct
 // fields of file type, for example an empty string posted with the same name of a file field.
 // Such values are not uploading files, so the fields are kept empty for the following
 // validation, instead of failing the struct converting with a panic, see issue #4193.
 func (r *Request) removeNonFileValues(data map[string]any, pointer any) {
-	var fields []gstructs.Field
-	if r.isServeHandlerReqStruct(pointer) {
-		// The registered fields are precomputed at handler registering, which avoids
-		// the reflection of the struct fields for most requests.
-		fields = r.reqStructFields()
-	} else {
-		var err error
-		fields, err = gstructs.Fields(gstructs.FieldsInput{
-			Pointer:         pointer,
-			RecursiveOption: gstructs.RecursiveOptionEmbedded,
-		})
-		if err != nil {
-			// The `pointer` is not a struct, which has no file field to handle.
-			return
-		}
+	fields, err := r.uploadStructFields(pointer)
+	if err != nil {
+		// Non-struct targets have no file fields to filter.
+		return
 	}
 	for _, field := range fields {
 		if !isFileType(field.Field.Type) {
