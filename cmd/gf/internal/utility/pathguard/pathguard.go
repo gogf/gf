@@ -92,6 +92,20 @@ func ValidatePath(path string) error {
 	return nil
 }
 
+// ValidatePathList validates every non-empty comma-separated path in value.
+func ValidatePathList(value string) error {
+	for _, candidate := range strings.Split(value, ",") {
+		candidate = strings.TrimSpace(candidate)
+		if candidate == "" {
+			continue
+		}
+		if err := ValidatePath(candidate); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // WriteFile writes content with boundary, overwrite and dry-run safeguards.
 func WriteFile(path, content string) error {
 	return WriteBytes(path, []byte(content))
@@ -293,14 +307,14 @@ func removeFileUnrestricted(path string) error {
 
 // openRootForPath opens the allowed root and computes the root-relative path.
 func openRootForPath(rootPath, path string) (*os.Root, string, error) {
-	absolute, err := filepath.Abs(path)
+	resolved, err := resolvePath(path)
 	if err != nil {
-		return nil, "", fmt.Errorf("resolve output path %q: %w", path, err)
+		return nil, "", err
 	}
-	if !withinRoot(rootPath, absolute) {
+	if !withinRoot(rootPath, resolved) {
 		return nil, "", fmt.Errorf("output path %q is outside the allowed root %q", path, rootPath)
 	}
-	relative, err := filepath.Rel(rootPath, absolute)
+	relative, err := filepath.Rel(rootPath, resolved)
 	if err != nil {
 		return nil, "", fmt.Errorf("resolve output path %q: %w", path, err)
 	}
@@ -463,6 +477,8 @@ func allowMutation(path string, exists bool) error {
 }
 
 // resolvePath resolves a path while following symlinks of existing ancestors.
+// A dangling symlink whose target does not exist is rejected rather than treated
+// as a missing path so callers cannot follow it outside the allowed root.
 func resolvePath(path string) (string, error) {
 	absolute, err := filepath.Abs(path)
 	if err != nil {
@@ -471,15 +487,17 @@ func resolvePath(path string) (string, error) {
 	var suffix []string
 	current := absolute
 	for {
-		resolved, evalErr := filepath.EvalSymlinks(current)
-		if evalErr == nil {
+		if _, lstatErr := os.Lstat(current); lstatErr == nil {
+			resolved, evalErr := filepath.EvalSymlinks(current)
+			if evalErr != nil {
+				return "", fmt.Errorf("resolve output path %q: %w", path, evalErr)
+			}
 			for index := len(suffix) - 1; index >= 0; index-- {
 				resolved = filepath.Join(resolved, suffix[index])
 			}
 			return filepath.Clean(resolved), nil
-		}
-		if !os.IsNotExist(evalErr) {
-			return "", fmt.Errorf("resolve output path %q: %w", path, evalErr)
+		} else if !os.IsNotExist(lstatErr) {
+			return "", fmt.Errorf("resolve output path %q: %w", path, lstatErr)
 		}
 		parent := filepath.Dir(current)
 		if parent == current {

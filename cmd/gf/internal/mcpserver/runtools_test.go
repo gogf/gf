@@ -221,6 +221,12 @@ func TestRunTools_ContractsAndAnnotations(t *testing.T) {
 		response, isError = callRunTestTool(t, server, runStartTool, `{"FILE":"main.go","watchPaths":"internal,../outside","cwd":"."}`)
 		t.Assert(isError, true)
 		t.Assert(strings.Contains(response.Error, "watch path"), true)
+
+		response, isError = callRunTestTool(t, server, runStartTool, `{"FILE":"main.go","extra":"-o /tmp/outside","cwd":"."}`)
+		t.Assert(isError, true)
+		t.Assert(strings.Contains(response.Error, "unsupported go build option"), true)
+
+		t.Assert(sharedRunHTTPClient() == sharedRunHTTPClient(), true)
 	})
 }
 
@@ -838,5 +844,92 @@ func TestRunTools_ServerCloseStopsManagedTask(t *testing.T) {
 		t.AssertNil(err)
 		t.Assert(discovery, nil)
 		t.Assert(len(server.runTasks), 0)
+	})
+}
+
+func TestRunTools_ValidateBuildExtra(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		for _, value := range []string{
+			"",
+			"-trimpath",
+			"-mod=vendor -tags 'integration test'",
+			"-gcflags \"all=-N -l\"",
+			"-ldflags '-s -w'",
+		} {
+			t.AssertNil(validateBuildExtra(value))
+		}
+		for _, value := range []string{
+			"-o /tmp/out",
+			"-toolexec /bin/sh",
+			"main.go",
+			"-tags 'unterminated",
+			"-mod=invalid",
+		} {
+			err := validateBuildExtra(value)
+			t.AssertNE(err, nil)
+		}
+	})
+}
+
+func TestRunTools_ResolveExistingAncestor(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		root := t.TempDir()
+		resolvedRoot, err := filepath.EvalSymlinks(root)
+		t.AssertNil(err)
+		outside := t.TempDir()
+		resolvedOutside, err := filepath.EvalSymlinks(outside)
+		t.AssertNil(err)
+
+		plain, err := resolveExistingAncestor(filepath.Join(root, "newdir", "main.go"))
+		t.AssertNil(err)
+		t.Assert(plain, filepath.Join(resolvedRoot, "newdir", "main.go"))
+
+		link := filepath.Join(root, "escape")
+		t.AssertNil(os.Symlink(outside, link))
+		resolved, err := resolveExistingAncestor(filepath.Join(link, "missing", "main.go"))
+		t.AssertNil(err)
+		t.Assert(resolved, filepath.Join(resolvedOutside, "missing", "main.go"))
+
+		dangling := filepath.Join(root, "dangling")
+		t.AssertNil(os.Symlink(filepath.Join(outside, "missing-target"), dangling))
+		_, err = resolveExistingAncestor(filepath.Join(dangling, "child.txt"))
+		t.AssertNE(err, nil)
+	})
+}
+
+func TestRunTools_ValidateRunFilePathRejectsSymlinkEscape(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		server := newRunTestServer(t, nil, time.Second)
+		root := server.workspace.root
+		outside := t.TempDir()
+
+		link := filepath.Join(root, "escape")
+		t.AssertNil(os.Symlink(outside, link))
+		err := server.validateRunFilePath(root, filepath.Join("escape", "new", "main.go"), "source file")
+		t.AssertNE(err, nil)
+		t.Assert(strings.Contains(err.Error(), "outside the allowed root"), true)
+
+		dangling := filepath.Join(root, "dangling")
+		t.AssertNil(os.Symlink(filepath.Join(outside, "missing.txt"), dangling))
+		err = server.validateRunFilePath(root, filepath.Join("dangling", "main.go"), "source file")
+		t.AssertNE(err, nil)
+		t.Assert(strings.Contains(err.Error(), "resolve source file path"), true)
+	})
+}
+
+func TestRunTools_RejectsTaskFromAnotherWorkspace(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		server := newRunTestServer(t, nil, time.Second)
+		otherRoot := t.TempDir()
+		server.registerRunTask(&runTask{
+			id:      "other-task",
+			root:    otherRoot,
+			managed: true,
+			process: newFakeRunProcess(os.Getpid()),
+		})
+
+		response, isError := callRunTestTool(t, server, runStatusTool, `{"taskId":"other-task","cwd":"."}`)
+		t.Assert(isError, true)
+		t.Assert(strings.Contains(response.Error, `belongs to workspace`), true)
 	})
 }

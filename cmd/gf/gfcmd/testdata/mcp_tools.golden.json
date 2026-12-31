@@ -765,7 +765,7 @@
   },
   {
     "name": "gf_run_start",
-    "description": "Start a gf run hot-reload session with a local control endpoint and return its task identifier and initial status without waiting for the long-running process. Use this tool for agent-managed sessions: it launches `gf run --control` for the workspace and reuses an existing session when one is already running. Use `gf run --control` directly from a terminal when you want to operate the session yourself. The loopback control endpoint requires a random bearer token from a discovery file under the system temp directory (mode 0600); it does not isolate other processes running as the same OS user, and a crashed session may leave a stale discovery file.\n\nPath validation confines tool file access to the workspace root, but it is not an operating-system level sandbox.",
+    "description": "Start a gf run hot-reload session with a local control endpoint and return its task identifier and initial status without waiting for the long-running process. Use this tool for agent-managed sessions: it launches `gf run --control` for the workspace and rejects starting a duplicate when a session is already active. Use `gf run --control` directly from a terminal when you want to operate the session yourself. The loopback control endpoint requires a random bearer token from a discovery file under the system temp directory (mode 0600); it does not isolate other processes running as the same OS user, and a crashed session may leave a stale discovery file.\n\nPath validation confines tool file access to the workspace root, but it is not an operating-system level sandbox.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {

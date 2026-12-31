@@ -80,6 +80,9 @@ func (c cPack) Index(ctx context.Context, in cPackInput) (out *cPackOutput, err 
 	if err = pathguard.ValidatePath(in.Dst); err != nil {
 		return nil, err
 	}
+	if err = pathguard.ValidatePathList(in.Src); err != nil {
+		return nil, err
+	}
 	if gfile.Exists(in.Dst) && gfile.IsDir(in.Dst) {
 		mlog.Fatalf("DST path '%s' cannot be a directory", in.Dst)
 	}

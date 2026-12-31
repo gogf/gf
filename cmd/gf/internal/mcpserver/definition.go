@@ -4,6 +4,8 @@
 // If a copy of the MIT was not distributed with this file,
 // You can obtain one at https://github.com/gogf/gf.
 
+// This file builds MCP tool definitions, input schemas and tool contract views.
+
 package mcpserver
 
 import (

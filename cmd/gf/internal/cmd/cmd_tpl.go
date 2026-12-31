@@ -73,6 +73,17 @@ func (c *cTpl) Parse(ctx context.Context, in cTplParseInput) (out *cTplParseOutp
 	if in.Output == "" && !in.Replace {
 		return nil, gerror.New(`parameter output and replace should not be both empty`)
 	}
+	if err = pathguard.ValidatePath(in.Path); err != nil {
+		return nil, err
+	}
+	if err = pathguard.ValidatePath(in.Values); err != nil {
+		return nil, err
+	}
+	if in.Output != "" {
+		if err = pathguard.ValidatePath(in.Output); err != nil {
+			return nil, err
+		}
+	}
 	delimiters := gstr.SplitAndTrim(in.Delimiters, ",")
 	mlog.Debugf("delimiters input:%s, parsed:%#v", in.Delimiters, delimiters)
 	if len(delimiters) != 2 {

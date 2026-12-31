@@ -49,6 +49,66 @@ func TestValidatePath(t *testing.T) {
 	})
 }
 
+func TestValidateAndWriteThroughSymlinkedRoot(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		realRoot := t.TempDir()
+		linkParent := t.TempDir()
+		rootLink := filepath.Join(linkParent, "root")
+		t.AssertNil(os.Symlink(realRoot, rootLink))
+		t.Setenv(EnvAllowedRoot, rootLink)
+		t.Setenv(EnvDryRun, "")
+		t.Setenv(EnvAllowOverwrite, "")
+		t.Setenv(EnvPlanFile, "")
+
+		path := filepath.Join(rootLink, "nested", "file.go")
+		t.AssertNil(ValidatePath(path))
+		t.AssertNil(WriteFile(path, "content"))
+		content, err := os.ReadFile(filepath.Join(realRoot, "nested", "file.go"))
+		t.AssertNil(err)
+		t.Assert(string(content), "content")
+	})
+}
+
+func TestValidatePathRejectsDanglingSymlink(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		root := t.TempDir()
+		outside := filepath.Join(t.TempDir(), "missing.txt")
+		link := filepath.Join(root, "dangling")
+		t.AssertNil(os.Symlink(outside, link))
+		t.Setenv(EnvAllowedRoot, root)
+		t.Setenv(EnvDryRun, "")
+		t.Setenv(EnvAllowOverwrite, "")
+		t.Setenv(EnvPlanFile, "")
+
+		t.AssertNE(ValidatePath(link), nil)
+		t.AssertNE(ValidatePath(filepath.Join(link, "child.txt")), nil)
+		t.AssertNE(WriteFile(filepath.Join(link, "child.txt"), "x"), nil)
+		_, statErr := os.Stat(outside)
+		t.Assert(os.IsNotExist(statErr), true)
+	})
+}
+
+func TestValidatePathList(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		root := t.TempDir()
+		t.Setenv(EnvAllowedRoot, root)
+		t.Setenv(EnvDryRun, "")
+		t.Setenv(EnvAllowOverwrite, "")
+		t.Setenv(EnvPlanFile, "")
+
+		t.AssertNil(ValidatePathList(""))
+		t.AssertNil(ValidatePathList(" , "))
+		t.AssertNil(ValidatePathList(filepath.Join(root, "a") + ", " + filepath.Join(root, "b") + " "))
+		err := ValidatePathList(filepath.Join(root, "a") + "," + filepath.Join(root, "..", "outside"))
+		t.AssertNE(err, nil)
+		t.Assert(strings.Contains(err.Error(), "outside the allowed root"), true)
+
+		src := filepath.Join(root, "src file")
+		t.AssertNil(os.MkdirAll(src, 0o755))
+		t.AssertNil(ValidatePathList(src + "," + filepath.Join(root, "second")))
+	})
+}
+
 func TestWriteFile_Safeguards(t *testing.T) {
 	gtest.C(t, func(t *gtest.T) {
 		root := t.TempDir()

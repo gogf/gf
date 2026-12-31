@@ -29,7 +29,7 @@ import (
 	"github.com/gogf/gf/v2/os/gcmd"
 
 	"github.com/gogf/gf/cmd/gf/v2/internal/runstate"
-	"github.com/gogf/gf/cmd/gf/v2/internal/utility/cmdline"
+	"github.com/gogf/gf/cmd/gf/v2/internal/utility/buildflags"
 )
 
 const (
@@ -83,10 +83,6 @@ const (
 	maxRunOutputBytes = 8 * 1024
 	// maxControlResponseBytes bounds control response bodies read by the MCP server.
 	maxControlResponseBytes = 4 * 1024 * 1024
-	// allowedBuildExtraFlags lists the go build options accepted from gf_run_start.
-	allowedBuildExtraFlags = "-mod, -tags, -trimpath, -race, -gcflags, -asmflags, -ldflags"
-	// allowedBuildExtraModValues lists accepted -mod option values.
-	allowedBuildExtraModValues = "mod, readonly, vendor"
 )
 
 // runProcessHandle is the subset of a managed gf run process used by run tools.
@@ -221,7 +217,7 @@ func (s *Server) buildRunTools() []runTool {
 			tool: tool{
 				Name: runStartTool,
 				Description: "Start a gf run hot-reload session with a local control endpoint and return its task identifier and initial status without waiting for the long-running process. " +
-					"Use this tool for agent-managed sessions: it launches `gf run --control` for the workspace and reuses an existing session when one is already running. " +
+					"Use this tool for agent-managed sessions: it launches `gf run --control` for the workspace and rejects starting a duplicate when a session is already active. " +
 					"Use `gf run --control` directly from a terminal when you want to operate the session yourself. " +
 					"The loopback control endpoint requires a random bearer token from a discovery file under the system temp directory (mode 0600); " +
 					"it does not isolate other processes running as the same OS user, and a crashed session may leave a stale discovery file.",
@@ -752,53 +748,9 @@ func (d decodedRunArguments) optionalString(name string) (string, bool, error) {
 	return value, true, nil
 }
 
-// validateBuildExtra accepts only whitelisted go build options passed through gf_run_start.
+// validateBuildExtra validates go build options passed through gf_run_start.
 func validateBuildExtra(value string) error {
-	tokens, err := cmdline.Split(value)
-	if err != nil {
-		return fmt.Errorf("invalid %s value: %w", runExtraArgument, err)
-	}
-	for index := 0; index < len(tokens); index++ {
-		token := tokens[index]
-		if !strings.HasPrefix(token, "-") || token == "-" {
-			return fmt.Errorf("unsupported go build option %q; allowed options: %s", token, allowedBuildExtraFlags)
-		}
-		name, flagValue, hasValue := splitBuildFlagToken(token)
-		switch name {
-		case "-trimpath", "-race":
-			if hasValue {
-				if _, parseErr := strconv.ParseBool(flagValue); parseErr != nil {
-					return fmt.Errorf("go build option %q expects a boolean value", name)
-				}
-			}
-			continue
-		case "-mod", "-tags", "-gcflags", "-asmflags", "-ldflags":
-			if !hasValue {
-				if index+1 >= len(tokens) {
-					return fmt.Errorf("go build option %q requires a value", name)
-				}
-				index++
-				flagValue = tokens[index]
-			}
-			if flagValue == "" {
-				return fmt.Errorf("go build option %q requires a non-empty value", name)
-			}
-			if name == "-mod" && flagValue != "mod" && flagValue != "readonly" && flagValue != "vendor" {
-				return fmt.Errorf("go build option -mod must be one of: %s", allowedBuildExtraModValues)
-			}
-		default:
-			return fmt.Errorf("unsupported go build option %q; allowed options: %s", name, allowedBuildExtraFlags)
-		}
-	}
-	return nil
-}
-
-// splitBuildFlagToken splits -flag=value tokens.
-func splitBuildFlagToken(token string) (name, value string, hasValue bool) {
-	if separator := strings.IndexByte(token, '='); separator >= 0 {
-		return token[:separator], token[separator+1:], true
-	}
-	return token, "", false
+	return buildflags.ValidateExtra(value)
 }
 
 // optionalInt returns an optional integer argument and whether it was provided.
@@ -1106,8 +1058,23 @@ func (t *runTask) controlClient() *runControlClient {
 		address: discovery.Address,
 		token:   discovery.Token,
 		root:    discovery.Root,
-		client:  newRunHTTPClient(),
+		client:  sharedRunHTTPClient(),
 	}
+}
+
+var (
+	// sharedRunHTTPClientOnce guards initialization of the shared loopback HTTP client.
+	sharedRunHTTPClientOnce sync.Once
+	// sharedRunHTTPClientInstance is reused across control endpoint requests.
+	sharedRunHTTPClientInstance *http.Client
+)
+
+// sharedRunHTTPClient returns the shared loopback-only HTTP client.
+func sharedRunHTTPClient() *http.Client {
+	sharedRunHTTPClientOnce.Do(func() {
+		sharedRunHTTPClientInstance = newRunHTTPClient()
+	})
+	return sharedRunHTTPClientInstance
 }
 
 // newRunHTTPClient creates a loopback-only HTTP client that bypasses environment proxies.

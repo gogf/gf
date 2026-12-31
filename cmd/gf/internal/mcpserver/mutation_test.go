@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"os"
 	"strings"
@@ -163,8 +164,7 @@ func TestComposite_DryRunForwardsToSteps(t *testing.T) {
 				return runnerResult{}, err
 			}
 			if _, err = file.WriteString(entry); err != nil {
-				_ = file.Close()
-				return runnerResult{}, err
+				return runnerResult{}, errors.Join(err, file.Close())
 			}
 			if err = file.Close(); err != nil {
 				return runnerResult{}, err

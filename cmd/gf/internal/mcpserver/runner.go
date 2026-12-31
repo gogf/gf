@@ -4,6 +4,8 @@
 // If a copy of the MIT was not distributed with this file,
 // You can obtain one at https://github.com/gogf/gf.
 
+// This file executes gf subprocesses for MCP tools and captures bounded output.
+
 package mcpserver
 
 import (
