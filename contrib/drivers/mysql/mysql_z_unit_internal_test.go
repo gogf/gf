@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/gogf/gf/v2/database/gdb"
+	"github.com/gogf/gf/v2/errors/gcode"
+	"github.com/gogf/gf/v2/errors/gerror"
 	"github.com/gogf/gf/v2/test/gtest"
 )
 
@@ -51,8 +53,18 @@ func Test_configNodeToSource(t *testing.T) {
 	})
 }
 
-// Values the DSN cannot carry are rejected instead of being silently altered.
+// Test_configNodeToSource_invalid covers mismatches and connector parse failures.
 func Test_configNodeToSource_invalid(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		_, err := configNodeToSource(&gdb.ConfigNode{
+			Host:     "127.0.0.1",
+			Port:     "3306",
+			Protocol: "tcp",
+			Name:     "dbname",
+			Extra:    "parseTime=invalid",
+		})
+		t.Assert(gerror.Code(err), gcode.CodeInvalidParameter)
+	})
 	gtest.C(t, func(t *gtest.T) {
 		_, err := configNodeToSource(&gdb.ConfigNode{
 			Host:     "127.0.0.1",
@@ -62,7 +74,7 @@ func Test_configNodeToSource_invalid(t *testing.T) {
 			Name:     "dbname",
 			Protocol: "tcp",
 		})
-		t.AssertNE(err, nil)
+		t.Assert(gerror.Code(err), gcode.CodeInvalidParameter)
 	})
 	gtest.C(t, func(t *gtest.T) {
 		_, err := configNodeToSource(&gdb.ConfigNode{
@@ -73,7 +85,7 @@ func Test_configNodeToSource_invalid(t *testing.T) {
 			Name:     "db?name",
 			Protocol: "tcp",
 		})
-		t.AssertNE(err, nil)
+		t.Assert(gerror.Code(err), gcode.CodeInvalidParameter)
 	})
 	gtest.C(t, func(t *gtest.T) {
 		_, err := configNodeToSource(&gdb.ConfigNode{
@@ -84,6 +96,6 @@ func Test_configNodeToSource_invalid(t *testing.T) {
 			Name:     "db/name",
 			Protocol: "tcp",
 		})
-		t.AssertNE(err, nil)
+		t.Assert(gerror.Code(err), gcode.CodeInvalidParameter)
 	})
 }
