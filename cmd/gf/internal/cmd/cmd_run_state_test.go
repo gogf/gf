@@ -153,7 +153,7 @@ func TestRunApp_RebuildRestartAndCrash(t *testing.T) {
 		sources := make([]string, 0, len(page.Entries))
 		for _, entry := range page.Entries {
 			messages = append(messages, entry.Message)
-			sources = append(sources, entry.Source)
+			sources = append(sources, string(entry.Source))
 		}
 		joined := strings.Join(messages, "\n")
 		t.Assert(strings.Contains(joined, "build: main.go"), true)
@@ -179,6 +179,59 @@ func TestRunApp_RebuildRestartAndCrash(t *testing.T) {
 		t.Assert(status.Phase, runstate.PhaseRunning)
 		t.Assert(status.PID, 102)
 		t.Assert(status.RestartCount, 2)
+	})
+}
+
+func TestRunApp_DetectedPortPreserved(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		root := t.TempDir()
+		manager := runstate.NewManager(root)
+		app := &cRunApp{
+			File:          "main.go",
+			Args:          "server",
+			WorkspaceRoot: root,
+			State:         manager,
+		}
+		app.buildFunc = func(_ context.Context, _ string) (runstate.BuildResult, error) {
+			return runstate.BuildResult{Success: true, ExitCode: 0}, nil
+		}
+		app.startFunc = func(_ context.Context, _ string, _ []string, cb runstate.ProcessCallbacks) (runProcess, error) {
+			// Simulate the application printing its listen port before StartProcess returns.
+			cb.OnLine("stdout", "Server started at :9090")
+			return newFakeRunProcess(42), nil
+		}
+		app.Rebuild(context.Background(), filepath.Join(root, "app"))
+		status := manager.Status()
+		t.Assert(status.Phase, runstate.PhaseRunning)
+		t.Assert(status.PID, 42)
+		t.Assert(status.Port, 9090)
+	})
+}
+
+func TestRunApp_ExitBeforeAttachStaysCrashed(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		root := t.TempDir()
+		manager := runstate.NewManager(root)
+		app := &cRunApp{
+			File:          "main.go",
+			Args:          "server",
+			WorkspaceRoot: root,
+			State:         manager,
+		}
+		app.buildFunc = func(_ context.Context, _ string) (runstate.BuildResult, error) {
+			return runstate.BuildResult{Success: true, ExitCode: 0}, nil
+		}
+		app.startFunc = func(_ context.Context, _ string, _ []string, cb runstate.ProcessCallbacks) (runProcess, error) {
+			proc := newFakeRunProcess(43)
+			// Simulate the process exiting before Rebuild attaches and marks it running.
+			cb.OnExit(2, errors.New("exit status 2"))
+			return proc, nil
+		}
+		app.Rebuild(context.Background(), filepath.Join(root, "app"))
+		status := manager.Status()
+		t.Assert(status.Phase, runstate.PhaseCrashed)
+		t.Assert(status.PID, 0)
+		t.Assert(strings.Contains(status.LastError, "exit status 2"), true)
 	})
 }
 
@@ -220,7 +273,7 @@ func TestRunApp_BuildFailure(t *testing.T) {
 		page := manager.Logs(0, 100)
 		foundOutput := false
 		for _, entry := range page.Entries {
-			if entry.Source == "build" && strings.Contains(entry.Message, "undefined: x") {
+			if entry.Source == runstate.LogSourceBuild && strings.Contains(entry.Message, "undefined: x") {
 				foundOutput = true
 			}
 		}

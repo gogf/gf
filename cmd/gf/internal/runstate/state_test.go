@@ -71,6 +71,20 @@ func TestManager_Lifecycle(t *testing.T) {
 	})
 }
 
+func TestManager_MarkProcessStartedPreservesEarlyPort(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		manager := NewManager(t.TempDir())
+		manager.SetPort(9090)
+		manager.MarkProcessStarted(1234, 0)
+		status := manager.Status()
+		t.Assert(status.Phase, PhaseRunning)
+		t.Assert(status.PID, 1234)
+		t.Assert(status.Port, 9090)
+		manager.MarkProcessStarted(1235, 8080)
+		t.Assert(manager.Status().Port, 8080)
+	})
+}
+
 func TestManager_CompleteBuildFailureAndTruncation(t *testing.T) {
 	gtest.C(t, func(t *gtest.T) {
 		manager := NewManager(t.TempDir())
@@ -99,7 +113,7 @@ func TestManager_LogsCursorAndTruncation(t *testing.T) {
 	gtest.C(t, func(t *gtest.T) {
 		manager := NewManager(t.TempDir())
 		for index := 0; index < 3; index++ {
-			manager.AppendLog("run", "info", "line")
+			manager.AppendLog(LogSourceRun, LogStreamInfo, "line")
 		}
 		page := manager.Logs(0, 2)
 		t.Assert(len(page.Entries), 2)
@@ -134,9 +148,9 @@ func TestManager_LogRingLimits(t *testing.T) {
 	gtest.C(t, func(t *gtest.T) {
 		manager := NewManager(t.TempDir())
 		large := strings.Repeat("a", defaultMaxLogBytes/2)
-		manager.AppendLog("app", "stdout", large)
-		manager.AppendLog("app", "stdout", large)
-		manager.AppendLog("app", "stdout", "latest")
+		manager.AppendLog(LogSourceApp, LogStreamStdout, large)
+		manager.AppendLog(LogSourceApp, LogStreamStdout, large)
+		manager.AppendLog(LogSourceApp, LogStreamStdout, "latest")
 		page := manager.Logs(0, 10)
 		t.Assert(len(page.Entries), 2)
 		t.Assert(page.Truncated, true)
@@ -145,7 +159,7 @@ func TestManager_LogRingLimits(t *testing.T) {
 
 		small := NewManager(t.TempDir())
 		for index := 0; index < defaultMaxLogEntries+5; index++ {
-			small.AppendLog("run", "info", "x")
+			small.AppendLog(LogSourceRun, LogStreamInfo, "x")
 		}
 		page = small.Logs(0, 10)
 		t.Assert(page.Truncated, true)

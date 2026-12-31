@@ -190,6 +190,22 @@ func TestManagedProcess_ContextCancellationAndErrors(t *testing.T) {
 	})
 }
 
+func TestManagedProcess_DoneClosesWhenChildHoldsPipe(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("shell script test is unix-only")
+		}
+		// The shell exits immediately, but the background child inherits and holds stdout/stderr open.
+		process, err := StartProcess(context.Background(), "sh", []string{"-c", "echo parent; sleep 4 &"}, ProcessCallbacks{})
+		t.AssertNil(err)
+		select {
+		case <-process.Done():
+		case <-time.After(processWaitDelay + 3*time.Second):
+			t.Fatal("Done did not close while a child process still held the output pipe")
+		}
+	})
+}
+
 func TestManagedProcess_NilReceiver(t *testing.T) {
 	gtest.C(t, func(t *gtest.T) {
 		var process *ManagedProcess

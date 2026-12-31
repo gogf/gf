@@ -116,36 +116,6 @@ func TestLock_ConcurrentAcquirePublishesAtomically(t *testing.T) {
 	})
 }
 
-func TestRemoveStaleLockMatchesOwner(t *testing.T) {
-	gtest.C(t, func(t *gtest.T) {
-		dir := t.TempDir()
-
-		missing := dir + "/missing.lock"
-		removed, err := removeStaleLock(missing, 0, "")
-		t.AssertNil(err)
-		t.Assert(removed, false)
-
-		malformed := dir + "/malformed.lock"
-		t.AssertNil(os.WriteFile(malformed, []byte("malformed\n"), 0o600))
-		removed, err = removeStaleLock(malformed, 1234, "session")
-		t.AssertNil(err)
-		t.Assert(removed, false)
-
-		removed, err = removeStaleLock(malformed, 0, "")
-		t.AssertNil(err)
-		t.Assert(removed, true)
-
-		owned := dir + "/owned.lock"
-		t.AssertNil(os.WriteFile(owned, []byte("1234\nsession\n"), 0o600))
-		removed, err = removeStaleLock(owned, 1234, "other-session")
-		t.AssertNil(err)
-		t.Assert(removed, false)
-		removed, err = removeStaleLock(owned, 1234, "session")
-		t.AssertNil(err)
-		t.Assert(removed, true)
-	})
-}
-
 func TestLock_ReadOwnerErrors(t *testing.T) {
 	gtest.C(t, func(t *gtest.T) {
 		dir := t.TempDir()

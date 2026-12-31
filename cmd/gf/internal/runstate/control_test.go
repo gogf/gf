@@ -58,8 +58,8 @@ func TestControl_StatusLogsAndStop(t *testing.T) {
 		root := t.TempDir()
 		manager := NewManager(root)
 		manager.MarkProcessStarted(4321, 8080)
-		manager.AppendLog("app", "stdout", "first")
-		manager.AppendLog("app", "stdout", "second")
+		manager.AppendLog(LogSourceApp, LogStreamStdout, "first")
+		manager.AppendLog(LogSourceApp, LogStreamStdout, "second")
 
 		stopped := make(chan struct{})
 		var stopCalls int32

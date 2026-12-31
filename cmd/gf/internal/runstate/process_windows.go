@@ -6,6 +6,8 @@
 
 //go:build windows
 
+// This file provides Windows process-tree termination helpers.
+
 package runstate
 
 import (

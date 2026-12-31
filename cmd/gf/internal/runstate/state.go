@@ -82,12 +82,40 @@ type Status struct {
 	UpdatedAt    time.Time   `json:"updatedAt"`           // UpdatedAt is when the status last changed.
 }
 
+// LogSource identifies the subsystem that produced a run log entry.
+type LogSource string
+
+const (
+	// LogSourceRun marks logs produced by the gf run session itself.
+	LogSourceRun LogSource = "run"
+	// LogSourceBuild marks logs produced by go build.
+	LogSourceBuild LogSource = "build"
+	// LogSourceApp marks logs produced by the managed application process.
+	LogSourceApp LogSource = "app"
+)
+
+// LogStream identifies the stream or severity of a run log entry.
+type LogStream string
+
+const (
+	// LogStreamInfo marks informational session logs.
+	LogStreamInfo LogStream = "info"
+	// LogStreamError marks error session logs.
+	LogStreamError LogStream = "error"
+	// LogStreamStdout marks application standard output.
+	LogStreamStdout LogStream = "stdout"
+	// LogStreamStderr marks application standard error.
+	LogStreamStderr LogStream = "stderr"
+	// LogStreamOutput marks captured build output.
+	LogStreamOutput LogStream = "output"
+)
+
 // LogEntry is one structured log line captured from the run session.
 type LogEntry struct {
 	Cursor  int64     `json:"cursor"`  // Cursor is a monotonically increasing log sequence number.
 	Time    time.Time `json:"time"`    // Time is when the line was captured.
-	Source  string    `json:"source"`  // Source is one of run, build or app.
-	Stream  string    `json:"stream"`  // Stream is one of info, stdout, stderr or output.
+	Source  LogSource `json:"source"`  // Source identifies the producing subsystem.
+	Stream  LogStream `json:"stream"`  // Stream identifies the output stream or severity.
 	Message string    `json:"message"` // Message is the log line text without trailing newline.
 }
 
@@ -205,6 +233,7 @@ func (m *Manager) RestoreProcessAfterBuildFailure(pid, port int) {
 }
 
 // MarkProcessStarted records a newly started application process.
+// A non-positive port leaves any port already detected by SetPort untouched.
 func (m *Manager) MarkProcessStarted(pid, port int) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -213,7 +242,10 @@ func (m *Manager) MarkProcessStarted(pid, port int) {
 	}
 	m.startedOnce = true
 	m.status.PID = pid
-	m.status.Port = port
+	if port > 0 {
+		// Preserve a port detected from early application output when no port was parsed from arguments.
+		m.status.Port = port
+	}
 	m.status.Phase = PhaseRunning
 	m.status.LastError = ""
 	m.status.UpdatedAt = time.Now()
@@ -255,7 +287,7 @@ func (m *Manager) MarkStopped() {
 }
 
 // AppendLog appends one structured log entry to the ring buffer.
-func (m *Manager) AppendLog(source, stream, message string) {
+func (m *Manager) AppendLog(source LogSource, stream LogStream, message string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	now := time.Now()

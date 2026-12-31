@@ -6,6 +6,8 @@
 
 //go:build !windows
 
+// This file configures Unix process groups and signal-based tree termination.
+
 package runstate
 
 import (

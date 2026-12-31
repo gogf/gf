@@ -4,6 +4,8 @@
 // If a copy of the MIT was not distributed with this file,
 // You can obtain one at https://github.com/gogf/gf.
 
+// This file manages discovery metadata for active gf run control endpoints.
+
 package runstate
 
 import (

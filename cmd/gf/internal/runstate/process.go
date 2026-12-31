@@ -4,10 +4,11 @@
 // If a copy of the MIT was not distributed with this file,
 // You can obtain one at https://github.com/gogf/gf.
 
+// This file manages application child processes, output streaming and process-tree termination.
+
 package runstate
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -66,15 +67,19 @@ func StartProcessInDir(ctx context.Context, dir, binary string, args []string, c
 		}
 		return forceStopProcess(command.Process.Pid)
 	}
-	stdout, err := command.StdoutPipe()
-	if err != nil {
-		return nil, fmt.Errorf("create application stdout pipe: %w", err)
-	}
-	stderr, err := command.StderrPipe()
-	if err != nil {
-		return nil, fmt.Errorf("create application stderr pipe: %w", err)
-	}
-	if err = command.Start(); err != nil {
+	stdoutWriter := newProcessLineWriter(maxProcessLogLineBytes, func(line string) {
+		if callbacks.OnLine != nil {
+			callbacks.OnLine(string(LogStreamStdout), line)
+		}
+	})
+	stderrWriter := newProcessLineWriter(maxProcessLogLineBytes, func(line string) {
+		if callbacks.OnLine != nil {
+			callbacks.OnLine(string(LogStreamStderr), line)
+		}
+	})
+	command.Stdout = stdoutWriter
+	command.Stderr = stderrWriter
+	if err := command.Start(); err != nil {
 		return nil, fmt.Errorf("start application process: %w", err)
 	}
 	process := &ManagedProcess{
@@ -82,30 +87,19 @@ func StartProcessInDir(ctx context.Context, dir, binary string, args []string, c
 		pid:  command.Process.Pid,
 		done: make(chan struct{}),
 	}
-	var readers sync.WaitGroup
-	readStream := func(reader io.Reader, stream string) {
-		defer readers.Done()
-		readErr := readProcessLines(reader, maxProcessLogLineBytes, func(line string) {
-			if callbacks.OnLine != nil {
-				callbacks.OnLine(stream, line)
-			}
-		})
-		if readErr != nil && callbacks.OnLine != nil {
-			callbacks.OnLine("stderr", fmt.Sprintf("read application %s failed: %v", stream, readErr))
-		}
-	}
-	readers.Add(2)
-	go readStream(stdout, "stdout")
-	go readStream(stderr, "stderr")
 	go func() {
-		readers.Wait()
 		waitErr := command.Wait()
+		stdoutWriter.Flush()
+		stderrWriter.Flush()
 		exitCode := 0
+		if command.ProcessState != nil {
+			exitCode = command.ProcessState.ExitCode()
+		}
 		if waitErr != nil {
 			var exitErr *exec.ExitError
 			if errors.As(waitErr, &exitErr) {
 				exitCode = exitErr.ExitCode()
-			} else {
+			} else if command.ProcessState == nil {
 				exitCode = -1
 			}
 		}
@@ -121,50 +115,77 @@ func StartProcessInDir(ctx context.Context, dir, binary string, args []string, c
 	return process, nil
 }
 
+// processLineWriter splits streamed output into lines while draining arbitrarily
+// long lines and truncating only the retained content, so a child never blocks on
+// a full pipe when it writes a line larger than the configured maximum.
+type processLineWriter struct {
+	mu           sync.Mutex // mu protects line and truncated from concurrent Write and Flush calls.
+	maxLineBytes int        // maxLineBytes bounds one retained output line.
+	emit         func(string)
+	line         []byte // line buffers the current incomplete line.
+	truncated    bool   // truncated reports whether the current line exceeded maxLineBytes.
+}
+
+// newProcessLineWriter creates a line writer that emits complete lines to emit.
+func newProcessLineWriter(maxLineBytes int, emit func(string)) *processLineWriter {
+	return &processLineWriter{
+		maxLineBytes: maxLineBytes,
+		emit:         emit,
+		line:         make([]byte, 0, 1024),
+	}
+}
+
+// Write buffers p and emits every completed line.
+func (w *processLineWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, char := range p {
+		if char == '\n' {
+			w.emitLineLocked()
+			continue
+		}
+		if len(w.line) < w.maxLineBytes {
+			w.line = append(w.line, char)
+		} else {
+			w.truncated = true
+		}
+	}
+	return len(p), nil
+}
+
+// Flush emits any buffered trailing line without a newline terminator.
+func (w *processLineWriter) Flush() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.emitLineLocked()
+}
+
+// emitLineLocked emits the current line and resets the buffer.
+func (w *processLineWriter) emitLineLocked() {
+	line := w.line
+	if len(line) > 0 && line[len(line)-1] == '\r' {
+		line = line[:len(line)-1]
+	}
+	if w.truncated {
+		line = append(append([]byte{}, line...), "... (truncated)"...)
+	}
+	if len(line) > 0 || w.truncated {
+		w.emit(string(line))
+	}
+	w.line = w.line[:0]
+	w.truncated = false
+}
+
 // readProcessLines emits newline-delimited output lines while draining arbitrarily
 // long lines, truncating only the retained content so the child never blocks on a
 // full pipe when it writes a line larger than maxLineBytes.
 func readProcessLines(reader io.Reader, maxLineBytes int, emit func(string)) error {
-	buffered := bufio.NewReaderSize(reader, 64*1024)
-	line := make([]byte, 0, 1024)
-	truncated := false
-	for {
-		fragment, isPrefix, err := buffered.ReadLine()
-		if len(fragment) > 0 {
-			remaining := maxLineBytes - len(line)
-			if remaining > 0 {
-				if len(fragment) > remaining {
-					line = append(line, fragment[:remaining]...)
-					truncated = true
-				} else {
-					line = append(line, fragment...)
-				}
-			} else {
-				truncated = true
-			}
-		}
-		if err != nil {
-			if !errors.Is(err, io.EOF) {
-				return err
-			}
-			if len(line) > 0 || truncated {
-				if truncated {
-					line = append(line, []byte("... (truncated)")...)
-				}
-				emit(string(line))
-			}
-			return nil
-		}
-		if isPrefix {
-			continue
-		}
-		if truncated {
-			line = append(line, []byte("... (truncated)")...)
-		}
-		emit(string(line))
-		line = line[:0]
-		truncated = false
+	writer := newProcessLineWriter(maxLineBytes, emit)
+	if _, err := io.Copy(writer, reader); err != nil {
+		return err
 	}
+	writer.Flush()
+	return nil
 }
 
 // PID returns the child process ID.

@@ -4,6 +4,8 @@
 // If a copy of the MIT was not distributed with this file,
 // You can obtain one at https://github.com/gogf/gf.
 
+// This file contains listen-port detection helpers for run arguments and output lines.
+
 package runstate
 
 import (

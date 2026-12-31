@@ -54,19 +54,20 @@ type cRunApp struct {
 	State          *runstate.Manager // State stores structured runtime state.
 	Control        bool              // Control enables the local loopback control endpoint.
 
-	processMu     sync.Mutex                                                                                                       // processMu protects process, generation and stopping.
-	process       runProcess                                                                                                       // process is the current application process.
-	generation    uint64                                                                                                           // generation identifies the active process start.
-	stopping      bool                                                                                                             // stopping reports whether the session is shutting down.
-	stopOnce      sync.Once                                                                                                        // stopOnce ensures shutdown cleanup runs once.
-	buildMu       sync.Mutex                                                                                                       // buildMu serializes rebuilds with shutdown.
-	outputPath    string                                                                                                           // outputPath is the built binary path.
-	controlServer *runstate.ControlServer                                                                                          // controlServer is the optional local control endpoint.
-	lock          *runstate.Lock                                                                                                   // lock is the workspace single-instance lock.
-	cancel        context.CancelFunc                                                                                               // cancel stops pending timers and builds on shutdown.
-	stopCh        chan struct{}                                                                                                    // stopCh is closed when the run session stops.
-	buildFunc     func(ctx context.Context, outputPath string) (runstate.BuildResult, error)                                       // buildFunc overrides go build in tests.
-	startFunc     func(ctx context.Context, binary string, args []string, callbacks runstate.ProcessCallbacks) (runProcess, error) // startFunc overrides process startup in tests.
+	processMu        sync.Mutex                                                                                                       // processMu protects process, generation, exitedGeneration and stopping.
+	process          runProcess                                                                                                       // process is the current application process.
+	generation       uint64                                                                                                           // generation identifies the active process start.
+	exitedGeneration uint64                                                                                                           // exitedGeneration records the last generation whose exit was observed.
+	stopping         bool                                                                                                             // stopping reports whether the session is shutting down.
+	stopOnce         sync.Once                                                                                                        // stopOnce ensures shutdown cleanup runs once.
+	buildMu          sync.Mutex                                                                                                       // buildMu serializes rebuilds with shutdown.
+	outputPath       string                                                                                                           // outputPath is the built binary path.
+	controlServer    *runstate.ControlServer                                                                                          // controlServer is the optional local control endpoint.
+	lock             *runstate.Lock                                                                                                   // lock is the workspace single-instance lock.
+	cancel           context.CancelFunc                                                                                               // cancel stops pending timers and builds on shutdown.
+	stopCh           chan struct{}                                                                                                    // stopCh is closed when the run session stops.
+	buildFunc        func(ctx context.Context, outputPath string) (runstate.BuildResult, error)                                       // buildFunc overrides go build in tests.
+	startFunc        func(ctx context.Context, binary string, args []string, callbacks runstate.ProcessCallbacks) (runProcess, error) // startFunc overrides process startup in tests.
 }
 
 // runProcess is the subset of a managed application process used by the run loop.
@@ -239,6 +240,11 @@ func (c cRun) Index(ctx context.Context, in cRunInput) (out *cRunOutput, err err
 		option := gfsnotify.WatchOption{NoRecursive: !wp.Recursive}
 		_, err = gfsnotify.Add(wp.Path, callbackFunc, option)
 		if err != nil {
+			if app.controlServer != nil {
+				if closeErr := app.controlServer.Close(ctx); closeErr != nil {
+					mlog.Printf("close control server error: %v", closeErr)
+				}
+			}
 			if releaseErr := lock.Release(); releaseErr != nil {
 				mlog.Printf("release run lock error: %v", releaseErr)
 			}
@@ -280,7 +286,7 @@ func (app *cRunApp) Rebuild(ctx context.Context, outputPath string) {
 	previousStatus := state.Status()
 	state.BeginBuild(time.Now())
 	mlog.Printf("build: %s", app.File)
-	state.AppendLog("run", "info", fmt.Sprintf("build: %s", app.File))
+	state.AppendLog(runstate.LogSourceRun, runstate.LogStreamInfo, fmt.Sprintf("build: %s", app.File))
 
 	buildResult, buildErr := app.buildBinary(ctx, outputPath)
 	if !buildResult.Success {
@@ -300,7 +306,7 @@ func (app *cRunApp) Rebuild(ctx context.Context, outputPath string) {
 			errorText = buildErr.Error()
 		}
 		mlog.Printf("build error: \n%s%s", buildResult.Output, errorText)
-		state.AppendLog("run", "error", "build failed")
+		state.AppendLog(runstate.LogSourceRun, runstate.LogStreamError, "build failed")
 		return
 	}
 	if app.isStopping() {
@@ -309,7 +315,7 @@ func (app *cRunApp) Rebuild(ctx context.Context, outputPath string) {
 	state.CompleteBuild(buildResult)
 	appendBuildOutputLogs(state, buildResult.Output)
 	if stopErr := app.stopCurrentProcess(ctx, 5*time.Second); stopErr != nil {
-		state.AppendLog("run", "error", fmt.Sprintf("stop previous application failed: %v", stopErr))
+		state.AppendLog(runstate.LogSourceRun, runstate.LogStreamError, fmt.Sprintf("stop previous application failed: %v", stopErr))
 	}
 	if app.isStopping() {
 		return
@@ -317,12 +323,12 @@ func (app *cRunApp) Rebuild(ctx context.Context, outputPath string) {
 	args, splitErr := cmdline.Split(app.Args)
 	if splitErr != nil {
 		state.MarkProcessExited(-1, splitErr.Error())
-		state.AppendLog("run", "error", fmt.Sprintf("parse application arguments failed: %v", splitErr))
+		state.AppendLog(runstate.LogSourceRun, runstate.LogStreamError, fmt.Sprintf("parse application arguments failed: %v", splitErr))
 		return
 	}
 	runCommand := strings.TrimSpace(outputPath + " " + app.Args)
 	mlog.Print(runCommand)
-	state.AppendLog("run", "info", "run: "+runCommand)
+	state.AppendLog(runstate.LogSourceRun, runstate.LogStreamInfo, "run: "+runCommand)
 	port := runstate.DetectPortFromArgs(args)
 	generation := app.prepareGeneration()
 	if generation == 0 {
@@ -339,22 +345,21 @@ func (app *cRunApp) Rebuild(ctx context.Context, outputPath string) {
 	proc, startErr := app.startApplication(ctx, outputPath, args, callbacks)
 	if startErr != nil {
 		state.MarkProcessExited(-1, startErr.Error())
-		state.AppendLog("run", "error", fmt.Sprintf("start application failed: %v", startErr))
+		state.AppendLog(runstate.LogSourceRun, runstate.LogStreamError, fmt.Sprintf("start application failed: %v", startErr))
 		mlog.Printf("build running error: %s", startErr.Error())
 		return
 	}
-	if !app.attachProcess(proc, generation) {
+	if !app.attachProcess(proc, generation, port) {
 		if killErr := proc.Kill(); killErr != nil {
-			state.AppendLog("run", "error", fmt.Sprintf("kill stopped application failed: %v", killErr))
+			state.AppendLog(runstate.LogSourceRun, runstate.LogStreamError, fmt.Sprintf("kill stopped application failed: %v", killErr))
 		}
 		return
 	}
-	state.MarkProcessStarted(proc.PID(), port)
 	mlog.Printf("build running pid: %d", proc.PID())
-	state.AppendLog("run", "info", fmt.Sprintf("build running pid: %d", proc.PID()))
+	state.AppendLog(runstate.LogSourceRun, runstate.LogStreamInfo, fmt.Sprintf("build running pid: %d", proc.PID()))
 	if app.isStopping() {
 		if stopErr := app.stopCurrentProcess(context.Background(), 5*time.Second); stopErr != nil {
-			state.AppendLog("run", "error", fmt.Sprintf("stop application failed: %v", stopErr))
+			state.AppendLog(runstate.LogSourceRun, runstate.LogStreamError, fmt.Sprintf("stop application failed: %v", stopErr))
 		}
 	}
 }
@@ -418,14 +423,14 @@ func appendBuildOutputLogs(state *runstate.Manager, output string) {
 		return
 	}
 	for _, line := range strings.Split(trimmed, "\n") {
-		state.AppendLog("build", "output", strings.TrimRight(line, "\r"))
+		state.AppendLog(runstate.LogSourceBuild, runstate.LogStreamOutput, strings.TrimRight(line, "\r"))
 	}
 }
 
 // handleApplicationLine records application output, detects the listen port and mirrors output.
 func (app *cRunApp) handleApplicationLine(stream, line string) {
 	state := app.stateManager()
-	state.AppendLog("app", stream, line)
+	state.AppendLog(runstate.LogSourceApp, runstate.LogStream(stream), line)
 	if port := runstate.DetectPortFromLine(line); port > 0 {
 		state.SetPort(port)
 	}
@@ -434,22 +439,22 @@ func (app *cRunApp) handleApplicationLine(stream, line string) {
 		writer = os.Stderr
 	}
 	if _, err := fmt.Fprintln(writer, line); err != nil {
-		state.AppendLog("run", "error", fmt.Sprintf("write application output failed: %v", err))
+		state.AppendLog(runstate.LogSourceRun, runstate.LogStreamError, fmt.Sprintf("write application output failed: %v", err))
 	}
 }
 
 // handleProcessExit updates status when the active application exits unexpectedly.
 func (app *cRunApp) handleProcessExit(generation uint64, exitCode int, exitErr error) {
 	app.processMu.Lock()
+	defer app.processMu.Unlock()
 	if app.stopping || app.generation != generation {
-		app.processMu.Unlock()
 		return
 	}
+	app.exitedGeneration = generation
 	app.process = nil
-	app.processMu.Unlock()
 	message := applicationExitMessage(exitCode, exitErr)
 	state := app.stateManager()
-	state.AppendLog("run", "error", message)
+	state.AppendLog(runstate.LogSourceRun, runstate.LogStreamError, message)
 	state.MarkProcessExited(exitCode, message)
 }
 
@@ -495,8 +500,9 @@ func (app *cRunApp) prepareGeneration() uint64 {
 	return app.generation
 }
 
-// attachProcess associates a started process with the active generation.
-func (app *cRunApp) attachProcess(proc runProcess, generation uint64) bool {
+// attachProcess associates a started process with the active generation and marks it running.
+// A generation whose exit was already observed is never attached or marked running.
+func (app *cRunApp) attachProcess(proc runProcess, generation uint64, port int) bool {
 	select {
 	case <-proc.Done():
 		return false
@@ -504,10 +510,11 @@ func (app *cRunApp) attachProcess(proc runProcess, generation uint64) bool {
 	}
 	app.processMu.Lock()
 	defer app.processMu.Unlock()
-	if app.stopping || app.generation != generation {
+	if app.stopping || app.generation != generation || app.exitedGeneration == generation {
 		return false
 	}
 	app.process = proc
+	app.stateManager().MarkProcessStarted(proc.PID(), port)
 	return true
 }
 
@@ -561,7 +568,7 @@ func (app *cRunApp) stop(ctx context.Context) {
 	// because context cancellation kills the child process immediately with SIGKILL.
 	if stopErr := app.stopCurrentProcess(ctx, 5*time.Second); stopErr != nil {
 		mlog.Printf("stop application error: %v", stopErr)
-		state.AppendLog("run", "error", fmt.Sprintf("stop application failed: %v", stopErr))
+		state.AppendLog(runstate.LogSourceRun, runstate.LogStreamError, fmt.Sprintf("stop application failed: %v", stopErr))
 	}
 	if cancel != nil {
 		cancel()
@@ -569,12 +576,12 @@ func (app *cRunApp) stop(ctx context.Context) {
 	// Wait for any in-flight rebuild to finish before stopping shared runtime state.
 	app.buildMu.Lock()
 	state.MarkStopped()
-	state.AppendLog("run", "info", "stopped")
+	state.AppendLog(runstate.LogSourceRun, runstate.LogStreamInfo, "stopped")
 	app.buildMu.Unlock()
 	if app.controlServer != nil {
 		if closeErr := app.controlServer.Close(ctx); closeErr != nil {
 			mlog.Printf("close control server error: %v", closeErr)
-			state.AppendLog("run", "error", fmt.Sprintf("close control server failed: %v", closeErr))
+			state.AppendLog(runstate.LogSourceRun, runstate.LogStreamError, fmt.Sprintf("close control server failed: %v", closeErr))
 		}
 	}
 	if app.outputPath != "" {
