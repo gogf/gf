@@ -11,7 +11,9 @@ package gins
 import (
 	"context"
 	"fmt"
+	"runtime"
 	"sync"
+	"weak"
 
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/errors/gcode"
@@ -27,7 +29,8 @@ import (
 // databaseInitializationMutex serializes cold configuration imports and DB initialization.
 var databaseInitializationMutex sync.Mutex
 
-// databaseLoggerState identifies the last instance initialized for each group.
+// databaseLoggerState tracks initialized cores without retaining a removed
+// group or its database. Each replacement has its own weak identity.
 var databaseLoggerState sync.Map
 
 // Database returns an instance of database ORM object with specified configuration group name.
@@ -96,11 +99,7 @@ func initializedDatabase(group string) gdb.DB {
 	if !ok {
 		return nil
 	}
-	// An empty name may have resolved to a new default while we waited for the lock.
-	if group == "" {
-		group = db.GetGroup()
-	}
-	if cached, _ := databaseLoggerState.Load(group); cached == db {
+	if _, ready := databaseLoggerState.Load(weak.Make(db.GetCore())); ready {
 		return db
 	}
 	return nil
@@ -108,9 +107,9 @@ func initializedDatabase(group string) gdb.DB {
 
 // initializeDatabaseLogger applies framework logger configuration once per DB instance.
 func initializeDatabaseLogger(ctx context.Context, db gdb.DB, configNodeKey string) {
-	// Instance may have resolved an empty name again after the cache probe.
-	group := db.GetGroup()
-	if cached, _ := databaseLoggerState.Load(group); cached == db {
+	core := db.GetCore()
+	key := weak.Make(core)
+	if _, ready := databaseLoggerState.Load(key); ready {
 		return
 	}
 	var loggerConfigMap map[string]any
@@ -130,7 +129,10 @@ func initializeDatabaseLogger(ctx context.Context, db gdb.DB, configNodeKey stri
 			}
 		}
 	}
-	databaseLoggerState.Store(group, db)
+	databaseLoggerState.Store(key, struct{}{})
+	runtime.AddCleanup(core, func(key weak.Pointer[gdb.Core]) {
+		databaseLoggerState.Delete(key)
+	}, key)
 }
 
 // loadDatabaseConfig registers missing groups from a grouped or single-node configuration.

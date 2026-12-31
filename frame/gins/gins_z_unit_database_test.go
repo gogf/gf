@@ -10,9 +10,11 @@ package gins_test
 
 import (
 	"context"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
+	"weak"
 
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/errors/gcode"
@@ -263,6 +265,27 @@ func Test_Database_LoggerError(t *testing.T) {
 		t.AssertNil(adapter.SetContent(`{"database":{"logger":{"prefix":"recovered"}}}`))
 		logger := g.DB(reportGroup).GetLogger().(*glog.Logger)
 		t.Assert(logger.GetConfig().Prefix, "recovered")
+	})
+}
+
+// Test_Database_RemovedGroup verifies that logger readiness cannot keep an
+// invalidated ORM instance alive and that a replacement gets its own config.
+func Test_Database_RemovedGroup(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		adapter, err := gcfg.NewAdapterContent(`{"database":{"logger":{"prefix":"before"}}}`)
+		t.AssertNil(err)
+		setupDatabase(t, gdb.Config{reportGroup: {{Type: testDBDriver}}}, adapter)
+		previous := weak.Make(g.DB(reportGroup).GetCore())
+		t.AssertNil(gdb.SetConfig(gdb.Config{}))
+		_, found := gdb.LookupInstance(reportGroup)
+		t.Assert(found, false)
+		runtime.GC()
+		t.AssertNil(previous.Value())
+
+		t.AssertNil(adapter.SetContent(`{"database":{"logger":{"prefix":"after"}}}`))
+		t.AssertNil(gdb.SetConfigGroup(reportGroup, gdb.ConfigGroup{{Type: testDBDriver}}))
+		logger := g.DB(reportGroup).GetLogger().(*glog.Logger)
+		t.Assert(logger.GetConfig().Prefix, "after")
 	})
 }
 
