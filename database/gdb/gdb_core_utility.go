@@ -480,14 +480,23 @@ func isGeneratedKeyField(field *TableField) bool {
 }
 
 // HasPrimaryKeys reports whether every record contains all primary-key columns.
-// Column names are compared case-insensitively. An empty list or empty primary-key
-// list is not a usable conflict target.
+// Distinct keys differing only by case require exact names. Other keys allow
+// case-insensitive matches. An empty list or key set is not a conflict target.
 func HasPrimaryKeys(list List, primaryKeys []string) bool {
 	if len(list) == 0 || len(primaryKeys) == 0 {
 		return false
 	}
 	for _, item := range list {
 		for _, primaryKey := range primaryKeys {
+			if _, ok := item[primaryKey]; ok {
+				continue
+			}
+			// A folded match cannot disambiguate quoted columns such as "id" and "ID".
+			for _, other := range primaryKeys {
+				if primaryKey != other && strings.EqualFold(primaryKey, other) {
+					return false
+				}
+			}
 			if !mapHasKey(item, primaryKey) {
 				return false
 			}

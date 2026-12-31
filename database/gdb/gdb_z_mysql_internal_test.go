@@ -470,6 +470,14 @@ func Test_HasPrimaryKeys(t *testing.T) {
 		t.Assert(HasPrimaryKeys(List{Map{"a": 1, "b": 2}}, []string{"a", "b"}), true)
 		t.Assert(HasPrimaryKeys(List{Map{"a": 1}}, []string{"a", "b"}), false)
 
+		// Quoted identifiers may differ only by case. Each requires its own key.
+		keys := []string{"id", "ID"}
+		complete := Map{"id": 1, "ID": 2}
+		t.Assert(HasPrimaryKeys(List{complete}, keys), true)
+		t.Assert(HasPrimaryKeys(List{complete, Map{"id": 3, "name": "x"}}, keys), false)
+		t.Assert(HasPrimaryKeys(List{Map{"ID": 3, "Id": 4}}, keys), false)
+		t.Assert(HasPrimaryKeys(List{Map{"ID": 1, "NAME": "a"}}, []string{"id", "name"}), true)
+
 		t.Assert(HasPrimaryKeys(List{
 			Map{"id": 1, "name": "a"},
 			Map{"id": 2, "name": "b"},
