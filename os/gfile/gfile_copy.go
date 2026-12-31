@@ -207,14 +207,27 @@ func CopyDir(src string, dst string, option ...CopyOption) (err error) {
 		usedOption.Mode = si.Mode().Perm()
 	}
 	if !Exists(dst) {
-		if err = os.MkdirAll(dst, usedOption.Mode); err != nil {
+		// The owner needs full access to the directory for copying the entries into it.
+		createMode := usedOption.Mode | 0700
+		if err = os.MkdirAll(dst, createMode); err != nil {
 			err = gerror.Wrapf(
 				err,
 				`create directory failed for path "%s", perm "%s"`,
 				dst,
-				usedOption.Mode,
+				createMode,
 			)
 			return
+		}
+		// Set the exact mode after the entries are copied, as the mode might deny writing,
+		// and the mode used for creating is also limited by umask.
+		explicitMode := len(option) > 0 && option[0].Mode != 0
+		if usedOption.PreserveMode || explicitMode || createMode != usedOption.Mode {
+			defer func() {
+				// Also set it if the copy failed, but keep the error of the copy.
+				if chmodErr := Chmod(dst, usedOption.Mode); err == nil {
+					err = chmodErr
+				}
+			}()
 		}
 	}
 	entries, err := os.ReadDir(src)
@@ -226,7 +239,7 @@ func CopyDir(src string, dst string, option ...CopyOption) (err error) {
 		srcPath := filepath.Join(src, entry.Name())
 		dstPath := filepath.Join(dst, entry.Name())
 		if entry.IsDir() {
-			if err = CopyDir(srcPath, dstPath); err != nil {
+			if err = CopyDir(srcPath, dstPath, option...); err != nil {
 				return
 			}
 		} else {

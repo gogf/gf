@@ -100,6 +100,36 @@ func TestDecode_SectionBracketOrder(t *testing.T) {
 	})
 }
 
+// Brackets inside a value used to start a new section, which moved the key and
+// all the following ones out of their section.
+func TestDecode_BracketsInValue(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		res, err := gini.Decode([]byte("[app]\nname=x\nhosts = [a, b]\nre=^[a-z]+$\nport=1"))
+		t.AssertNil(err)
+		t.Assert(len(res), 1)
+		t.Assert(res["app"], map[string]any{
+			"name": "x", "hosts": "[a, b]", "re": "^[a-z]+$", "port": "1",
+		})
+	})
+	// Such a line does not open a section either.
+	gtest.C(t, func(t *gtest.T) {
+		_, err := gini.Decode([]byte("hosts=[a, b]"))
+		t.AssertNE(err, nil)
+	})
+	// A header line holds no key, even if it has a "=" in the name or a comment.
+	gtest.C(t, func(t *gtest.T) {
+		res, err := gini.Decode([]byte("[a=b] ; c=d\nport=1"))
+		t.AssertNil(err)
+		t.Assert(res["a=b"], map[string]any{"port": "1"})
+	})
+	// A byte order mark before the first header is skipped.
+	gtest.C(t, func(t *gtest.T) {
+		res, err := gini.Decode([]byte("\uFEFF[app]\nport=1"))
+		t.AssertNil(err)
+		t.Assert(res["app"], map[string]any{"port": "1"})
+	})
+}
+
 func TestEncode(t *testing.T) {
 	gtest.C(t, func(t *gtest.T) {
 		iniMap, err := gini.Decode([]byte(iniContent))
