@@ -573,15 +573,14 @@ func (c *Converter) bindVarToReflectValue(structFieldValue reflect.Value, value 
 			if reflectValue.Len() > 0 {
 				var (
 					elemType     = reflectArray.Index(0).Type()
-					elemTypeName string
+					elemTypeName = elemType.Name()
 					converted    bool
 				)
+				if elemTypeName == "" || elemType == rawMessageType {
+					elemTypeName = elemType.String()
+				}
 				for i := range reflectValue.Len() {
 					converted = false
-					elemTypeName = elemType.Name()
-					if elemTypeName == "" || elemType == rawMessageType {
-						elemTypeName = elemType.String()
-					}
 					var elem reflect.Value
 					if elemType.Kind() == reflect.Pointer {
 						elem = reflect.New(elemType.Elem()).Elem()

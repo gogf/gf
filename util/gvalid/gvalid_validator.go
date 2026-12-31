@@ -200,15 +200,6 @@ func (v *Validator) RuleFuncMap(m map[string]RuleFunc) *Validator {
 	return newValidator
 }
 
-// getCustomRuleFunc retrieves and returns the custom rule function for specified rule.
-func (v *Validator) getCustomRuleFunc(rule string) RuleFunc {
-	ruleFunc := v.ruleFuncMap[rule]
-	if ruleFunc == nil {
-		ruleFunc = customRuleFuncMap[rule]
-	}
-	return ruleFunc
-}
-
 // checkRuleRequired checks and returns whether the given `rule` is required even it is nil or empty.
 func (v *Validator) checkRuleRequired(rule string) bool {
 	// Default required rules.

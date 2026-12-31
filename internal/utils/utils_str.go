@@ -174,6 +174,16 @@ func equalFoldRune(r1, r2 rune) bool {
 	return r == r2
 }
 
+// IsPlainQueryKey reports whether `key` is stored unchanged as a single key by gstr.Parse:
+// it is valid UTF-8 without URL escapes, spaces, dots, `[` or quotes. Keys with a `%` or `+`
+// are conservatively treated as not plain, so both raw and decoded query keys can be passed.
+func IsPlainQueryKey(key string) bool {
+	if key == "" || !utf8.ValidString(key) {
+		return false
+	}
+	return !strings.ContainsAny(key, "%+ .['\"")
+}
+
 // SplitAndTrim splits string `str` by a string `delimiter` to an array,
 // and calls Trim to every element of this array. It ignores the elements
 // which are empty after Trim.

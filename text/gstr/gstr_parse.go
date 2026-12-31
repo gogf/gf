@@ -12,6 +12,7 @@ import (
 
 	"github.com/gogf/gf/v2/errors/gcode"
 	"github.com/gogf/gf/v2/errors/gerror"
+	"github.com/gogf/gf/v2/internal/utils"
 )
 
 // Parse parses the string into map[string]any.
@@ -32,8 +33,7 @@ func Parse(s string) (result map[string]any, err error) {
 		return nil, nil
 	}
 	result = make(map[string]any)
-	parts := strings.Split(s, "&")
-	for _, part := range parts {
+	for part := range strings.SplitSeq(s, "&") {
 		rawKey, rawValue, found := strings.Cut(part, "=")
 		if !found || rawKey == "" {
 			continue
@@ -54,49 +54,59 @@ func Parse(s string) (result map[string]any, err error) {
 			err = gerror.Wrapf(err, `url.QueryUnescape failed for string "%s"`, rawValue)
 			return nil, err
 		}
-		// split into multiple keys
-		var keys []string
-		left := 0
-		for i, k := range key {
-			if k == '[' && left == 0 {
-				left = i
-			} else if k == ']' {
-				if left > 0 {
-					if len(keys) == 0 {
-						keys = append(keys, key[:left])
-					}
-					keys = append(keys, key[left+1:i])
-					left = 0
-					if i+1 < len(key) && key[i+1] != '[' {
-						break
-					}
-				}
-			}
+		if utils.IsPlainQueryKey(key) {
+			result[key] = value
+			continue
 		}
-		if len(keys) == 0 {
-			keys = append(keys, key)
-		}
-		// first key
-		first := ""
-		for i, chr := range keys[0] {
-			if chr == ' ' || chr == '.' || chr == '[' {
-				first += "_"
-			} else {
-				first += string(chr)
-			}
-			if chr == '[' {
-				first += keys[0][i+1:]
-				break
-			}
-		}
-		keys[0] = first
-
 		// build nested map
-		if err = build(result, keys, value); err != nil {
+		if err = build(result, parseSlowKey(key), value); err != nil {
 			return nil, err
 		}
 	}
 	return result, nil
+}
+
+// parseSlowKey splits `key` into the nested keys that build uses, rewriting the first key the
+// same way for the keys that utils.IsPlainQueryKey rejects; keep it in sync with that check.
+func parseSlowKey(key string) []string {
+	// split into multiple keys
+	var keys []string
+	left := 0
+	for i, k := range key {
+		if k == '[' && left == 0 {
+			left = i
+		} else if k == ']' {
+			if left > 0 {
+				if len(keys) == 0 {
+					keys = append(keys, key[:left])
+				}
+				keys = append(keys, key[left+1:i])
+				left = 0
+				if i+1 < len(key) && key[i+1] != '[' {
+					break
+				}
+			}
+		}
+	}
+	if len(keys) == 0 {
+		keys = append(keys, key)
+	}
+	// first key
+	var first strings.Builder
+	first.Grow(len(keys[0]))
+	for i, chr := range keys[0] {
+		if chr == ' ' || chr == '.' || chr == '[' {
+			first.WriteByte('_')
+		} else {
+			first.WriteRune(chr)
+		}
+		if chr == '[' {
+			first.WriteString(keys[0][i+1:])
+			break
+		}
+	}
+	keys[0] = first.String()
+	return keys
 }
 
 // build nested map.
