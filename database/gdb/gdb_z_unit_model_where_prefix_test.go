@@ -196,10 +196,10 @@ func Test_Model_WherePrefix_AliasShadowsTableName(t *testing.T) {
 			Title string
 		}
 		sql, args := db.Model("a x").
-			LeftJoin("b", "a", "b.id=a.id").
+			LeftJoin("b", "a", "x.id=a.id").
 			WherePrefix("a", query{Id: 1, Title: "t"}).
 			getFormattedSqlAndArgs(ctx, SelectTypeDefault, false)
-		t.Assert(sql, `SELECT * FROM "a" x LEFT JOIN "b" AS "a" ON (b.id=a.id) WHERE a."id"=? AND a."title"=?`)
+		t.Assert(sql, `SELECT * FROM "a" x LEFT JOIN "b" AS "a" ON (x.id=a.id) WHERE a."id"=? AND a."title"=?`)
 		t.Assert(args, []any{1, "t"})
 		t.Assert(db.lookups[0], "#b")
 	})
