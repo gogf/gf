@@ -93,14 +93,20 @@ func GetImportPath(dirPath string) string {
 	// If `filePath` does not exist, create it firstly to find the import path.
 	var realPath = gfile.RealPath(dirPath)
 	if realPath == "" {
-		_ = gfile.Mkdir(dirPath)
+		if err := gfile.Mkdir(dirPath); err != nil {
+			return ""
+		}
 		realPath = gfile.RealPath(dirPath)
+		if realPath == "" {
+			return ""
+		}
 	}
 
 	var (
-		newDir     = gfile.Dir(realPath)
+		// The requested directory can itself be a nested module root.
+		newDir     = realPath
 		oldDir     string
-		suffix     = gfile.Basename(dirPath)
+		suffix     string
 		goModName  = "go.mod"
 		goModPath  string
 		importPath string
