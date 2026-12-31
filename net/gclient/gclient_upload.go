@@ -42,6 +42,8 @@ func NewUploadFile(path string) *UploadFile {
 }
 
 // NewUploadFileFromReader creates and returns an UploadFile backed by an io.Reader.
+// The client consumes the reader once while building the multipart body in memory.
+// Retries replay that buffered body, so the reader does not need to support seeking.
 func NewUploadFileFromReader(filename string, reader io.Reader) *UploadFile {
 	return &UploadFile{
 		Filename: filename,

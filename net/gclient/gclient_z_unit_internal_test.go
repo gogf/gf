@@ -8,7 +8,9 @@ package gclient
 
 import (
 	"errors"
+	"io"
 	"mime/multipart"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -57,6 +59,63 @@ func Test_PrepareRequest_SchemeCompleted(t *testing.T) {
 		t.Assert(req.URL.Scheme, "http")
 		t.Assert(req.URL.Host, "myhttpservice.com")
 		t.Assert(req.URL.Path, "/api")
+	})
+}
+
+// uploadReader provides one short payload and rejects attempts to reuse it.
+type uploadReader struct {
+	reads int
+}
+
+// Read returns the payload and its EOF together.
+func (r *uploadReader) Read(p []byte) (int, error) {
+	r.reads++
+	if r.reads > 1 {
+		return 0, errors.New("upload reader reused")
+	}
+	return copy(p, "payload"), io.EOF
+}
+
+// uploadRoundTrip inspects each attempted request without opening a network connection.
+type uploadRoundTrip func(*http.Request) (*http.Response, error)
+
+// RoundTrip implements http.RoundTripper.
+func (f uploadRoundTrip) RoundTrip(r *http.Request) (*http.Response, error) {
+	return f(r)
+}
+
+// Test_UploadReaderRetry verifies that the retry sends the original bytes from a single read.
+func Test_UploadReaderRetry(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		var (
+			reader   uploadReader
+			attempts int
+			client   = New().SetRetry(1, 0)
+		)
+		client.SetTransport(uploadRoundTrip(func(r *http.Request) (*http.Response, error) {
+			defer func() { t.AssertNil(r.Body.Close()) }()
+			body, err := r.MultipartReader()
+			t.AssertNil(err)
+			part, err := body.NextPart()
+			t.AssertNil(err)
+			t.Assert(part.FileName(), "test.txt")
+			data, err := io.ReadAll(part)
+			t.AssertNil(err)
+			t.AssertNil(part.Close())
+			t.Assert(string(data), "payload")
+			attempts++
+			if attempts == 1 {
+				return nil, errors.New("retry once")
+			}
+			return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+		}))
+		resp, err := client.Post(gctx.New(), "http://example.test/", map[string]any{
+			"file": NewUploadFileFromReader("test.txt", &reader),
+		})
+		t.AssertNil(err)
+		t.AssertNil(resp.Close())
+		t.Assert(attempts, 2)
+		t.Assert(reader.reads, 1)
 	})
 }
 
