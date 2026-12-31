@@ -9,13 +9,17 @@ package ghttp
 import (
 	"context"
 	"io/fs"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"runtime"
 	"testing"
 	"time"
 
 	"github.com/gogf/gf/v2/os/gfile"
+	"github.com/gogf/gf/v2/os/gsession"
 	"github.com/gogf/gf/v2/test/gtest"
+	"github.com/gogf/gf/v2/util/guid"
 )
 
 type testStaticFileInfo struct {
@@ -29,6 +33,27 @@ func (f testStaticFileInfo) Mode() fs.FileMode  { return 0 }
 func (f testStaticFileInfo) ModTime() time.Time { return time.Time{} }
 func (f testStaticFileInfo) IsDir() bool        { return f.isDir }
 func (f testStaticFileInfo) Sys() any           { return nil }
+
+// Test_AddStaticPath_CaseDistinctPrefixes checks that sorting keeps each prefix with its directory.
+func Test_AddStaticPath_CaseDistinctPrefixes(t *testing.T) {
+	for _, prefixes := range [][]string{{"/Docs", "/docs"}, {"/docs", "/Docs"}} {
+		gtest.C(t, func(t *gtest.T) {
+			s := GetServer(guid.S())
+			s.sessionManager = gsession.New(time.Hour, gsession.NewStorageMemory())
+			for _, prefix := range prefixes {
+				dir := t.TempDir()
+				t.AssertNil(gfile.PutContents(gfile.Join(dir, "index.html"), prefix))
+				s.AddStaticPath(prefix, dir)
+			}
+			for _, prefix := range prefixes {
+				recorder := httptest.NewRecorder()
+				s.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, prefix+"/", nil))
+				t.Assert(recorder.Code, http.StatusOK)
+				t.Assert(recorder.Body.String(), prefix)
+			}
+		})
+	}
+}
 
 func Test_CompareStaticFiles(t *testing.T) {
 	gtest.C(t, func(t *gtest.T) {
