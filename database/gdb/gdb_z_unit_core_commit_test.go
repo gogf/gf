@@ -66,6 +66,21 @@ func newCommitTestDB() (*dialectFakeDB, *bytes.Buffer) {
 	return db, &buf
 }
 
+// Test_Core_FormatUpsert_Counter checks the SQL for both forms of a decrement.
+func Test_Core_FormatUpsert_Counter(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		db := newDialectFakeDB("stock")
+		counter := Counter{Field: "stock", Value: -3}
+		for _, value := range []any{counter, &counter} {
+			clause, err := db.FormatUpsert([]string{"stock"}, nil, DoInsertOption{
+				OnDuplicateMap: Map{"stock": value},
+			})
+			t.AssertNil(err)
+			t.Assert(clause, `ON DUPLICATE KEY UPDATE "stock"="stock"-3`)
+		}
+	})
+}
+
 func Test_Core_DoCommit_FormatSqlGate(t *testing.T) {
 	var (
 		ctx     = context.Background()
