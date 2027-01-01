@@ -40,7 +40,7 @@ func Test_Middleware_CORS1(t *testing.T) {
 		resp, err := client.Get(ctx, "/api.v2/user/list")
 		t.AssertNil(err)
 		t.Assert(len(resp.Header["Access-Control-Allow-Headers"]), 0)
-		t.Assert(resp.StatusCode, 404)
+		t.Assert(resp.StatusCode, 405)
 		resp.Close()
 
 		// POST request matches the route and CORS middleware.
@@ -61,8 +61,8 @@ func Test_Middleware_CORS1(t *testing.T) {
 		resp, err := client.Options(ctx, "/api.v2/user/list")
 		t.AssertNil(err)
 		t.Assert(len(resp.Header["Access-Control-Allow-Headers"]), 0)
-		t.Assert(resp.ReadAllString(), "Not Found")
-		t.Assert(resp.StatusCode, 404)
+		t.Assert(resp.ReadAllString(), "Method Not Allowed")
+		t.Assert(resp.StatusCode, 405)
 		resp.Close()
 	})
 	// OPTIONS POST
@@ -137,7 +137,7 @@ func Test_Middleware_CORS2(t *testing.T) {
 		resp, err := client.Options(ctx, "/api.v2/user/list/1")
 		t.AssertNil(err)
 		t.Assert(len(resp.Header["Access-Control-Allow-Headers"]), 0)
-		t.Assert(resp.StatusCode, 404)
+		t.Assert(resp.StatusCode, 405)
 		resp.Close()
 	})
 }

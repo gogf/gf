@@ -53,6 +53,7 @@ type Request struct {
 	handlerResponse any                  // Handler response object for Request/Response handler.
 	hasHookHandler  bool                 // A bool marking whether there's hook handler in the handlers for performance purpose.
 	hasServeHandler bool                 // A bool marking whether there's serving handler in the handlers for performance purpose.
+	allowedMethods  []string             // HTTP methods that the request path is registered with, which is nil if there's serving handler for this request.
 	parsedQuery     bool                 // A bool marking whether the GET parameters parsed.
 	parsedBody      bool                 // A bool marking whether the request body parsed.
 	parsedForm      bool                 // A bool marking whether request Form parsed for HTTP method PUT, POST, PATCH.
@@ -288,6 +289,17 @@ func (r *Request) GetError() error {
 // SetError sets custom error for current request.
 func (r *Request) SetError(err error) {
 	r.error = err
+}
+
+// writeUnservedStatus writes the status for the request that no serving handler matches:
+// 405 along with the `Allow` header if its path is registered with other methods, or else 404.
+func (r *Request) writeUnservedStatus() {
+	if len(r.allowedMethods) == 0 {
+		r.Response.WriteHeader(http.StatusNotFound)
+		return
+	}
+	r.Response.Header().Set(headerAllow, strings.Join(r.allowedMethods, ", "))
+	r.Response.WriteHeader(http.StatusMethodNotAllowed)
 }
 
 // ReloadParam is used for modifying request parameter.

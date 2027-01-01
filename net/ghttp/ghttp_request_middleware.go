@@ -119,7 +119,7 @@ func (m *middleware) Next() {
 			if m.request.Middleware.served {
 				m.request.Response.WriteHeader(http.StatusOK)
 			} else {
-				m.request.Response.WriteHeader(http.StatusNotFound)
+				m.request.writeUnservedStatus()
 			}
 		}
 	}
