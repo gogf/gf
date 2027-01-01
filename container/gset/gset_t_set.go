@@ -576,7 +576,7 @@ func (set *TSet[T]) DeepCopy() any {
 	}
 	set.mu.RLock()
 	defer set.mu.RUnlock()
-	data := make([]T, 0)
+	data := make([]T, 0, len(set.data))
 	for k := range set.data {
 		data = append(data, k)
 	}
