@@ -50,13 +50,20 @@ var (
 )
 
 // Register registers builtin rule into manager.
+// It is only called during package initialization; package gvalid takes a snapshot
+// of the registered rules when it initializes.
 func Register(rule Rule) {
 	ruleMap[rule.Name()] = rule
 }
 
-// GetRule retrieves and returns rule by `name`.
-func GetRule(name string) Rule {
-	return ruleMap[name]
+// AllRules returns all registered builtin rules.
+// It is called during the initialization of package gvalid.
+func AllRules() []Rule {
+	rules := make([]Rule, 0, len(ruleMap))
+	for _, rule := range ruleMap {
+		rules = append(rules, rule)
+	}
+	return rules
 }
 
 // valueLength returns the length of `value` for the length related rules, that is

@@ -310,3 +310,58 @@ func Test_Issue2499(t *testing.T) {
 		t.Assert(err.String(), `The uid field is required`)
 	})
 }
+
+func Test_CustomRule_OverrideBuiltin(t *testing.T) {
+	const rule = "numeric"
+	gtest.C(t, func(t *gtest.T) {
+		// A validator-level custom rule also takes precedence over the builtin one.
+		err := g.Validator().
+			RuleFunc(rule, func(ctx context.Context, in gvalid.RuleFuncInput) error {
+				return errors.New("validator custom")
+			}).
+			Data("123").Rules(rule).Run(ctx)
+		t.Assert(err.String(), "validator custom")
+		// Without the validator-level rule the builtin rule still works.
+		t.AssertNil(g.Validator().Data("123").Rules(rule).Run(ctx))
+	})
+
+	gvalid.RegisterRule(rule, func(ctx context.Context, in gvalid.RuleFuncInput) error {
+		return errors.New(in.Message)
+	})
+	defer gvalid.DeleteRule(rule)
+
+	gtest.C(t, func(t *gtest.T) {
+		// The custom rule takes precedence over the builtin one but keeps its default message.
+		err := g.Validator().Data("123").Rules(rule).Run(ctx)
+		t.Assert(err.String(), "The value `123` must be numeric")
+		_, ok := gvalid.GetRegisteredRuleMap()[rule]
+		t.Assert(ok, true)
+
+		// Deleting the custom rule restores the builtin rule.
+		gvalid.DeleteRule(rule)
+		t.AssertNil(g.Validator().Data("123").Rules(rule).Run(ctx))
+		err = g.Validator().Data("abc").Rules(rule).Run(ctx)
+		t.Assert(err.String(), "The value `abc` must be numeric")
+		_, ok = gvalid.GetRegisteredRuleMap()[rule]
+		t.Assert(ok, false)
+	})
+}
+
+func Test_CustomRule_OverrideBuiltin_LocalAndGlobal(t *testing.T) {
+	const rule = "numeric"
+	gvalid.RegisterRule(rule, func(ctx context.Context, in gvalid.RuleFuncInput) error {
+		return errors.New("global custom")
+	})
+	defer gvalid.DeleteRule(rule)
+
+	gtest.C(t, func(t *gtest.T) {
+		// With both the validator-level and the global custom rules registered for the rule,
+		// the validator-level one takes precedence.
+		var local = g.Validator().RuleFunc(rule, func(ctx context.Context, in gvalid.RuleFuncInput) error {
+			return errors.New("local custom")
+		})
+		t.Assert(local.Data("123").Rules(rule).Run(ctx).Error(), "local custom")
+		// Without the validator-level rule the global one takes over.
+		t.Assert(g.Validator().Data("123").Rules(rule).Run(ctx).Error(), "global custom")
+	})
+}
