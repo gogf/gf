@@ -4,10 +4,13 @@
 // If a copy of the MIT was not distributed with this file,
 // You can obtain one at https://github.com/gogf/gf.
 
+// Request parameter retrieval and struct binding.
+
 package ghttp
 
 import (
 	"reflect"
+	"strings"
 
 	"github.com/gogf/gf/v2/container/gvar"
 	"github.com/gogf/gf/v2/net/goai"
@@ -232,26 +235,64 @@ func (r *Request) doGetRequestStruct(pointer any, mapping ...map[string]string) 
 	return data, gconv.Struct(data, pointer, mapping...)
 }
 
+// mergeUploadFiles normalizes uploaded files to request field types before validation.
+func (r *Request) mergeUploadFiles(data map[string]any, pointer any) error {
+	if r.MultipartForm == nil || len(r.MultipartForm.File) == 0 {
+		return nil
+	}
+	fields, err := r.uploadStructFields(pointer)
+	if err != nil {
+		return err
+	}
+	for _, field := range fields {
+		fieldType := field.Field.Type
+		if fieldType.Kind() != reflect.Slice || fieldType.Elem() != reflect.TypeOf((*UploadFile)(nil)) {
+			continue
+		}
+		// Match exact tag and field names before the field-name fallback used by binding.
+		key := strings.TrimSpace(field.TagPriorityName())
+		value, ok := data[key]
+		if !ok {
+			key = field.Name()
+			value, ok = data[key]
+		}
+		if !ok {
+			key, value = gutil.MapPossibleItemByKey(data, field.Name())
+		}
+		var files UploadFiles
+		switch value := value.(type) {
+		case *UploadFile:
+			files = UploadFiles{value}
+		case UploadFiles:
+			files = value
+		default:
+			continue
+		}
+		data[key] = reflect.ValueOf(files).Convert(fieldType).Interface()
+	}
+	return nil
+}
+
+// uploadStructFields reuses the registered fields only for the serving handler's request type.
+func (r *Request) uploadStructFields(pointer any) ([]gstructs.Field, error) {
+	if r.isServeHandlerReqStruct(pointer) {
+		return r.reqStructFields(), nil
+	}
+	return gstructs.Fields(gstructs.FieldsInput{
+		Pointer:         pointer,
+		RecursiveOption: gstructs.RecursiveOptionEmbedded,
+	})
+}
+
 // removeNonFileValues removes the request parameters that cannot be converted to the struct
 // fields of file type, for example an empty string posted with the same name of a file field.
 // Such values are not uploading files, so the fields are kept empty for the following
 // validation, instead of failing the struct converting with a panic, see issue #4193.
 func (r *Request) removeNonFileValues(data map[string]any, pointer any) {
-	var fields []gstructs.Field
-	if r.isServeHandlerReqStruct(pointer) {
-		// The registered fields are precomputed at handler registering, which avoids
-		// the reflection of the struct fields for most requests.
-		fields = r.reqStructFields()
-	} else {
-		var err error
-		fields, err = gstructs.Fields(gstructs.FieldsInput{
-			Pointer:         pointer,
-			RecursiveOption: gstructs.RecursiveOptionEmbedded,
-		})
-		if err != nil {
-			// The `pointer` is not a struct, which has no file field to handle.
-			return
-		}
+	fields, err := r.uploadStructFields(pointer)
+	if err != nil {
+		// Non-struct targets have no file fields to filter.
+		return
 	}
 	for _, field := range fields {
 		if !isFileType(field.Field.Type) {
