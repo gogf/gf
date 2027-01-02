@@ -4,6 +4,8 @@
 // If a copy of the MIT was not distributed with this file,
 // You can obtain one at https://github.com/gogf/gf.
 
+// Manages ORM configuration and database group selection.
+
 package gdb
 
 import (
@@ -11,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/gogf/gf/v2/container/gtype"
 	"github.com/gogf/gf/v2/errors/gcode"
 	"github.com/gogf/gf/v2/errors/gerror"
 	"github.com/gogf/gf/v2/os/gcache"
@@ -160,13 +163,13 @@ const (
 // configs specifies internal used configuration object.
 var configs struct {
 	sync.RWMutex
-	config Config // All configurations.
-	group  string // Default configuration group.
+	config Config       // All configurations.
+	group  gtype.String // Read atomically on every implicit database lookup.
 }
 
 func init() {
 	configs.config = make(Config)
-	configs.group = DefaultGroupName
+	configs.group.Set(DefaultGroupName)
 }
 
 // SetConfig sets the global configuration for package.
@@ -294,14 +297,12 @@ func SetDefaultGroup(name string) {
 	defer instances.Clear()
 	configs.Lock()
 	defer configs.Unlock()
-	configs.group = name
+	configs.group.Set(name)
 }
 
 // GetDefaultGroup returns the group name of default configuration.
 func GetDefaultGroup() string {
-	configs.RLock()
-	defer configs.RUnlock()
-	return configs.group
+	return configs.group.Val()
 }
 
 // IsConfigured checks and returns whether the database configured.
