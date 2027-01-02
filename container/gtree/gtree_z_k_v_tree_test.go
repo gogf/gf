@@ -266,6 +266,57 @@ func Test_KVTree_IteratorFrom_Stop(t *testing.T) {
 	})
 }
 
+// Test_KVTree_IteratorFrom_IndexZero checks both directions before and after the first insert.
+func Test_KVTree_IteratorFrom_IndexZero(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		for _, tree := range newKVIteratorFromTrees() {
+			var values []int
+			collect := func(_, value int) bool {
+				values = append(values, value)
+				return true
+			}
+			tree.IteratorAscFrom(0, false, collect)
+			tree.IteratorDescFrom(0, false, collect)
+			t.AssertEQ(len(values), 0)
+
+			tree.Set(7, 70)
+			tree.IteratorAscFrom(0, false, collect)
+			t.AssertEQ(values, []int{70})
+			values = nil
+			tree.IteratorDescFrom(0, false, collect)
+			t.AssertEQ(values, []int{70})
+		}
+	})
+}
+
+func Test_KVTree_IteratorFrom_IndexOutOfRange(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		for _, tree := range newKVIteratorFromTrees() {
+			for i := 1; i <= 5; i++ {
+				tree.Set(i, i*10)
+			}
+			var values []int
+			collect := func(key, value int) bool {
+				values = append(values, value)
+				return true
+			}
+			// Without match, the key is an index of the sorted keys, and an
+			// index out of range iterates nothing.
+			for _, index := range []int{-1, 5, 6} {
+				tree.IteratorAscFrom(index, false, collect)
+				tree.IteratorDescFrom(index, false, collect)
+			}
+			t.AssertEQ(len(values), 0)
+
+			tree.IteratorAscFrom(3, false, collect)
+			t.AssertEQ(values, []int{40, 50})
+			values = nil
+			tree.IteratorDescFrom(1, false, collect)
+			t.AssertEQ(values, []int{20, 10})
+		}
+	})
+}
+
 func Test_KVTree_IteratorFrom_ConcurrentWrite(t *testing.T) {
 	gtest.C(t, func(t *gtest.T) {
 		for name, tree := range newKVIteratorFromTrees() {
