@@ -1,0 +1,104 @@
+# gf gen tpl 标签配置示例
+
+gfcli:
+  gen:
+    tpl:
+      # 数据库连接
+      link: "mysql:root:12345678@tcp(127.0.0.1:3306)/test"
+
+      # 输出路径
+      path: "./output"
+
+      # 模板路径，可使用 `gf gen tpl init -tp ./templates` 一键生成内置模板
+      # 内置模板默认命名为 {{.table.OutputName}}.gen.tpl，输出带 .gen.go 后缀的文件
+      # 内置 CRUD 模板不使用 service，遵循 controller -> dao 分层，需配置 importPrefix
+      # controller 只处理请求参数，dao 提供 CRUD 数据方法，支持主键操作与 page/size 分页筛选
+      tplPath: "./testdata"
+
+      # JSON 命名规则
+      jsonCase: "CamelLower"
+
+      # 导入路径前缀
+      importPrefix: "github.com/example/project"
+
+      # ===== 生成文件名配置 =====
+
+      # 文件名命名规则 (Camel/CamelLower/Snake/SnakeScreaming/SnakeFirstUpper/Kebab/KebabScreaming)
+      # 例如表名 table_user 生成 tableUser.go
+      fileNameCase: "CamelLower"
+
+      # 自定义文件名模板 (优先生效)，可用变量: table/tables/tagInput/tpl
+      # 同目录多个模板可借助 tpl.Name 避免生成相同输出路径，例如:
+      #   templates/controller/list.tpl       -> controller/table_user_list.go
+      #   templates/controller/detail.tpl     -> controller/table_user_detail.go
+      # 未以 .go 结尾时自动补齐 .go
+      fileNamePattern: "{{.table.OutputName}}_{{.tpl.Name}}.go"
+      # 生成 table_user.gen.go 的示例:
+      # fileNamePattern: "{{.table.OutputName}}.gen.go"
+
+      # 模板文件名本身也可作为命名模板，普通模板仍使用默认 <输出表名>.go:
+      #   templates/model/entity/{{.table.OutputName}}.gen.tpl -> table_user.gen.go
+      # 文件名优先级: fileNamePattern > 模板文件名表达式 > fileNameCase/默认表名
+
+      # ===== 标签配置选项 =====
+
+      # 方式1: 全局为所有字段添加 omitempty
+      jsonOmitempty: false
+
+      # 方式2: 自动为可空字段添加 omitempty (推荐)
+      jsonOmitemptyAuto: true
+
+      # 是否添加 orm 标签 (默认: true)
+      withOrmTag: true
+
+      # 是否添加 description 标签
+      descriptionTag: true
+
+      # 是否禁用 JSON 标签
+      noJsonTag: false
+
+      # ===== 类型映射 =====
+
+      typeMapping:
+        decimal:
+          type: decimal.Decimal
+          import: github.com/shopspring/decimal
+        numeric:
+          type: string
+
+      # ===== 字段级配置 (最灵活) =====
+
+      fieldMapping:
+        # 表名.字段名 格式
+        user.password:
+          type: string
+          tags:
+            json: "-"  # 不序列化密码字段
+
+        user.email:
+          type: string
+          tags:
+            json: "email,omitempty"
+            validate: "required,email"
+            binding: "required"
+
+        user.age:
+          type: int
+          tags:
+            json: "age"
+            validate: "gte=0,lte=150"
+
+        user.status:
+          type: int
+          tags:
+            json: "status,omitempty"
+            validate: "oneof=0 1 2"
+            example: "1"
+
+        # 自定义类型示例
+        order.total_amount:
+          type: decimal.Decimal
+          import: github.com/shopspring/decimal
+          tags:
+            json: "totalAmount,omitempty"
+            validate: "gt=0"
