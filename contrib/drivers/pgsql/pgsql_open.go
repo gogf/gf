@@ -74,6 +74,10 @@ func configNodeToSource(config *gdb.ConfigNode) (string, error) {
 		// Extra is appended verbatim: it is documented as additional DSN options, so
 		// callers may already provide lib/pq quoting here, e.g. options='-c a=b'.
 		for k, v := range extraMap {
+			// A schema selected by DB.Schema or gen dao takes precedence over the link.
+			if config.Namespace != "" && gstr.Equal(k, "search_path") {
+				continue
+			}
 			source += fmt.Sprintf(` %s=%s`, k, v)
 		}
 	}
