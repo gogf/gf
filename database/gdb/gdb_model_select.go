@@ -10,6 +10,7 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"strings"
 
 	"github.com/gogf/gf/v2/container/gset"
 	"github.com/gogf/gf/v2/encoding/gjson"
@@ -847,10 +848,10 @@ func (m *Model) getAutoPrefix() string {
 	return autoPrefix
 }
 
+// getFieldsAsStr returns the fields of the model joined with char ','.
+// Empty fields before the first non-empty one add no ','.
 func (m *Model) getFieldsAsStr() string {
-	var (
-		fieldsStr string
-	)
+	var builder strings.Builder
 	for _, v := range m.fields {
 		field := gconv.String(v)
 		switch {
@@ -863,12 +864,12 @@ func (m *Model) getFieldsAsStr() string {
 				field = m.QuoteWord(field)
 			}
 		}
-		if fieldsStr != "" {
-			fieldsStr += ","
+		if builder.Len() > 0 {
+			builder.WriteByte(',')
 		}
-		fieldsStr += field
+		builder.WriteString(field)
 	}
-	return fieldsStr
+	return builder.String()
 }
 
 // getFieldsFiltered checks the fields and fieldsEx attributes, filters and returns the fields that will
@@ -912,17 +913,17 @@ func (m *Model) getFieldsFiltered() string {
 			fieldsArray[v.Index] = k
 		}
 	}
-	newFields := ""
+	var builder strings.Builder
 	for _, k := range fieldsArray {
 		if fieldsExSet.Contains(k) {
 			continue
 		}
-		if len(newFields) > 0 {
-			newFields += ","
+		if builder.Len() > 0 {
+			builder.WriteByte(',')
 		}
-		newFields += m.QuoteWord(k)
+		builder.WriteString(m.QuoteWord(k))
 	}
-	return newFields
+	return builder.String()
 }
 
 // getJoinedTableFields returns the prefixed fields of all tables in join statement in sequence.
