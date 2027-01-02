@@ -64,6 +64,7 @@ const (
 
 	// Header names referenced by the default CORS allowed headers.
 	headerAccept     = "Accept"
+	headerAllow      = "Allow"
 	headerCookie     = "Cookie"
 	headerUserAgent  = "User-Agent"
 	headerXAuthToken = "X-Auth-Token"

@@ -87,6 +87,7 @@ func Server(name ...any) *ghttp.Server {
 					panic(err)
 				}
 			}
+			warnIgnoredServerName(ctx, server, serverConfigMap)
 		}
 		// The server name is necessary. It sets a default server name is it is not configured.
 		if server.GetName() == "" || server.GetName() == ghttp.DefaultServerName {
@@ -97,4 +98,23 @@ func Server(name ...any) *ghttp.Server {
 		_ = getViewInstance()
 		return server
 	}).(*ghttp.Server)
+}
+
+// warnIgnoredServerName reports the common service name typo after the server
+// logger is configured. A map named serverName can be a valid instance section.
+func warnIgnoredServerName(ctx context.Context, server *ghttp.Server, config map[string]any) {
+	name, ok := config["serverName"].(string)
+	if !ok || name == "" || gutil.MapContainsPossibleKey(config, "name") {
+		return
+	}
+	logger := server.Logger()
+	if logger == nil {
+		return
+	}
+	// Honor disabled console output without changing the configured logger.
+	if _, stdout := gutil.MapPossibleItemByKey(config, "logStdout"); stdout != nil && !gconv.Bool(stdout) {
+		logger = logger.Clone()
+		logger.SetStdoutPrint(false)
+	}
+	logger.Warning(ctx, `HTTP server ignores "serverName". Use "name" to set the service name.`)
 }

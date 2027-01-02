@@ -175,8 +175,8 @@ func Test_OpenApi_Multiple_Methods_Swagger(t *testing.T) {
 		t.Assert(c.PostContent(ctx, "/test/error"), `{"code":50,"message":"error","data":{"Id":1,"Age":0,"Name":""}}`)
 
 		// Not works on other methods.
-		t.Assert(c.PutContent(ctx, "/test?age=18&name=john"), `{"code":65,"message":"Not Found","data":null}`)
-		t.Assert(c.PutContent(ctx, "/test/error"), `{"code":65,"message":"Not Found","data":null}`)
+		t.Assert(c.PutContent(ctx, "/test?age=18&name=john"), `{"code":59,"message":"Not Supported","data":null}`)
+		t.Assert(c.PutContent(ctx, "/test/error"), `{"code":59,"message":"Not Supported","data":null}`)
 
 		t.Assert(gstr.Contains(c.GetContent(ctx, "/swagger/"), `API Reference`), true)
 		t.Assert(gstr.Contains(c.GetContent(ctx, "/api.json"), `/test/error`), true)
