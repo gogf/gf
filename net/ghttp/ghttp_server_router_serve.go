@@ -132,7 +132,9 @@ func (s *Server) getHandlersWithCache(r *Request) (parsedItems []*HandlerItemPar
 	// 		GET /net%2Fhttp
 	// 		r.URL.Path    : /net/http
 	// 		r.URL.RawPath : /net%2Fhttp
-	if r.URL.RawPath != "" {
+	// Static file requests always use the canonical decoded r.URL.Path so hook
+	// matching cannot be bypassed by alternate percent-encodings (e.g. /%70rivate).
+	if !r.isFileRequest && r.URL.RawPath != "" {
 		path = r.URL.RawPath
 	}
 	// Special http method OPTIONS handling.
