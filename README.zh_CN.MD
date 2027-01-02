@@ -87,6 +87,32 @@ gf init hello
 cd hello && gf run main.go
 ```
 
+### 使用命名参数执行原生 SQL
+
+当代码中已经存在大量手写 SQL 语句时，可以直接使用`DB.NamedQuery`和`DB.NamedExec`（`TX`上也提供了对应方法）执行带`:name`占位符的原生 SQL，无需改造为 ORM 模型查询。参数支持字符串键的`map`或者使用`db`标签的结构体：
+
+```go
+ctx := context.Background()
+db := g.DB()
+
+type NewTask struct {
+    UserID string `db:"user_id"`
+    Name   string `db:"name"`
+}
+
+result, err := db.NamedExec(ctx, "INSERT INTO tasks (user_id, name) VALUES (:user_id, :name)", NewTask{UserID: "u1", Name: "build"})
+if err != nil {
+    panic(err)
+}
+fmt.Println(result)
+
+rows, err := db.NamedQuery(ctx, "SELECT * FROM tasks WHERE user_id = :user_id AND name = :name", map[string]any{"user_id": "u1", "name": "build"})
+if err != nil {
+    panic(err)
+}
+fmt.Println(rows)
+```
+
 ## 功能地图
 
 `GoFrame`由一组相互独立的模块组成，既可作为完整的应用框架使用，也可只引入需要的包。

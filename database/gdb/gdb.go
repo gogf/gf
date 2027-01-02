@@ -85,6 +85,16 @@ type DB interface {
 	// It returns sql.Result for accessing LastInsertId or RowsAffected.
 	Exec(ctx context.Context, sql string, args ...any) (sql.Result, error)
 
+	// NamedQuery executes a SQL query with named parameters (`:name` placeholders)
+	// bound from a map with string keys or a struct (with `db` tags, `orm` tags, field names).
+	// Each placeholder is bound to a positional placeholder before driver execution.
+	// Missing values referenced by the SQL are returned as errors.
+	NamedQuery(ctx context.Context, sql string, params any) (Result, error)
+
+	// NamedExec executes a SQL statement that doesn't return rows (INSERT, UPDATE, DELETE)
+	// with named parameters bound from a map with string keys or a struct.
+	NamedExec(ctx context.Context, sql string, params any) (sql.Result, error)
+
 	// Prepare creates a prepared statement for later queries or executions.
 	// The execOnMaster parameter determines whether the statement executes on master node.
 	Prepare(ctx context.Context, sql string, execOnMaster ...bool) (*Stmt, error)
@@ -440,6 +450,14 @@ type TX interface {
 	// Exec executes a query that doesn't return rows.
 	// For example: INSERT, UPDATE, DELETE.
 	Exec(sql string, args ...any) (sql.Result, error)
+
+	// NamedQuery executes a query returning rows with named parameters bound from
+	// a map or struct. It is the transaction counterpart of DB.NamedQuery.
+	NamedQuery(sql string, params any) (Result, error)
+
+	// NamedExec executes a non-row-returning SQL statement with named parameters
+	// bound from a map or struct. It is the transaction counterpart of DB.NamedExec.
+	NamedExec(sql string, params any) (sql.Result, error)
 
 	// Prepare creates a prepared statement for later queries or executions.
 	// Multiple queries or executions may be run concurrently from the statement.
