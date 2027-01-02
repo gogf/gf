@@ -121,58 +121,58 @@ func CompareVersionGo(a, b string) int {
 		rawA = a
 		rawB = b
 	)
-	if Count(a, "-") > 1 {
-		if i := PosR(a, "-"); i > 0 {
-			a = a[:i]
-		}
-	}
-	if Count(b, "-") > 1 {
-		if i := PosR(b, "-"); i > 0 {
-			b = b[:i]
-		}
-	}
 	if i := Pos(a, "+"); i > 0 {
 		a = a[:i]
 	}
 	if i := Pos(b, "+"); i > 0 {
 		b = b[:i]
 	}
-	a = Replace(a, "-", ".")
-	b = Replace(b, "-", ".")
-	var (
-		array1 = strings.Split(a, ".")
-		array2 = strings.Split(b, ".")
-		diff   = len(array1) - len(array2)
-	)
-
-	for i := diff; i < 0; i++ {
-		array1 = append(array1, "0")
+	if isPseudoVersion(a) {
+		a = a[:PosR(a, "-")]
 	}
-	for i := 0; i < diff; i++ {
-		array2 = append(array2, "0")
+	if isPseudoVersion(b) {
+		b = b[:PosR(b, "-")]
 	}
-
-	// check Major.Minor.Patch first
-	v1, v2 := 0, 0
-	for i := 0; i < len(array1); i++ {
-		v1, v2 = gconv.Int(array1[i]), gconv.Int(array2[i])
-		// Specially in Golang:
-		// "v1.12.2-0.20200413154443-b17e3a6804fa" < "v1.12.2"
-		// "v1.12.3-0.20200413154443-b17e3a6804fa" > "v1.12.2"
-		if i == 4 && v1 != v2 && (v1 == 0 || v2 == 0) {
-			if v1 > v2 {
-				return -1
-			} else {
-				return 1
-			}
-		}
-
-		if v1 > v2 {
-			return 1
-		}
-		if v1 < v2 {
+	coreA, preA, hasA := strings.Cut(a, "-")
+	coreB, preB, hasB := strings.Cut(b, "-")
+	if cmp := CompareVersion(coreA, coreB); cmp != 0 {
+		return cmp
+	}
+	if hasA != hasB {
+		if hasA {
 			return -1
 		}
+		return 1
+	}
+	// Compare dot-separated prerelease identifiers only after the core.
+	for preA != preB {
+		if preA == "" {
+			return -1
+		}
+		if preB == "" {
+			return 1
+		}
+		var left, right string
+		left, preA, _ = strings.Cut(preA, ".")
+		right, preB, _ = strings.Cut(preB, ".")
+		if left == right {
+			continue
+		}
+		numA := strings.Trim(left, "0123456789") == ""
+		numB := strings.Trim(right, "0123456789") == ""
+		if numA != numB {
+			if numA {
+				return -1
+			}
+			return 1
+		}
+		if numA && len(left) != len(right) {
+			if len(left) < len(right) {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(left, right)
 	}
 
 	// Specially in Golang:
@@ -186,4 +186,35 @@ func CompareVersionGo(a, b string) int {
 	}
 
 	return 0
+}
+
+// isPseudoVersion reports whether the version, without its leading "v", has
+// the form of a Go module pseudo-version so that its trailing commit hash can
+// be dropped before comparing pre-release identifiers. It accepts the forms
+// vX.0.0-yyyymmddhhmmss-abcdefabcdef, vX.Y.Z-pre.0.yyyymmddhhmmss-abcdefabcdef
+// and vX.Y.(Z+1)-0.yyyymmddhhmmss-abcdefabcdef.
+func isPseudoVersion(version string) bool {
+	i := PosR(version, "-")
+	if i <= 0 || len(version)-i-1 != 12 {
+		return false
+	}
+	if strings.Trim(version[i+1:], "0123456789abcdef") != "" {
+		return false
+	}
+	rest := version[:i]
+	if len(rest) < 15 || strings.Trim(rest[len(rest)-14:], "0123456789") != "" {
+		return false
+	}
+	switch rest[len(rest)-15] {
+	case '-':
+		parts := strings.Split(rest[:len(rest)-15], ".")
+		if len(parts) != 3 || parts[0] == "" || parts[1] != "0" || parts[2] != "0" {
+			return false
+		}
+		return strings.Trim(parts[0], "0123456789") == ""
+	case '.':
+		return len(rest) >= 17 && rest[len(rest)-16] == '0' &&
+			(rest[len(rest)-17] == '.' || rest[len(rest)-17] == '-')
+	}
+	return false
 }
