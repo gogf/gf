@@ -178,10 +178,8 @@ func (j *Json) setArrayPath(node []any, segment string, rest []string, args *set
 		if args.removing {
 			return node, nil
 		}
-		if len(rest) == 0 {
-			return map[string]any{segment: args.value}, nil
-		}
-		return j.setPath(map[string]any{}, rest, args)
+		// Replace the slice with a map rooted at the current key.
+		return j.setMapPath(nil, segment, rest, args)
 	}
 	n, err := parseArrayIndex(segment, args.pattern)
 	if err != nil {

@@ -372,3 +372,121 @@ func Test_Set_WithEmptyStruct(t *testing.T) {
 		t.Assert(j.MustToJsonString(), `{"aa":"123"}`)
 	})
 }
+
+// Test_Set_GrowNestedSlice checks that changes reach the parent of a resized slice.
+func Test_Set_GrowNestedSlice(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		j := gjson.New(nil)
+		t.AssertNil(j.Set("a.1.0", 1))
+		t.AssertNil(j.Set("a.2.0", 2))
+		t.Assert(j.Get("a.2.0"), 2)
+		t.Assert(j.MustToJsonString(), `{"a":[null,[1],[2]]}`)
+	})
+	gtest.C(t, func(t *gtest.T) {
+		j := gjson.New(`{"a":[[1]]}`)
+		t.AssertNil(j.Set("a.0.2", 3))
+		t.AssertNil(j.Set("a.1.0.k", "v"))
+		t.Assert(j.MustToJsonString(), `{"a":[[1,null,3],[{"k":"v"}]]}`)
+	})
+	gtest.C(t, func(t *gtest.T) {
+		j := gjson.New(`{"a":[[1]],"b":2}`)
+		t.AssertNil(j.Set("a.0.b", 3))
+		t.Assert(j.MustToJsonString(), `{"a":[{"b":3}],"b":2}`)
+	})
+}
+
+// Test_Set_KeyOnSlice checks that a replacement map keeps the entire path.
+func Test_Set_KeyOnSlice(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		j := gjson.New(`[1,2,3]`)
+		t.AssertNil(j.Set("a.b", 1))
+		t.Assert(j.MustToJsonString(), `{"a":{"b":1}}`)
+	})
+	gtest.C(t, func(t *gtest.T) {
+		j := gjson.New(`[[1],{"keep":2}]`)
+		t.AssertNil(j.Set("0.a.b", 3))
+		// A numeric key on an existing map must not turn it into a slice.
+		t.AssertNil(j.Set("1.0", 4))
+		t.Assert(j.MustToJsonString(), `[{"a":{"b":3}},{"0":4,"keep":2}]`)
+	})
+}
+
+// Test_Remove_MissingPath checks that removal only changes the requested node.
+func Test_Remove_MissingPath(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		j := gjson.New(`[1,{"a":2}]`)
+		t.AssertNil(j.Remove("a"))
+		t.AssertNil(j.Remove("2.a"))
+		t.AssertNil(j.Remove("1.b.0"))
+		t.AssertNil(j.Remove("0.a"))
+		t.Assert(j.MustToJsonString(), `[1,{"a":2}]`)
+	})
+	gtest.C(t, func(t *gtest.T) {
+		j := gjson.New(`{"a":[1,{"b":2}]}`)
+		t.AssertNil(j.Remove("a.1.b"))
+		t.AssertNil(j.Remove("a.0"))
+		t.Assert(j.MustToJsonString(), `{"a":[{}]}`)
+	})
+	gtest.C(t, func(t *gtest.T) {
+		j := gjson.New(`{"a":[[1,2],[3]],"b":4}`)
+		t.AssertNil(j.Remove("a.0.x.y"))
+		t.Assert(j.MustToJsonString(), `{"a":[[1,2],[3]],"b":4}`)
+		t.AssertNil(j.Remove("a.0.0"))
+		t.Assert(j.MustToJsonString(), `{"a":[[2],[3]],"b":4}`)
+	})
+}
+
+// Test_Set_InvalidSliceIndex checks that failed writes leave the original nodes intact.
+func Test_Set_InvalidSliceIndex(t *testing.T) {
+	// A negative index is rejected and leaves the data unchanged.
+	gtest.C(t, func(t *gtest.T) {
+		j := gjson.New(nil)
+		t.AssertNE(j.Set("a.-1", 1), nil)
+		t.Assert(j.IsNil(), true)
+	})
+	gtest.C(t, func(t *gtest.T) {
+		j := gjson.New(`{"a":[[1]],"b":2}`)
+		t.AssertNE(j.Set("a.0.x.-1", 3), nil)
+		t.AssertNE(j.Set("a.2.0.-1", 3), nil)
+		t.Assert(j.MustToJsonString(), `{"a":[[1]],"b":2}`)
+	})
+	gtest.C(t, func(t *gtest.T) {
+		j := gjson.New(`{"a":{"b":1}}`)
+		t.AssertNE(j.Set("a.c.-1", 1), nil)
+		t.Assert(j.MustToJsonString(), `{"a":{"b":1}}`)
+	})
+	gtest.C(t, func(t *gtest.T) {
+		j := gjson.New(`[1,2,3]`)
+		t.AssertNE(j.Set("-1", 1), nil)
+		t.Assert(j.MustToJsonString(), `[1,2,3]`)
+	})
+	gtest.C(t, func(t *gtest.T) {
+		j := gjson.New(`[[1]]`)
+		t.AssertNE(j.Set("0.-1", 1), nil)
+		t.Assert(j.MustToJsonString(), `[[1]]`)
+	})
+	// An index overflowing int is rejected as well.
+	gtest.C(t, func(t *gtest.T) {
+		j := gjson.New(`{"a":[1]}`)
+		t.AssertNE(j.Set("a.11111111111111111111111", 1), nil)
+		t.Assert(j.MustToJsonString(), `{"a":[1]}`)
+	})
+}
+
+// Test_Remove_InvalidSliceIndex distinguishes invalid indexes from missing elements.
+func Test_Remove_InvalidSliceIndex(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		j := gjson.New(`[1,2,3]`)
+		t.AssertNE(j.Remove("-1"), nil)
+		t.AssertNil(j.Remove("3"))
+		t.AssertNE(j.Remove("11111111111111111111111"), nil)
+		t.Assert(j.MustToJsonString(), `[1,2,3]`)
+	})
+	gtest.C(t, func(t *gtest.T) {
+		j := gjson.New(`{"a":[1,[2]]}`)
+		t.AssertNE(j.Remove("a.-1"), nil)
+		t.AssertNE(j.Remove("a.1.-1"), nil)
+		t.AssertNil(j.Remove("a.5.0"))
+		t.Assert(j.MustToJsonString(), `{"a":[1,[2]]}`)
+	})
+}
