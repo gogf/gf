@@ -176,7 +176,8 @@ func iteratorFromGetIndexT[T comparable](key T, keys []T, match bool) (index int
 			}
 		}
 	} else {
-		if i, ok := any(key).(int); ok {
+		// The key is used as the index, which must be within the keys slice.
+		if i, ok := any(key).(int); ok && i >= 0 && i < len(keys) {
 			canIterator = true
 			index = i
 		}
