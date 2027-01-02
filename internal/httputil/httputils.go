@@ -17,6 +17,9 @@ import (
 )
 
 const (
+	// Deprecated: implicit "@file:" prefix handling is retained only for v2 backward
+	// compatibility in BuildParams and will be removed in a future major version due to
+	// arbitrary local file exfiltration risks when user-controlled parameters are forwarded.
 	fileUploadingKey = "@file:"
 )
 
@@ -24,7 +27,25 @@ const (
 // string/[]byte/map/struct/*struct.
 //
 // The optional parameter `noUrlEncode` specifies whether ignore the url encoding for the data.
+//
+// Note: skipping URL encoding for values starting with "@file:" is deprecated due to arbitrary
+// local file exfiltration risks in gclient and is kept only for v2 backward compatibility.
+// It will be removed in a future major version; prefer BuildParamsStrict or gclient.UploadFile
+// together with gclient.Client.DisableAutoFileUpload.
 func BuildParams(params any, noUrlEncode ...bool) (encodedParamStr string) {
+	return buildParams(params, true, noUrlEncode...)
+}
+
+// BuildParamsStrict builds the request string for the http client and unconditionally
+// URL-encodes string parameter values when URL encoding is enabled, without skipping
+// the deprecated "@file:" prefix.
+func BuildParamsStrict(params any, noUrlEncode ...bool) (encodedParamStr string) {
+	return buildParams(params, false, noUrlEncode...)
+}
+
+// buildParams implements request parameter serialization with optional legacy "@file:"
+// URL-encoding exemption for v2 backward compatibility.
+func buildParams(params any, allowFilePrefix bool, noUrlEncode ...bool) (encodedParamStr string) {
 	// If given string/[]byte, converts and returns it directly as string.
 	switch v := params.(type) {
 	case string, []byte:
@@ -57,8 +78,9 @@ func BuildParams(params any, noUrlEncode ...bool) (encodedParamStr string) {
 		}
 		s := gconv.String(v)
 		if urlEncode {
-			if strings.HasPrefix(s, fileUploadingKey) {
-				// No url encoding if value starts with file uploading marker.
+			if allowFilePrefix && strings.HasPrefix(s, fileUploadingKey) {
+				// Deprecated: kept only for v2 backward compatibility with "@file:" uploads;
+				// will be removed in a future major version.
 			} else {
 				s = gurl.Encode(s)
 			}

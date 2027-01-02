@@ -21,12 +21,13 @@ import (
 // The Session struct is the interface with user, but the Storage is the underlying adapter designed interface
 // for functionality implements.
 type Session struct {
-	id      string          // Session id. It retrieves the session if id is custom specified.
-	ctx     context.Context // Context for current session. Please note that, session lives along with context.
-	data    *gmap.StrAnyMap // Current Session data, which is retrieved from Storage.
-	dirty   bool            // Used to mark session is modified.
-	start   bool            // Used to mark session is started.
-	manager *Manager        // Parent session Manager.
+	id           string          // Session id. It retrieves the session if id is custom specified.
+	ctx          context.Context // Context for current session. Please note that, session lives along with context.
+	data         *gmap.StrAnyMap // Current Session data, which is retrieved from Storage.
+	dirty        bool            // Used to mark session is modified.
+	start        bool            // Used to mark session is started.
+	idFromClient bool            // Marks whether `id` came from an untrusted client and must exist in storage.
+	manager      *Manager        // Parent session Manager.
 
 	// idFunc is a callback function used for creating custom session id.
 	// This is called if session id is empty ever when session starts.
@@ -46,9 +47,40 @@ func (s *Session) init() error {
 		if s.manager.storage != nil {
 			s.data, err = s.manager.storage.GetSession(s.ctx, s.id, s.manager.GetTTL())
 			if err != nil && !gerror.Is(err, ErrorDisabled) {
-				intlog.Errorf(s.ctx, `session restoring failed for id "%s": %+v`, s.id, err)
-				return err
+				if s.idFromClient && gerror.Code(err) == gcode.CodeInvalidParameter {
+					// Discard malformed or out-of-bounds client-supplied session ids
+					// and generate a fresh server-issued id below.
+					intlog.Errorf(s.ctx, `invalid client session id "%s": %+v`, s.id, err)
+					s.id = ""
+					s.data = nil
+				} else {
+					intlog.Errorf(s.ctx, `session restoring failed for id "%s": %+v`, s.id, err)
+					return err
+				}
 			}
+			// Strict session mode: when the session id came from an untrusted client,
+			// only adopt it if it matches an existing session in storage.
+			if s.idFromClient && s.id != "" && s.data == nil {
+				if gerror.Is(err, ErrorDisabled) {
+					var size int
+					size, err = s.manager.storage.GetSize(s.ctx, s.id)
+					if err != nil && !gerror.Is(err, ErrorDisabled) {
+						if gerror.Code(err) == gcode.CodeInvalidParameter {
+							intlog.Errorf(s.ctx, `invalid client session id "%s": %+v`, s.id, err)
+							s.id = ""
+						} else {
+							intlog.Errorf(s.ctx, `session size check failed for id "%s": %+v`, s.id, err)
+							return err
+						}
+					} else if size == 0 {
+						s.id = ""
+					}
+				} else {
+					s.id = ""
+				}
+			}
+		} else if s.idFromClient {
+			s.id = ""
 		}
 	}
 	// Session id creation.
@@ -58,10 +90,12 @@ func (s *Session) init() error {
 			s.id = s.idFunc(s.manager.ttl)
 		} else {
 			// Use default session id creating function of storage.
-			s.id, err = s.manager.storage.New(s.ctx, s.manager.ttl)
-			if err != nil && !gerror.Is(err, ErrorDisabled) {
-				intlog.Errorf(s.ctx, "create session id failed: %+v", err)
-				return err
+			if s.manager.storage != nil {
+				s.id, err = s.manager.storage.New(s.ctx, s.manager.ttl)
+				if err != nil && !gerror.Is(err, ErrorDisabled) {
+					intlog.Errorf(s.ctx, "create session id failed: %+v", err)
+					return err
+				}
 			}
 			// If session storage does not implements id generating functionality,
 			// it then uses default session id creating function.
@@ -70,6 +104,7 @@ func (s *Session) init() error {
 			}
 		}
 	}
+	s.idFromClient = false
 	if s.data == nil {
 		s.data = gmap.NewStrAnyMap(true)
 	}
@@ -189,6 +224,7 @@ func (s *Session) SetId(id string) error {
 		return gerror.NewCode(gcode.CodeInvalidOperation, "session already started")
 	}
 	s.id = id
+	s.idFromClient = false
 	return nil
 }
 
@@ -371,9 +407,11 @@ func (s *Session) RegenerateId(deleteOld bool) (newId string, err error) {
 	if s.idFunc != nil {
 		newId = s.idFunc(s.manager.ttl)
 	} else {
-		newId, err = s.manager.storage.New(s.ctx, s.manager.ttl)
-		if err != nil && !gerror.Is(err, ErrorDisabled) {
-			return "", err
+		if s.manager.storage != nil {
+			newId, err = s.manager.storage.New(s.ctx, s.manager.ttl)
+			if err != nil && !gerror.Is(err, ErrorDisabled) {
+				return "", err
+			}
 		}
 		if newId == "" {
 			newId = NewSessionId()

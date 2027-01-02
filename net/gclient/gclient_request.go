@@ -13,19 +13,16 @@ import (
 	"mime"
 	"mime/multipart"
 	"net/http"
-	"os"
 	"regexp"
 	"strings"
 	"time"
 
 	"github.com/gogf/gf/v2/encoding/gjson"
 	"github.com/gogf/gf/v2/encoding/gurl"
-	"github.com/gogf/gf/v2/errors/gcode"
 	"github.com/gogf/gf/v2/errors/gerror"
 	"github.com/gogf/gf/v2/internal/httputil"
 	"github.com/gogf/gf/v2/internal/json"
 	"github.com/gogf/gf/v2/internal/utils"
-	"github.com/gogf/gf/v2/os/gfile"
 	"github.com/gogf/gf/v2/os/gtime"
 	"github.com/gogf/gf/v2/text/gregex"
 	"github.com/gogf/gf/v2/text/gstr"
@@ -115,7 +112,9 @@ func (c *Client) PostForm(ctx context.Context, url string, data map[string]strin
 	if err != nil {
 		return nil, err
 	}
-	return c.ContentType(w.FormDataContentType()).Post(ctx, url, body)
+	// PostForm already encodes every map value as a plain multipart text field,
+	// so legacy "@file:" parsing must stay disabled on the cloned client.
+	return c.ContentType(w.FormDataContentType()).SetAutoFileUpload(false).Post(ctx, url, body)
 }
 
 // DoRequest sends request with given HTTP method and data and returns the response object.
@@ -125,6 +124,11 @@ func (c *Client) PostForm(ctx context.Context, url string, data map[string]strin
 // else it uses "application/x-www-form-urlencoded". It also automatically detects the post
 // content for JSON format, and for that it automatically sets the Content-Type as
 // "application/json".
+//
+// For file uploading, prefer explicit UploadFile values (NewUploadFile / NewUploadFileFromReader)
+// and disable legacy "@file:" magic-prefix parsing with SetAutoFileUpload(false) or
+// DisableAutoFileUpload(). Implicit "@file:" string interpretation is deprecated due to arbitrary
+// local file exfiltration risks and will be removed in a future major version.
 func (c *Client) DoRequest(
 	ctx context.Context, method, url string, data ...any,
 ) (resp *Response, err error) {
@@ -168,10 +172,22 @@ func (c *Client) prepareRequest(ctx context.Context, method, url string, data ..
 	var (
 		params             string
 		mediaType          string
-		allowFileUploading = true
+		allowFileUploading = false
 	)
 	if len(data) > 0 {
 		mediaType = c.resolveRequestMediaType()
+		if method != http.MethodGet && isMultipartUploadMediaType(mediaType) {
+			if fields, files, hasFiles := extractMultipartParams(data[0]); hasFiles {
+				var contentType string
+				if req, contentType, err = c.newMultipartUploadRequest(method, url, fields, files); err != nil {
+					return nil, err
+				}
+				req = c.applyRequestOptions(req, ctx)
+				// Ensure the Content-Type header carries the multipart writer's actual boundary.
+				req.Header.Set(httpHeaderContentType, contentType)
+				return req, nil
+			}
+		}
 		if params, allowFileUploading, err = c.encodeRequestParams(data[0], mediaType); err != nil {
 			return nil, err
 		}
@@ -180,6 +196,8 @@ func (c *Client) prepareRequest(ctx context.Context, method, url string, data ..
 	case method == http.MethodGet:
 		req, err = c.newGetRequest(method, url, params, mediaType)
 	case allowFileUploading && strings.Contains(params, httpParamFileHolder):
+		// Deprecated: implicit "@file:" multipart switching is kept only for v2 backward
+		// compatibility and will be removed in a future major version.
 		req, err = c.newMultipartRequest(method, url, params)
 	default:
 		req, err = c.newNormalRequest(method, url, params)
@@ -247,6 +265,11 @@ func (c *Client) encodeRequestParams(data any, mediaType string) (string, bool, 
 		}
 
 	default:
+		if c.disableAutoFileUpload {
+			return httputil.BuildParamsStrict(data, c.noUrlEncode), false, nil
+		}
+		// Deprecated: allowing "@file:" string values to trigger local file uploads is retained
+		// only for v2 backward compatibility and will be removed in a future major version.
 		return httputil.BuildParams(data, c.noUrlEncode), true, nil
 	}
 }
@@ -291,6 +314,10 @@ func (c *Client) newGetRequest(method, url, params, mediaType string) (req *http
 
 // newMultipartRequest builds and returns a multipart request for form data which
 // contains file uploading items in format "@file:path".
+//
+// Deprecated: implicit "@file:" multipart uploading is retained only for v2 backward
+// compatibility and will be removed in a future major version due to arbitrary local file
+// exfiltration risks. Use UploadFile (newMultipartUploadRequest) instead.
 func (c *Client) newMultipartRequest(method, url, params string) (req *http.Request, err error) {
 	var (
 		buffer          = bytes.NewBuffer(nil)
@@ -325,39 +352,18 @@ func (c *Client) newMultipartRequest(method, url, params string) (req *http.Requ
 
 // writeMultipartItem writes one "key=value" item into the multipart writer.
 // It returns whether this item is a file uploading one.
+//
+// Deprecated: only used by deprecated "@file:" multipart parsing; will be removed in a
+// future major version.
 func writeMultipartItem(writer *multipart.Writer, item string) (isFile bool, err error) {
 	fieldName, fieldValue, found := strings.Cut(item, "=")
 	if !found {
 		return false, nil
 	}
-	if len(fieldValue) > 6 && strings.Compare(fieldValue[0:6], httpParamFileHolder) == 0 {
-		path := fieldValue[6:]
-		if !gfile.Exists(path) {
-			return false, gerror.NewCodef(gcode.CodeInvalidParameter, `"%s" does not exist`, path)
-		}
-		var (
-			file          io.Writer
-			formFileName  = gfile.Basename(path)
-			formFieldName = fieldName
-		)
-		// it sets post content type as `application/octet-stream`
-		if file, err = writer.CreateFormFile(formFieldName, formFileName); err != nil {
-			return false, gerror.Wrapf(
-				err, `CreateFormFile failed with "%s", "%s"`, formFieldName, formFileName,
-			)
-		}
-		var f *os.File
-		if f, err = gfile.Open(path); err != nil {
+	if len(fieldValue) > len(httpParamFileHolder) && strings.HasPrefix(fieldValue, httpParamFileHolder) {
+		path := fieldValue[len(httpParamFileHolder):]
+		if err = writeUploadFile(writer, fieldName, NewUploadFile(path)); err != nil {
 			return false, err
-		}
-		if _, err = io.Copy(file, f); err != nil {
-			_ = f.Close()
-			return false, gerror.Wrapf(
-				err, `io.Copy failed from "%s" to form "%s"`, path, formFieldName,
-			)
-		}
-		if err = f.Close(); err != nil {
-			return false, gerror.Wrapf(err, `close file descriptor failed for "%s"`, path)
 		}
 		return true, nil
 	}

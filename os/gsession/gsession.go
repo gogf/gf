@@ -8,9 +8,17 @@
 package gsession
 
 import (
+	"crypto/rand"
+	"encoding/hex"
+
 	"github.com/gogf/gf/v2/errors/gcode"
 	"github.com/gogf/gf/v2/errors/gerror"
-	"github.com/gogf/gf/v2/util/guid"
+)
+
+const (
+	// sessionIdRandomByteLength is the number of cryptographically random bytes
+	// used to generate a 32-character hex-encoded session id (128 bits of entropy).
+	sessionIdRandomByteLength = 16
 )
 
 var (
@@ -21,8 +29,12 @@ var (
 	})
 )
 
-// NewSessionId creates and returns a new and unique session id string,
+// NewSessionId creates and returns a new cryptographically random session id string,
 // which is in 32 bytes.
 func NewSessionId() string {
-	return guid.S()
+	b := make([]byte, sessionIdRandomByteLength)
+	if _, err := rand.Read(b); err != nil {
+		panic(gerror.Wrap(err, `crypto/rand.Read failed when generating session id`))
+	}
+	return hex.EncodeToString(b)
 }

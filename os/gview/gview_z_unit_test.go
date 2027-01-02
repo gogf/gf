@@ -10,6 +10,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -644,7 +645,7 @@ func Test_GviewSearchFileInGres(t *testing.T) {
 	gres.Dump()
 	gtest.C(t, func(t *gtest.T) {
 		v := gview.New()
-		v.SetPath("assets/template")
+		t.AssertNil(v.SetPath("assets/template"))
 		result, err := v.Parse(context.TODO(), "gview_test.html", g.Map{
 			"name": "john",
 		})
@@ -657,5 +658,33 @@ func Test_GviewSearchFileInGres(t *testing.T) {
 		})
 		t.AssertNil(err1)
 		t.Assert(result1, "name:john")
+
+		// Search via gres searchPath + resourceTryFolders ("gresroot" + "template/").
+		gresRootDir := filepath.Join(t.TempDir(), "gresroot")
+		t.AssertNil(os.MkdirAll(filepath.Join(gresRootDir, "template"), 0o700))
+		t.AssertNil(os.WriteFile(
+			filepath.Join(gresRootDir, "template", "gres_try_test.html"),
+			[]byte("try:{{.name}}"),
+			0o600,
+		))
+		packed, packErr := gres.PackWithOption(gresRootDir, gres.Option{})
+		t.AssertNil(packErr)
+		t.AssertNil(gres.Add(string(packed)))
+
+		v2 := gview.New()
+		t.AssertNil(v2.SetPath("gresroot"))
+		result2, err2 := v2.Parse(context.TODO(), "gres_try_test.html", g.Map{
+			"name": "john",
+		})
+		t.AssertNil(err2)
+		t.Assert(result2, "try:john")
+
+		// Search via gres top-level resourceTryFolders fallback when searchPath has no match.
+		v3 := gview.New(t.TempDir())
+		result3, err3 := v3.Parse(context.TODO(), "gview_test.html", g.Map{
+			"name": "john",
+		})
+		t.AssertNil(err3)
+		t.Assert(result3, "name:john")
 	})
 }

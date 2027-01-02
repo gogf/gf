@@ -24,32 +24,38 @@ import (
 
 // Client is the HTTP client for HTTP request management.
 type Client struct {
-	http.Client                         // Underlying HTTP Client.
-	header            map[string]string // Custom header map.
-	cookies           map[string]string // Custom cookie map.
-	prefix            string            // Prefix for request.
-	authUser          string            // HTTP basic authentication: user.
-	authPass          string            // HTTP basic authentication: pass.
-	retryCount        int               // Retry count when request fails.
-	noUrlEncode       bool              // No url encoding for request parameters.
-	retryInterval     time.Duration     // Retry interval when request fails.
-	middlewareHandler []HandlerFunc     // Interceptor handlers
-	discovery         gsvc.Discovery    // Discovery for service.
-	builder           gsel.Builder      // Builder for request balance.
+	http.Client                             // Underlying HTTP Client.
+	header                map[string]string // Custom header map.
+	cookies               map[string]string // Custom cookie map.
+	prefix                string            // Prefix for request.
+	authUser              string            // HTTP basic authentication: user.
+	authPass              string            // HTTP basic authentication: pass.
+	retryCount            int               // Retry count when request fails.
+	noUrlEncode           bool              // No url encoding for request parameters.
+	disableAutoFileUpload bool              // Disable deprecated "@file:" magic-prefix file uploading (default false for v2 compatibility).
+	retryInterval         time.Duration     // Retry interval when request fails.
+	middlewareHandler     []HandlerFunc     // Interceptor handlers
+	discovery             gsvc.Discovery    // Discovery for service.
+	builder               gsel.Builder      // Builder for request balance.
 }
 
 const (
-	httpProtocolName          = `http`
-	httpParamFileHolder       = `@file:`
-	httpRegexParamJson        = `^[\w\[\]]+=.+`
-	httpRegexHeaderRaw        = `^([\w\-]+):\s*(.+)`
-	httpHeaderHost            = `Host`
-	httpHeaderCookie          = `Cookie`
-	httpHeaderUserAgent       = `User-Agent`
-	httpHeaderContentType     = `Content-Type`
-	httpHeaderContentTypeJson = `application/json`
-	httpHeaderContentTypeXml  = `application/xml`
-	httpHeaderContentTypeForm = `application/x-www-form-urlencoded`
+	httpProtocolName = `http`
+	// Deprecated: implicit "@file:" magic-prefix file uploading is kept enabled by default
+	// only for v2 backward compatibility and will be removed in a future major version due to
+	// arbitrary local file exfiltration risks when user-controlled string parameters are sent.
+	// Use UploadFile (NewUploadFile / NewUploadFileFromReader) instead.
+	httpParamFileHolder            = `@file:`
+	httpRegexParamJson             = `^[\w\[\]]+=.+`
+	httpRegexHeaderRaw             = `^([\w\-]+):\s*(.+)`
+	httpHeaderHost                 = `Host`
+	httpHeaderCookie               = `Cookie`
+	httpHeaderUserAgent            = `User-Agent`
+	httpHeaderContentType          = `Content-Type`
+	httpHeaderContentTypeJson      = `application/json`
+	httpHeaderContentTypeXml       = `application/xml`
+	httpHeaderContentTypeForm      = `application/x-www-form-urlencoded`
+	httpHeaderContentTypeMultipart = `multipart/form-data`
 )
 
 var (

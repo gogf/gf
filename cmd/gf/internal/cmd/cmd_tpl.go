@@ -104,6 +104,9 @@ func (c *cTpl) parsePath(ctx context.Context, values g.Map, in cTplParseInput) (
 	)
 	path = gfile.RealPath(in.Path)
 	if gfile.IsDir(path) {
+		if err = g.View().SetPath(path); err != nil {
+			return err
+		}
 		files, err = gfile.ScanDirFile(path, in.Pattern, in.Recursive)
 		if err != nil {
 			return err
@@ -118,6 +121,9 @@ func (c *cTpl) parsePath(ctx context.Context, values g.Map, in cTplParseInput) (
 			}
 		}
 		return
+	}
+	if err = g.View().SetPath(gfile.Dir(path)); err != nil {
+		return err
 	}
 	if in.Output != "" {
 		outputPath = in.Output

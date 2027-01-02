@@ -67,6 +67,14 @@ func Test_StorageMemory(t *testing.T) {
 
 	time.Sleep(1000 * time.Millisecond)
 	gtest.C(t, func(t *gtest.T) {
+		data, err := storage.GetSession(context.TODO(), sessionId, time.Second)
+		t.AssertNil(err)
+		t.AssertNil(data)
+
+		missing, err := storage.GetSession(context.TODO(), "non-existent-id", time.Second)
+		t.AssertNil(err)
+		t.AssertNil(missing)
+
 		s := manager.New(context.TODO(), sessionId)
 		t.Assert(s.MustSize(), 0)
 		t.Assert(s.MustGet("k5"), nil)

@@ -17,6 +17,7 @@ import (
 	"github.com/gogf/gf/v2/frame/g"
 	"github.com/gogf/gf/v2/internal/utils"
 	"github.com/gogf/gf/v2/net/ghttp"
+	"github.com/gogf/gf/v2/os/gsession"
 	"github.com/gogf/gf/v2/test/gtest"
 	"github.com/gogf/gf/v2/util/guid"
 )
@@ -333,5 +334,144 @@ func Test_Session_New_Id(t *testing.T) {
 		defer r.Close()
 		t.Assert(r.ReadAllString(), newSessionId2)
 		t.Assert(r.GetCookie(s.GetSessionIdName()), newSessionId2)
+	})
+}
+
+// Test_Session_Fixation_Prevention verifies that arbitrary client-supplied session ids
+// (via cookie or header, across both file and memory storages) are rejected and rotated
+// to a fresh cryptographically random server-generated session id by default, while
+// explicit server-side Session.SetId continues to work.
+func Test_Session_Fixation_Prevention(t *testing.T) {
+	runCases := func(t *testing.T, storage gsession.Storage) {
+		s := g.Server(guid.S())
+		if storage != nil {
+			s.SetSessionStorage(storage)
+		}
+		s.BindHandler("/login", func(r *ghttp.Request) {
+			if err := r.Session.Set("user", "victim"); err != nil {
+				r.Response.WriteStatusExit(500, err.Error())
+			}
+			id, err := r.Session.Id()
+			if err != nil {
+				r.Response.WriteStatusExit(500, err.Error())
+			}
+			r.Response.Write(id)
+		})
+		s.BindHandler("/custom", func(r *ghttp.Request) {
+			if err := r.Session.SetId("server-chosen-id"); err != nil {
+				r.Response.WriteStatusExit(500, err.Error())
+			}
+			if err := r.Session.Set("user", "custom-user"); err != nil {
+				r.Response.WriteStatusExit(500, err.Error())
+			}
+			id, err := r.Session.Id()
+			if err != nil {
+				r.Response.WriteStatusExit(500, err.Error())
+			}
+			r.Response.Write(id)
+		})
+		s.BindHandler("/profile", func(r *ghttp.Request) {
+			v, err := r.Session.Get("user")
+			if err != nil {
+				r.Response.WriteStatusExit(500, err.Error())
+			}
+			r.Response.Write(v.String())
+		})
+		s.SetDumpRouterMap(false)
+		gtest.AssertNil(s.Start())
+		defer func() {
+			gtest.AssertNil(s.Shutdown())
+		}()
+
+		time.Sleep(100 * time.Millisecond)
+		prefix := fmt.Sprintf("http://127.0.0.1:%d", s.GetListenedPort())
+
+		// Fixation via attacker-supplied cookie.
+		gtest.C(t, func(t *gtest.T) {
+			attackerSid := "attacker-fixed-cookie-sid"
+			client := g.Client().SetPrefix(prefix).Cookie(g.MapStrStr{
+				s.GetSessionIdName(): attackerSid,
+			})
+			resp, err := client.Get(ctx, "/login")
+			t.AssertNil(err)
+			defer func() {
+				t.AssertNil(resp.Close())
+			}()
+			t.Assert(resp.StatusCode, 200)
+			issuedId := resp.ReadAllString()
+			cookieId := resp.GetCookie(s.GetSessionIdName())
+			t.AssertNE(issuedId, "")
+			t.AssertNE(issuedId, attackerSid)
+			t.Assert(cookieId, issuedId)
+			t.Assert(len(issuedId), 32)
+
+			// Attacker cannot reuse attackerSid to access victim's session.
+			t.Assert(client.GetContent(ctx, "/profile"), "")
+
+			// Victim with the server-issued cookie accesses the session normally.
+			victimClient := g.Client().SetPrefix(prefix).Cookie(g.MapStrStr{
+				s.GetSessionIdName(): issuedId,
+			})
+			t.Assert(victimClient.GetContent(ctx, "/profile"), "victim")
+		})
+
+		// Fixation via attacker-supplied HTTP header.
+		gtest.C(t, func(t *gtest.T) {
+			attackerSid := "attacker-fixed-header-sid"
+			client := g.Client().SetPrefix(prefix).Header(g.MapStrStr{
+				s.GetSessionIdName(): attackerSid,
+			})
+			resp, err := client.Get(ctx, "/login")
+			t.AssertNil(err)
+			defer func() {
+				t.AssertNil(resp.Close())
+			}()
+			t.Assert(resp.StatusCode, 200)
+			issuedId := resp.ReadAllString()
+			t.AssertNE(issuedId, attackerSid)
+			t.Assert(resp.GetCookie(s.GetSessionIdName()), issuedId)
+
+			// Attacker cannot reuse attackerSid via header either.
+			t.Assert(client.GetContent(ctx, "/profile"), "")
+		})
+
+		// Malformed traversal session id in cookie is discarded cleanly and rotated.
+		gtest.C(t, func(t *gtest.T) {
+			traversalSid := "../../outside"
+			client := g.Client().SetPrefix(prefix).Cookie(g.MapStrStr{
+				s.GetSessionIdName(): traversalSid,
+			})
+			resp, err := client.Get(ctx, "/login")
+			t.AssertNil(err)
+			defer func() {
+				t.AssertNil(resp.Close())
+			}()
+			t.Assert(resp.StatusCode, 200)
+			issuedId := resp.ReadAllString()
+			t.AssertNE(issuedId, traversalSid)
+			t.Assert(resp.GetCookie(s.GetSessionIdName()), issuedId)
+			t.Assert(len(issuedId), 32)
+		})
+
+		// Explicit server-side SetId still works by default.
+		gtest.C(t, func(t *gtest.T) {
+			client := g.Client().SetPrefix(prefix).Cookie(g.MapStrStr{
+				s.GetSessionIdName(): "ignored-client-sid",
+			})
+			resp, err := client.Get(ctx, "/custom")
+			t.AssertNil(err)
+			defer func() {
+				t.AssertNil(resp.Close())
+			}()
+			t.Assert(resp.ReadAllString(), "server-chosen-id")
+			t.Assert(resp.GetCookie(s.GetSessionIdName()), "server-chosen-id")
+		})
+	}
+
+	t.Run("StorageFile", func(t *testing.T) {
+		runCases(t, nil)
+	})
+	t.Run("StorageMemory", func(t *testing.T) {
+		runCases(t, gsession.NewStorageMemory())
 	})
 }

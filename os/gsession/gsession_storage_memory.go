@@ -59,7 +59,7 @@ func (s *StorageMemory) GetSession(ctx context.Context, sessionId string, ttl ti
 	if v != nil {
 		return v.Val().(*gmap.StrAnyMap), nil
 	}
-	return gmap.NewStrAnyMap(true), nil
+	return nil, nil
 }
 
 // SetSession updates the data map for specified session id.
