@@ -66,7 +66,7 @@ func Test_Router_Group_Hook2(t *testing.T) {
 		client := g.Client()
 		client.SetPrefix(fmt.Sprintf("http://127.0.0.1:%d", s.GetListenedPort()))
 		t.Assert(client.GetContent(ctx, "/api/handler"), "012")
-		t.Assert(client.PostContent(ctx, "/api/handler"), "Not Found")
+		t.Assert(client.PostContent(ctx, "/api/handler"), "Method Not Allowed")
 		t.Assert(client.GetContent(ctx, "/api/ThisDoesNotExist"), "02")
 		t.Assert(client.PostContent(ctx, "/api/ThisDoesNotExist"), "Not Found")
 	})

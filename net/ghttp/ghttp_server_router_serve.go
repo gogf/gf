@@ -10,6 +10,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/gogf/gf/v2/container/glist"
@@ -23,10 +24,11 @@ import (
 
 // handlerCacheItem is an item just for internal router searching cache.
 type handlerCacheItem struct {
-	parsedItems []*HandlerItemParsed
-	serveItem   *HandlerItemParsed
-	hasHook     bool
-	hasServe    bool
+	parsedItems    []*HandlerItemParsed
+	serveItem      *HandlerItemParsed
+	hasHook        bool
+	hasServe       bool
+	allowedMethods []string
 }
 
 // serveHandlerKey creates and returns a handler key for router registration.
@@ -150,9 +152,10 @@ func (s *Server) getHandlersWithCache(r *Request) (parsedItems []*HandlerItemPar
 	}
 	var handlerCacheKey = s.serveCacheKey(method, path, host)
 	value, err := s.serveCache.GetOrSetFunc(ctx, handlerCacheKey, func(ctx context.Context) (any, error) {
-		parsedItems, serveItem, hasHook, hasServe = s.searchHandlers(method, path, host)
+		parsedItems, serveItem, hasHook, r.allowedMethods = s.searchHandlers(method, path, host)
+		hasServe = serveItem != nil
 		if parsedItems != nil {
-			return &handlerCacheItem{parsedItems, serveItem, hasHook, hasServe}, nil
+			return &handlerCacheItem{parsedItems, serveItem, hasHook, hasServe, r.allowedMethods}, nil
 		}
 		return nil, nil
 	}, routeCacheDuration)
@@ -161,6 +164,7 @@ func (s *Server) getHandlersWithCache(r *Request) (parsedItems []*HandlerItemPar
 	}
 	if value != nil {
 		item := value.Val().(*handlerCacheItem)
+		r.allowedMethods = item.allowedMethods
 		return item.parsedItems, item.serveItem, item.hasHook, item.hasServe
 	}
 	return
@@ -168,9 +172,12 @@ func (s *Server) getHandlersWithCache(r *Request) (parsedItems []*HandlerItemPar
 
 // searchHandlers retrieve and returns the routers with given parameters.
 // Note that the returned routers contain serving handler, middleware handlers and hook handlers.
-func (s *Server) searchHandlers(method, path, domain string) (parsedItems []*HandlerItemParsed, serveItem *HandlerItemParsed, hasHook, hasServe bool) {
+//
+// The returned `allowedMethods` are the methods that `path` is registered with, which is only available
+// if there's no serving handler for `method`.
+func (s *Server) searchHandlers(method, path, domain string) (parsedItems []*HandlerItemParsed, serveItem *HandlerItemParsed, hasHook bool, allowedMethods []string) {
 	if len(path) == 0 {
-		return nil, nil, false, false
+		return nil, nil, false, nil
 	}
 	// In case of double '/' URI, for example:
 	// /user//index, //user/index, //user//index//
@@ -199,6 +206,8 @@ func (s *Server) searchHandlers(method, path, domain string) (parsedItems []*Han
 		lastMiddlewareElem    *glist.TElement[*HandlerItemParsed]
 		parsedItemList        = glist.NewT[*HandlerItemParsed]()
 		repeatHandlerCheckMap = make(map[int]struct{}, 16)
+		otherMethodItems      []*HandlerItem
+		hasServe              bool
 	)
 
 	// The default domain has the most priority when iteration.
@@ -314,6 +323,8 @@ func (s *Server) searchHandlers(method, path, domain string) (parsedItems []*Han
 							panic(gerror.Newf(`invalid handler type %s`, item.Type))
 						}
 					}
+				} else if item.Type == HandlerTypeHandler || item.Type == HandlerTypeObject {
+					otherMethodItems = append(otherMethodItems, item)
 				}
 			}
 		}
@@ -325,6 +336,14 @@ func (s *Server) searchHandlers(method, path, domain string) (parsedItems []*Han
 			parsedItems[index] = e.Value
 			index++
 		}
+	}
+	if !hasServe {
+		for _, item := range otherMethodItems {
+			if !slices.Contains(allowedMethods, item.Router.Method) && gregex.IsMatchString(item.Router.RegRule, path) {
+				allowedMethods = append(allowedMethods, item.Router.Method)
+			}
+		}
+		slices.Sort(allowedMethods)
 	}
 	return
 }

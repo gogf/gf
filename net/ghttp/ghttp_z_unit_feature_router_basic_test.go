@@ -129,12 +129,12 @@ func Test_Router_Method(t *testing.T) {
 		resp2, err := client.Post(ctx, "/get")
 		t.AssertNil(err)
 		defer resp2.Close()
-		t.Assert(resp2.StatusCode, 404)
+		t.Assert(resp2.StatusCode, 405)
 
 		resp3, err := client.Get(ctx, "/post")
 		t.AssertNil(err)
 		defer resp3.Close()
-		t.Assert(resp3.StatusCode, 404)
+		t.Assert(resp3.StatusCode, 405)
 
 		resp4, err := client.Post(ctx, "/post")
 		t.AssertNil(err)

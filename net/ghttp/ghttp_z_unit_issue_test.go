@@ -915,8 +915,8 @@ func Test_Issue4765(t *testing.T) {
 			body   string
 		}{
 			// Non-canonical casing does not match the route registered as "GET".
-			{"get", http.StatusNotFound, "Not Found"},
-			{"Get", http.StatusNotFound, "Not Found"},
+			{"get", http.StatusMethodNotAllowed, "Method Not Allowed"},
+			{"Get", http.StatusMethodNotAllowed, "Method Not Allowed"},
 			// The canonical method still works, which proves the searching result of the
 			// requests above was not cached under the canonical key.
 			{"GET", http.StatusOK, "ok"},
@@ -936,8 +936,8 @@ func Test_Issue4765(t *testing.T) {
 			"Origin":                        "http://example.com",
 			"Access-Control-Request-Method": "get",
 		})
-		t.Assert(status, http.StatusNotFound)
-		t.Assert(body, "Not Found")
+		t.Assert(status, http.StatusMethodNotAllowed)
+		t.Assert(body, "Method Not Allowed")
 
 		for i := 0; i < 2; i++ {
 			status, body = doRequest(t, http.MethodGet, "/preflight-case", nil)
@@ -992,11 +992,11 @@ func Test_Issue4830(t *testing.T) {
 				{"GET", "/query", http.StatusOK, "GET,frombody"},
 				// Non-canonical casing never reaches the handler, so there is no request that
 				// the router treats as GET while the parameter layer does not.
-				{"get", "/query", http.StatusNotFound, "Not Found"},
+				{"get", "/query", http.StatusMethodNotAllowed, "Method Not Allowed"},
 				// The middleware observes the same method as the router did.
 				{"DELETE", "/delete", http.StatusForbidden, "blocked"},
-				{"delete", "/delete", http.StatusNotFound, "Not Found"},
-				{"DeLeTe", "/delete", http.StatusNotFound, "Not Found"},
+				{"delete", "/delete", http.StatusMethodNotAllowed, "Method Not Allowed"},
+				{"DeLeTe", "/delete", http.StatusMethodNotAllowed, "Method Not Allowed"},
 			}
 		)
 		for _, c := range cases {
@@ -1164,5 +1164,79 @@ func Test_Issue4751(t *testing.T) {
 		)
 		// The pointer which is not a struct has no field to merge, and no error either.
 		t.Assert(client.GetContent(ctx, "/map?names=a&names=b"), ``)
+	})
+}
+
+// https://github.com/gogf/gf/issues/2914
+func Test_Issue2914(t *testing.T) {
+	s := g.Server(guid.S())
+	handler := func(r *ghttp.Request) {
+		r.Response.Write(r.Method)
+	}
+	s.BindHandler("GET:/user", handler)
+	s.BindHandler("DELETE:/user", handler)
+	s.BindHandler("GET:/user/{id}", handler)
+	s.BindHandler("POST:/user/list", handler)
+	s.BindHandler("/all", handler)
+	s.Group("/hook", func(group *ghttp.RouterGroup) {
+		group.Hook("/*", ghttp.HookBeforeServe, func(r *ghttp.Request) {
+			r.Response.Header().Set("X-Hook", "1")
+		})
+		group.GET("/get", handler)
+	})
+	s.BindMiddleware("/api/*", ghttp.MiddlewareHandlerResponse)
+	s.BindHandler("GET:/api/get", handler)
+	s.BindMiddleware("/auth/*", func(r *ghttp.Request) {
+		r.Response.WriteStatusExit(http.StatusUnauthorized)
+	})
+	s.BindHandler("GET:/auth/get", handler)
+	s.BindStatusHandler(http.StatusMethodNotAllowed, func(r *ghttp.Request) {
+		r.Response.Header().Set("X-Status", "405")
+	})
+	s.SetDumpRouterMap(false)
+	s.Start()
+	defer s.Shutdown()
+
+	time.Sleep(100 * time.Millisecond)
+
+	gtest.C(t, func(t *gtest.T) {
+		client := g.Client()
+		client.SetPrefix(fmt.Sprintf("http://127.0.0.1:%d", s.GetListenedPort()))
+
+		cases := []struct {
+			method string
+			path   string
+			status int
+			allow  string
+			body   string
+		}{
+			{"GET", "/user", http.StatusOK, "", "GET"},
+			{"POST", "/user", http.StatusMethodNotAllowed, "DELETE, GET", "Method Not Allowed"},
+			{"OPTIONS", "/user", http.StatusMethodNotAllowed, "DELETE, GET", "Method Not Allowed"},
+			{"POST", "/user/1", http.StatusMethodNotAllowed, "GET", "Method Not Allowed"},
+			// It also matches the fuzzy route, which serves the GET method.
+			{"GET", "/user/list", http.StatusOK, "", "GET"},
+			{"PUT", "/user/list", http.StatusMethodNotAllowed, "GET, POST", "Method Not Allowed"},
+			{"PUT", "/all", http.StatusOK, "", "PUT"},
+			{"POST", "/none", http.StatusNotFound, "", "Not Found"},
+			{"POST", "/user/1/2", http.StatusNotFound, "", "Not Found"},
+			{"POST", "/hook/get", http.StatusMethodNotAllowed, "GET", "Method Not Allowed"},
+			{"POST", "/hook/none", http.StatusNotFound, "", "Not Found"},
+			{"POST", "/api/get", http.StatusMethodNotAllowed, "GET", `{"code":59,"message":"Not Supported","data":null}`},
+			{"POST", "/api/none", http.StatusNotFound, "", `{"code":65,"message":"Not Found","data":null}`},
+			{"POST", "/auth/get", http.StatusUnauthorized, "", "Unauthorized"},
+		}
+		// The second round is served from the router cache.
+		for range 2 {
+			for _, c := range cases {
+				resp, err := client.DoRequest(ctx, c.method, c.path)
+				t.AssertNil(err)
+				t.Assert(resp.StatusCode, c.status)
+				t.Assert(resp.Header.Get("Allow"), c.allow)
+				t.Assert(resp.Header.Get("X-Status") == "405", c.status == http.StatusMethodNotAllowed)
+				t.Assert(resp.ReadAllString(), c.body)
+				t.AssertNil(resp.Close())
+			}
+		}
 	})
 }

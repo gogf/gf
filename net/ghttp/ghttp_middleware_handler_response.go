@@ -61,6 +61,8 @@ func MiddlewareHandlerResponse(r *Request) {
 				code = gcode.CodeNotFound
 			case http.StatusForbidden:
 				code = gcode.CodeNotAuthorized
+			case http.StatusMethodNotAllowed:
+				code = gcode.CodeNotSupported
 			default:
 				code = gcode.CodeUnknown
 			}

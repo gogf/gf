@@ -103,7 +103,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					if len(request.Response.Header()) == 0 &&
 						request.Response.Status == 0 &&
 						request.Response.BufferLength() == 0 {
-						request.Response.WriteHeader(http.StatusNotFound)
+						request.writeUnservedStatus()
 					}
 				}
 			}
@@ -140,7 +140,7 @@ func (s *Server) handleResponse(request *Request, sessionId string) {
 			}
 			request.Response.WriteHeader(http.StatusInternalServerError)
 		} else {
-			request.Response.WriteHeader(http.StatusNotFound)
+			request.writeUnservedStatus()
 		}
 	}
 	// HTTP status handler.
