@@ -88,6 +88,32 @@ gf init hello
 cd hello && gf run main.go
 ```
 
+### Raw SQL with named parameters
+
+`gdb` also supports `sqlx`-style `:name` placeholders in raw SQL via `DB.NamedQuery` and `DB.NamedExec` (and the corresponding `TX` methods), without requiring the ORM model API. Parameters can be a `map` with string keys or a struct using `db` tags:
+
+```go
+ctx := context.Background()
+db := g.DB()
+
+type NewTask struct {
+    UserID string `db:"user_id"`
+    Name   string `db:"name"`
+}
+
+result, err := db.NamedExec(ctx, "INSERT INTO tasks (user_id, name) VALUES (:user_id, :name)", NewTask{UserID: "u1", Name: "build"})
+if err != nil {
+    panic(err)
+}
+fmt.Println(result)
+
+rows, err := db.NamedQuery(ctx, "SELECT * FROM tasks WHERE user_id = :user_id AND name = :name", map[string]any{"user_id": "u1", "name": "build"})
+if err != nil {
+    panic(err)
+}
+fmt.Println(rows)
+```
+
 ## Feature Map
 
 `GoFrame` is a collection of independent modules. Use it as a full application framework, or import only the packages you need.
