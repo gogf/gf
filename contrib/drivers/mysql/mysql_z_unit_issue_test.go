@@ -16,7 +16,9 @@ import (
 
 	"github.com/gogf/gf/v2/container/gvar"
 	"github.com/gogf/gf/v2/database/gdb"
+	"github.com/gogf/gf/v2/encoding/gjson"
 	"github.com/gogf/gf/v2/frame/g"
+	"github.com/gogf/gf/v2/os/gcache"
 	"github.com/gogf/gf/v2/os/gtime"
 	"github.com/gogf/gf/v2/test/gtest"
 	"github.com/gogf/gf/v2/text/gregex"
@@ -2064,5 +2066,93 @@ func Test_Issue4698(t *testing.T) {
 		t.AssertNil(err)
 		t.Assert(count, TableSize)
 		t.Assert(len(result), TableSize)
+	})
+}
+
+type Issue2790 struct {
+	Id   int
+	Test []byte
+}
+
+// jsonCacheAdapter mimics the redis adapter by storing each cached value as a JSON string.
+type jsonCacheAdapter struct {
+	*gcache.AdapterMemory
+	setCount int
+	hitCount int
+}
+
+// Set JSON-marshals value before delegating to the embedded memory adapter.
+func (a *jsonCacheAdapter) Set(ctx context.Context, key any, value any, duration time.Duration) error {
+	a.setCount++
+	if value != nil && duration >= 0 {
+		content, err := gjson.Marshal(value)
+		if err != nil {
+			return err
+		}
+		value = string(content)
+	}
+	return a.AdapterMemory.Set(ctx, key, value, duration)
+}
+
+// Get counts served cache hits while delegating to the embedded memory adapter.
+func (a *jsonCacheAdapter) Get(ctx context.Context, key any) (*gvar.Var, error) {
+	v, err := a.AdapterMemory.Get(ctx, key)
+	if err == nil && !v.IsNil() {
+		a.hitCount++
+	}
+	return v, err
+}
+
+// https://github.com/gogf/gf/issues/2790
+func Test_Issue2790(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		var (
+			err   error
+			table = "issue2790"
+		)
+		cache := db.GetCache()
+		cacheAdapter := cache.GetAdapter()
+		defer cache.SetAdapter(cacheAdapter)
+		jsonAdapter := &jsonCacheAdapter{
+			AdapterMemory: gcache.NewAdapterMemory(),
+		}
+		cache.SetAdapter(jsonAdapter)
+
+		array := gstr.SplitAndTrim(gtest.DataContent(`issues`, `2790.sql`), ";")
+		for _, v := range array {
+			_, err = db.Exec(ctx, v)
+			t.AssertNil(err)
+		}
+		defer dropTable(table)
+
+		// The first query reads from the database and populates the cache.
+		issue2790CacheMissResult := []*Issue2790{}
+		err = db.Model(table).Ctx(ctx).
+			Cache(gdb.CacheOption{
+				Duration: 0,
+				Name:     "Issue2790",
+				Force:    false,
+			}).
+			Scan(&issue2790CacheMissResult)
+		t.AssertNil(err)
+		// The second query reads the cached result after the JSON serialization round-trip.
+		issue2790CacheHitResult := []*Issue2790{}
+		err = db.Model(table).Ctx(ctx).
+			Cache(gdb.CacheOption{
+				Duration: 0,
+				Name:     "Issue2790",
+				Force:    false,
+			}).
+			Scan(&issue2790CacheHitResult)
+		t.AssertNil(err)
+		// The first query populates the cache; the second must be served from it.
+		t.AssertEQ(jsonAdapter.setCount, 1)
+		t.AssertEQ(jsonAdapter.hitCount, 1)
+		t.AssertEQ(issue2790CacheHitResult, issue2790CacheMissResult)
+		t.AssertEQ(issue2790CacheHitResult, []*Issue2790{
+			{Id: 1, Test: []byte{0x00, 0x00, 0x00}},
+			{Id: 2, Test: []byte{0x11, 0x11, 0x11}},
+			{Id: 3, Test: []byte{0x22, 0x22, 0x22}},
+		})
 	})
 }
