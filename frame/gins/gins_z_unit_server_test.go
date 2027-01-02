@@ -8,6 +8,7 @@ package gins_test
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -48,4 +49,58 @@ func Test_Server(t *testing.T) {
 		client.SetPrefix(prefix)
 		t.Assert(client.GetContent(gctx.New(), "/"), "hello")
 	})
+}
+
+// Test_Server_IgnoredServerName exercises application configuration loading
+// without opening a socket or registering with a discovery service.
+func Test_Server_IgnoredServerName(t *testing.T) {
+	for _, tc := range []struct {
+		label    string
+		settings string
+		name     string
+		warn     bool
+	}{
+		{"reported typo", "serverName: http-demo\n  JagerAgentHost: localhost:6831", "", true},
+		{"explicit name", "serverName: http-demo\n  Name: frontend", "frontend", false},
+		{"named server", "serverName:\n    address: ':8000'", "", false},
+		{"empty typo", `serverName: ""`, "", false},
+		{"custom field", "JagerAgentHost: localhost:6831", "", false},
+		{"disabled warning", "serverName: http-demo\n  logLevel: error", "", false},
+		{"nested logger", "serverName: http-demo\n  logger:\n    level: error", "", false},
+		{"custom writer only", "serverName: http-demo\n  logStdout: false", "", true},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			gtest.C(t, func(t *gtest.T) {
+				adapter, err := gcfg.NewAdapterContent("server:\n  " + tc.settings)
+				t.AssertNil(err)
+				config := gins.Config()
+				defer config.SetAdapter(config.GetAdapter())
+				config.SetAdapter(adapter)
+				// Use a fresh instance so the first initialization reads this map.
+				var (
+					output strings.Builder
+					id     = fmt.Sprintf("%s-%d", tc.label, time.Now().UnixNano())
+					logger = ghttp.GetServer(id).Logger()
+				)
+				logger.SetWriter(&output)
+				logger.SetStdoutPrint(false)
+				expected := tc.name
+				if expected == "" {
+					expected = id
+				}
+				t.Assert(gins.Server(id).GetName(), expected)
+				// A cached lookup must not emit another warning.
+				t.Assert(gins.Server(id).GetName(), expected)
+				if !tc.warn {
+					t.Assert(output.Len(), 0)
+					return
+				}
+				// The correction should identify both keys without disclosing the value.
+				message := output.String()
+				t.Assert(strings.Count(message, "serverName"), 1)
+				t.Assert(strings.Contains(message, `"name"`), true)
+				t.Assert(strings.Contains(message, "http-demo"), false)
+			})
+		})
+	}
 }
