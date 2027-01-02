@@ -7,6 +7,7 @@
 package gstr
 
 import (
+	"sort"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -49,15 +50,40 @@ func toLowerOffsets(s string) (lower string, offsets []int) {
 // if `last` is true, case-insensitively. It returns -1, -1 if `search` is not found.
 // The range can be shorter or longer than `search`, as "İ" takes two bytes and its lower case "i" one.
 func indexFold(s, search string, last bool) (start, end int) {
+	return indexFoldBounded(s, search, last, -1)
+}
+
+// indexFoldBounded acts like indexFold, but for `last` only accepts a match
+// that starts at or before byte offset `maxStart` in `s`. A negative `maxStart`
+// accepts any match.
+func indexFoldBounded(s, search string, last bool, maxStart int) (start, end int) {
 	lower, offsets := toLowerOffsets(s)
 	searchLower, _ := toLowerOffsets(search)
 	if searchLower == "" {
 		if last {
+			if maxStart >= 0 && maxStart < len(s) {
+				return maxStart, maxStart
+			}
 			return len(s), len(s)
 		}
 		return 0, 0
 	}
-	for from, to := 0, len(lower); ; {
+	// Clamp the end once so that every match in `lower[:to]` starts at or before
+	// `maxStart` in `s`. Stepping back on each match past the bound would be
+	// O(N * M) on strings with many matches after it.
+	to := len(lower)
+	if last && maxStart >= 0 {
+		maxPos := maxStart
+		if offsets != nil {
+			// `offsets` is non-decreasing and offsets[0] is 0, so this is the last
+			// folded index whose original byte offset is at most maxStart.
+			maxPos = sort.Search(len(lower), func(i int) bool { return offsets[i] > maxStart }) - 1
+		}
+		if maxPos < len(lower)-len(searchLower) {
+			to = maxPos + len(searchLower)
+		}
+	}
+	for from := 0; ; {
 		var pos int
 		if last {
 			pos = strings.LastIndex(lower[:to], searchLower)
@@ -156,7 +182,7 @@ func PosR(haystack, needle string, startOffset ...int) int {
 	}
 
 	if offset < 0 {
-		haystack = haystack[:offset+length+1]
+		haystack = haystack[:min(offset+length+len(needle), length)]
 	} else {
 		haystack = haystack[offset:]
 	}
@@ -190,11 +216,11 @@ func PosRI(haystack, needle string, startOffset ...int) int {
 	}
 
 	if offset < 0 {
-		haystack = haystack[:offset+length+1]
+		pos, _ = indexFoldBounded(haystack, needle, true, offset+length)
 	} else {
 		haystack = haystack[offset:]
+		pos, _ = indexFold(haystack, needle, true)
 	}
-	pos, _ = indexFold(haystack, needle, true)
 	if offset > 0 && pos != -1 {
 		pos += offset
 	}
