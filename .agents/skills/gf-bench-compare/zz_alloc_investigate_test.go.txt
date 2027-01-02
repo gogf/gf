@@ -1,0 +1,270 @@
+// Temporary investigation benchmark using public API only,
+// so that it compiles against multiple GoFrame releases.
+package ghttp
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gogf/gf/v2/os/gsession"
+	"github.com/gogf/gf/v2/util/guid"
+)
+
+type allocBigReq struct {
+	ID         int64    `json:"id"           v:"required|min:1"`
+	Name       string   `json:"name"         v:"required|length:1,30"`
+	Email      string   `json:"email"        v:"email"`
+	Phone      string   `json:"phone"`
+	Age        int      `json:"age"          v:"between:1,100"`
+	Score      float64  `json:"score"`
+	Active     bool     `json:"active"`
+	Region     string   `json:"region"`
+	City       string   `json:"city"`
+	Address    string   `json:"address"`
+	Company    string   `json:"company"`
+	Department string   `json:"department"`
+	Title      string   `json:"title"`
+	Tags       []string `json:"tags"`
+	Remark     string   `json:"remark"`
+	CreatedAt  string   `json:"created_at"`
+	UpdatedAt  string   `json:"updated_at"`
+	CreatorID  int64    `json:"creator_id"`
+	UpdaterID  int64    `json:"updater_id"`
+	TenantID   int64    `json:"tenant_id"`
+	Status     int      `json:"status"`
+	Extra1     string   `json:"extra1"`
+	Extra2     string   `json:"extra2"`
+	Extra3     string   `json:"extra3"`
+}
+
+type allocBigNoTagReq struct {
+	ID         int64    `json:"id"`
+	Name       string   `json:"name"`
+	Email      string   `json:"email"`
+	Phone      string   `json:"phone"`
+	Age        int      `json:"age"`
+	Score      float64  `json:"score"`
+	Active     bool     `json:"active"`
+	Region     string   `json:"region"`
+	City       string   `json:"city"`
+	Address    string   `json:"address"`
+	Company    string   `json:"company"`
+	Department string   `json:"department"`
+	Title      string   `json:"title"`
+	Tags       []string `json:"tags"`
+	Remark     string   `json:"remark"`
+	CreatedAt  string   `json:"created_at"`
+	UpdatedAt  string   `json:"updated_at"`
+	CreatorID  int64    `json:"creator_id"`
+	UpdaterID  int64    `json:"updater_id"`
+	TenantID   int64    `json:"tenant_id"`
+	Status     int      `json:"status"`
+	Extra1     string   `json:"extra1"`
+	Extra2     string   `json:"extra2"`
+	Extra3     string   `json:"extra3"`
+}
+
+type cmpSmallReq struct {
+	Name    string `json:"name"    v:"required|length:1,30#name is required"`
+	Age     int    `json:"age"     v:"between:1,100#age should be between 1 and 100"`
+	Email   string `json:"email"`
+	Address string `json:"address"`
+	Tags    string `json:"tags"`
+	Remark  string `json:"remark"`
+}
+
+type cmpSmallNoTagReq struct {
+	Name    string `json:"name"`
+	Age     int    `json:"age"`
+	Email   string `json:"email"`
+	Address string `json:"address"`
+	Tags    string `json:"tags"`
+	Remark  string `json:"remark"`
+}
+
+type allocBigRes struct {
+	Name string `json:"name"`
+}
+
+const allocBigJSONBody = `{"id":1,"name":"john","email":"john@example.com","phone":"1234567890",` +
+	`"age":18,"score":99.5,"active":true,"region":"cn","city":"shanghai",` +
+	`"address":"street 1","company":"acme","department":"dev","title":"engineer",` +
+	`"tags":["a","b","c"],"remark":"hello world","created_at":"2026-01-02 03:04:05",` +
+	`"updated_at":"2026-01-02 03:04:06","creator_id":2,"updater_id":3,"tenant_id":4,` +
+	`"status":1,"extra1":"x1","extra2":"x2","extra3":"x3"}`
+
+const allocBigQuery = "/bench?id=1&name=john&email=john@example.com&phone=1234567890" +
+	"&age=18&score=99.5&active=true&region=cn&city=shanghai" +
+	"&address=street+1&company=acme&department=dev&title=engineer" +
+	"&tags=a&remark=hello+world&created_at=2026-01-02+03%3A04%3A05" +
+	"&updated_at=2026-01-02+03%3A04%3A06&creator_id=2&updater_id=3&tenant_id=4" +
+	"&status=1&extra1=x1&extra2=x2&extra3=x3"
+
+const allocBigQueryRepeated = "/bench?id=1&name=john&email=john@example.com&phone=1234567890" +
+	"&age=18&score=99.5&active=true&region=cn&city=shanghai" +
+	"&address=street+1&company=acme&department=dev&title=engineer" +
+	"&tags=a&tags=b&tags=c&remark=hello+world&created_at=2026-01-02+03%3A04%3A05" +
+	"&updated_at=2026-01-02+03%3A04%3A06&creator_id=2&updater_id=3&tenant_id=4" +
+	"&status=1&extra1=x1&extra2=x2&extra3=x3"
+
+const cmpSmallJSONBody = `{"name":"john","age":18,"email":"john@example.com","address":"street 1","tags":"a,b","remark":"hello"}`
+
+const cmpSmallQuery = "/bench?name=john&age=18&email=john@example.com&address=street+1&tags=a,b&remark=hello"
+
+func allocBigHandler(ctx context.Context, req *allocBigReq) (*allocBigRes, error) {
+	return &allocBigRes{Name: req.Name}, nil
+}
+
+func allocBigHandlerNoTag(ctx context.Context, req *allocBigNoTagReq) (*allocBigRes, error) {
+	return &allocBigRes{Name: req.Name}, nil
+}
+
+func cmpSmallHandler(ctx context.Context, req *cmpSmallReq) (*allocBigRes, error) {
+	return &allocBigRes{Name: req.Name}, nil
+}
+
+func cmpSmallHandlerNoTag(ctx context.Context, req *cmpSmallNoTagReq) (*allocBigRes, error) {
+	return &allocBigRes{Name: req.Name}, nil
+}
+
+func newAllocBigServer(handler any) *Server {
+	s := GetServer("bench-alloc-" + guid.S())
+	s.sessionManager = gsession.New(time.Hour, gsession.NewStorageMemory())
+	s.SetDumpRouterMap(false)
+	s.BindHandler("POST:/bench", handler)
+	return s
+}
+
+func newAllocBigQueryServer(handler any) *Server {
+	s := GetServer("bench-alloc-query-" + guid.S())
+	s.sessionManager = gsession.New(time.Hour, gsession.NewStorageMemory())
+	s.SetDumpRouterMap(false)
+	s.BindHandler("GET:/bench", handler)
+	return s
+}
+
+func allocBigServe(b *testing.B, s *Server, method, path, contentType, body string) {
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
+	rec := httptest.NewRecorder()
+	s.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		b.Fatalf("%s %s: unexpected status %d", method, path, rec.Code)
+	}
+}
+
+func BenchmarkAllocInvest_RequestBuildOnly(b *testing.B) {
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		req := httptest.NewRequest(http.MethodPost, "/bench", strings.NewReader(allocBigJSONBody))
+		req.Header.Set("Content-Type", "application/json")
+		_ = httptest.NewRecorder()
+	}
+}
+
+func BenchmarkAllocInvest_JSONPost(b *testing.B) {
+	s := newAllocBigServer(allocBigHandler)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		allocBigServe(b, s, http.MethodPost, "/bench", "application/json", allocBigJSONBody)
+	}
+}
+
+func BenchmarkAllocInvest_JSONPost_NoTag(b *testing.B) {
+	s := newAllocBigServer(allocBigHandlerNoTag)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		allocBigServe(b, s, http.MethodPost, "/bench", "application/json", allocBigJSONBody)
+	}
+}
+
+func BenchmarkAllocInvest_QueryGet(b *testing.B) {
+	s := newAllocBigQueryServer(allocBigHandler)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		allocBigServe(b, s, http.MethodGet, allocBigQuery, "", "")
+	}
+}
+
+func BenchmarkAllocInvest_QueryGet_Repeated(b *testing.B) {
+	s := newAllocBigQueryServer(allocBigHandler)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		allocBigServe(b, s, http.MethodGet, allocBigQueryRepeated, "", "")
+	}
+}
+
+func BenchmarkCompare_SmallJSONPost(b *testing.B) {
+	s := newAllocBigServer(cmpSmallHandler)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		allocBigServe(b, s, http.MethodPost, "/bench", "application/json", cmpSmallJSONBody)
+	}
+}
+
+func BenchmarkCompare_SmallJSONPost_NoTag(b *testing.B) {
+	s := newAllocBigServer(cmpSmallHandlerNoTag)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		allocBigServe(b, s, http.MethodPost, "/bench", "application/json", cmpSmallJSONBody)
+	}
+}
+
+func BenchmarkCompare_SmallQueryGet(b *testing.B) {
+	s := newAllocBigQueryServer(cmpSmallHandler)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		allocBigServe(b, s, http.MethodGet, cmpSmallQuery, "", "")
+	}
+}
+
+var allocBigFormBody = url.Values{
+	"id":         {"1"},
+	"name":       {"john"},
+	"email":      {"john@example.com"},
+	"phone":      {"1234567890"},
+	"age":        {"18"},
+	"score":      {"99.5"},
+	"active":     {"true"},
+	"region":     {"cn"},
+	"city":       {"shanghai"},
+	"address":    {"street 1"},
+	"company":    {"acme"},
+	"department": {"dev"},
+	"title":      {"engineer"},
+	"tags":       {"a,b"},
+	"remark":     {"hello world"},
+	"created_at": {"2026-01-02 03:04:05"},
+	"updated_at": {"2026-01-02 03:04:06"},
+	"creator_id": {"2"},
+	"updater_id": {"3"},
+	"tenant_id":  {"4"},
+	"status":     {"1"},
+	"extra1":     {"x1"},
+	"extra2":     {"x2"},
+	"extra3":     {"x3"},
+}.Encode()
+
+func BenchmarkCompare_FormPost(b *testing.B) {
+	s := newAllocBigServer(allocBigHandler)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		allocBigServe(b, s, http.MethodPost, "/bench", "application/x-www-form-urlencoded", allocBigFormBody)
+	}
+}
