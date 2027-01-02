@@ -11,8 +11,10 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"testing"
 
+	"github.com/gogf/gf/v2/os/gfile"
 	"github.com/gogf/gf/v2/test/gtest"
 	"github.com/gogf/gf/v2/text/gstr"
 )
@@ -167,5 +169,48 @@ func Test_LevelPrefix(t *testing.T) {
 		l.Error(ctx, "test3")
 		t.Assert(gstr.Contains(buffer.String(), defaultLevelPrefixes[LEVEL_ERRO]), false)
 		t.Assert(gstr.Contains(buffer.String(), "error"), true)
+	})
+}
+
+func Test_rotatingFile_filter(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		var (
+			path  = gfile.Temp("glog")
+			match = func(pattern, name string) bool {
+				f := &rotatingFile{path: path, file: pattern}
+				return len(f.filter(map[string][]string{filepath.FromSlash(name): {"file"}})) > 0
+			}
+		)
+		t.Assert(match("access.log", "access.log"), true)
+		t.Assert(match("./access.log", "access.log"), true)
+		t.Assert(match("access.log", "sub/access.log"), false)
+		t.Assert(match("access.log", "my-access.log"), false)
+
+		t.Assert(match("{Y-m-d}.log", "2020-01-01.log"), true)
+		t.Assert(match("{Y-m-d}.log", "access-2020-01-01.log"), false)
+		t.Assert(match("{Y-m-d}.log", "sub/2020-01-01.log"), false)
+		t.Assert(match("{Y-m-d}.log", "2020-01-01xlog"), false)
+		t.Assert(match("{Y-m-d}.log", "20200101.log"), false)
+		t.Assert(match("app-{Ymd}.log", "app-42.log"), false)
+		t.Assert(match("app-{Ymd}.log", "app-20261231.log"), true)
+		t.Assert(match("{Y-m-d}.log", "2026-1-1.log"), false)
+		t.Assert(match("{Y-n-j}.log", "2026-1-1.log"), true)
+		t.Assert(match("{Y-n-j}.log", "26-11-21.log"), false)
+		t.Assert(match("{Y-z}.log", "2026-352.log"), true)
+		t.Assert(match("{U}.log", "1735689600.log"), true)
+		t.Assert(match(`app-{\Y}.log`, "app-Y.log"), true)
+		t.Assert(match(`app-{\Y}.log`, "app-audit.log"), false)
+		t.Assert(match("app-{Q7-Y}.log", "app-Q7-2026.log"), true)
+		t.Assert(match("app-{Q7-Y}.log", "app-Q2-2026.log"), false)
+		t.Assert(match("app-{Q7-Y}.log", "app-F7-2026.log"), false)
+		t.Assert(match("{Y/m/d}.log", "2020/01/01.log"), true)
+		t.Assert(match("{Y/m}/{d}.log", "2020/01/01.log"), true)
+
+		// Multiple formats, formats without leading zeros, names of days and months.
+		t.Assert(match("{Ym}-app-{d}.log", "202001-app-01.log"), true)
+		t.Assert(match("{Ym}-app-{d}.log", "202001-api-01.log"), false)
+		t.Assert(match("app-{j}.log", "app-1.log"), true)
+		t.Assert(match("app-{D.M}.log", "app-Mon.Jan.log"), true)
+		t.Assert(match("app-{D.M}.log", "app-1.2.log"), false)
 	})
 }
