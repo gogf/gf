@@ -50,10 +50,17 @@ func (b *WhereBuilder) Clone() *WhereBuilder {
 // Build builds current WhereBuilder and returns the condition string and parameters.
 func (b *WhereBuilder) Build() (conditionWhere string, conditionArgs []any) {
 	var (
-		ctx                         = b.model.GetCtx()
-		autoPrefix                  = b.model.getAutoPrefix()
-		tableForMappingAndFiltering = b.model.tables
+		ctx                          = b.model.GetCtx()
+		autoPrefix                   = b.model.getAutoPrefix()
+		schemaForMappingAndFiltering = b.model.schema
+		tableForMappingAndFiltering  = b.model.tables
 	)
+	if actualSchema, err := b.model.getActualSchema(ctx, schemaForMappingAndFiltering); err == nil {
+		schemaForMappingAndFiltering = actualSchema
+	}
+	if actualTable, err := b.model.getActualTable(ctx, tableForMappingAndFiltering); err == nil {
+		tableForMappingAndFiltering = actualTable
+	}
 	if len(b.whereHolder) > 0 {
 		for _, holder := range b.whereHolder {
 			if holder.Prefix == "" {
@@ -65,7 +72,7 @@ func (b *WhereBuilder) Build() (conditionWhere string, conditionArgs []any) {
 					WhereHolder: holder,
 					OmitNil:     b.model.option&optionOmitNilWhere > 0,
 					OmitEmpty:   b.model.option&optionOmitEmptyWhere > 0,
-					Schema:      b.model.schema,
+					Schema:      schemaForMappingAndFiltering,
 					Table:       tableForMappingAndFiltering,
 				})
 				if len(newWhere) > 0 {
@@ -84,7 +91,7 @@ func (b *WhereBuilder) Build() (conditionWhere string, conditionArgs []any) {
 					WhereHolder: holder,
 					OmitNil:     b.model.option&optionOmitNilWhere > 0,
 					OmitEmpty:   b.model.option&optionOmitEmptyWhere > 0,
-					Schema:      b.model.schema,
+					Schema:      schemaForMappingAndFiltering,
 					Table:       tableForMappingAndFiltering,
 				})
 				if len(newWhere) > 0 {

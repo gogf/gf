@@ -149,18 +149,19 @@ func (h *HookSelectInput) Next(ctx context.Context) (result Result, err error) {
 			return
 		}
 	}
+	var db = h.Model.db
 	// Schema change.
 	if h.Schema != "" && h.Schema != h.originalSchemaName.String() {
-		h.link, err = h.Model.db.GetCore().SlaveLink(h.Schema)
+		h.link, err = db.GetCore().SlaveLink(h.Schema)
 		if err != nil {
 			return
 		}
-		h.Model.db.GetCore().schema = h.Schema
-		defer func() {
-			h.Model.db.GetCore().schema = h.originalSchemaName.String()
-		}()
+		db, err = db.GetCore().withSchema(h.Schema)
+		if err != nil {
+			return
+		}
 	}
-	return h.Model.db.DoSelect(ctx, h.link, toBeCommittedSql, h.Args...)
+	return db.DoSelect(ctx, h.link, toBeCommittedSql, h.Args...)
 }
 
 // Next calls the next hook handler.
@@ -189,18 +190,19 @@ func (h *HookInsertInput) Next(ctx context.Context) (result sql.Result, err erro
 
 	// No need to handle table change.
 
+	var db = h.Model.db
 	// Schema change.
 	if h.Schema != "" && h.Schema != h.originalSchemaName.String() {
-		h.link, err = h.Model.db.GetCore().MasterLink(h.Schema)
+		h.link, err = db.GetCore().MasterLink(h.Schema)
 		if err != nil {
 			return
 		}
-		h.Model.db.GetCore().schema = h.Schema
-		defer func() {
-			h.Model.db.GetCore().schema = h.originalSchemaName.String()
-		}()
+		db, err = db.GetCore().withSchema(h.Schema)
+		if err != nil {
+			return
+		}
 	}
-	return h.Model.db.DoInsert(ctx, h.link, h.Table, h.Data, h.Option)
+	return db.DoInsert(ctx, h.link, h.Table, h.Data, h.Option)
 }
 
 // Next calls the next hook handler.
@@ -236,18 +238,19 @@ func (h *HookUpdateInput) Next(ctx context.Context) (result sql.Result, err erro
 
 	// No need to handle table change.
 
+	var db = h.Model.db
 	// Schema change.
 	if h.Schema != "" && h.Schema != h.originalSchemaName.String() {
-		h.link, err = h.Model.db.GetCore().MasterLink(h.Schema)
+		h.link, err = db.GetCore().MasterLink(h.Schema)
 		if err != nil {
 			return
 		}
-		h.Model.db.GetCore().schema = h.Schema
-		defer func() {
-			h.Model.db.GetCore().schema = h.originalSchemaName.String()
-		}()
+		db, err = db.GetCore().withSchema(h.Schema)
+		if err != nil {
+			return
+		}
 	}
-	return h.Model.db.DoUpdate(ctx, h.link, h.Table, h.Data, h.Condition, h.Args...)
+	return db.DoUpdate(ctx, h.link, h.Table, h.Data, h.Condition, h.Args...)
 }
 
 // Next calls the next hook handler.
@@ -283,18 +286,19 @@ func (h *HookDeleteInput) Next(ctx context.Context) (result sql.Result, err erro
 
 	// No need to handle table change.
 
+	var db = h.Model.db
 	// Schema change.
 	if h.Schema != "" && h.Schema != h.originalSchemaName.String() {
-		h.link, err = h.Model.db.GetCore().MasterLink(h.Schema)
+		h.link, err = db.GetCore().MasterLink(h.Schema)
 		if err != nil {
 			return
 		}
-		h.Model.db.GetCore().schema = h.Schema
-		defer func() {
-			h.Model.db.GetCore().schema = h.originalSchemaName.String()
-		}()
+		db, err = db.GetCore().withSchema(h.Schema)
+		if err != nil {
+			return
+		}
 	}
-	return h.Model.db.DoDelete(ctx, h.link, h.Table, h.Condition, h.Args...)
+	return db.DoDelete(ctx, h.link, h.Table, h.Condition, h.Args...)
 }
 
 // Hook sets the hook functions for current model.

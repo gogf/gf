@@ -62,6 +62,32 @@ func (c *Core) Ctx(ctx context.Context) DB {
 	return newCore.db
 }
 
+// withSchema returns a shallow-copied DB with its Core.schema set to `schema`
+// without mutating the receiver Core.
+func (c *Core) withSchema(schema string) (DB, error) {
+	if schema == "" || schema == c.schema {
+		return c.db, nil
+	}
+	var (
+		err        error
+		newCore    = &Core{}
+		configNode = c.db.GetConfig()
+	)
+	*newCore = *c
+	newCore.schema = schema
+	if driver, ok := driverMap[configNode.Type]; ok {
+		newCore.db, err = driver.New(newCore, configNode)
+		if err != nil {
+			return nil, err
+		}
+		if newCore.ctx != nil {
+			newCore.ctx = WithDB(newCore.ctx, newCore.db)
+		}
+		return newCore.db, nil
+	}
+	return c.db, nil
+}
+
 // GetCtx returns the context for current DB.
 // It returns `context.Background()` is there's no context previously set.
 func (c *Core) GetCtx() context.Context {

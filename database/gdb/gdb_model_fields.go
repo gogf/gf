@@ -226,7 +226,16 @@ func (m *Model) GetFieldsExStr(fields string, prefix ...string) (string, error) 
 
 // HasField determine whether the field exists in the table.
 func (m *Model) HasField(field string) (bool, error) {
-	return m.db.GetCore().HasField(m.GetCtx(), m.tablesInit, field)
+	ctx := m.GetCtx()
+	schema, err := m.getActualSchema(ctx, m.schema)
+	if err != nil {
+		return false, err
+	}
+	table, err := m.getActualTable(ctx, m.tablesInit)
+	if err != nil {
+		return false, err
+	}
+	return m.db.GetCore().HasField(ctx, table, field, schema)
 }
 
 // getFieldsFrom retrieves, filters and returns fields name from table `table`.
