@@ -9,12 +9,40 @@ package pgsql_test
 import (
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/frame/g"
 	"github.com/gogf/gf/v2/test/gtest"
 )
+
+// Test_Field_TimestampPrecision checks how lib/pq returns both timestamp variants in one row.
+func Test_Field_TimestampPrecision(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		// Use a separate connection to the fixture database with its own session zone.
+		node := *db.GetConfig()
+		node.Link = ""
+		node.Name = db.GetSchema()
+		node.Timezone = "Asia/Shanghai"
+		conn, err := gdb.New(node)
+		t.AssertNil(err)
+		defer func() {
+			t.AssertNil(conn.Close(ctx))
+		}()
+		row, err := conn.GetOne(ctx,
+			"SELECT CAST(? AS timestamp(6)) AS wall, CAST(? AS timestamp(6) with time zone) AS instant",
+			"2026-12-08 12:00:00.123456", "2026-12-08 12:00:00.123456+00",
+		)
+		t.AssertNil(err)
+		wall := row["wall"].GTime()
+		t.Assert(wall.Location().String(), node.Timezone)
+		t.Assert(wall.Time.Format("2006-01-02 15:04:05.000000"), "2026-12-08 12:00:00.123456")
+		want := time.Date(2026, 12, 8, 12, 0, 0, 123456000, time.UTC)
+		t.Assert(row["instant"].GTime().UnixMicro(), want.UnixMicro())
+	})
+}
 
 // Test_TableFields tests the TableFields method for retrieving table field information
 func Test_TableFields(t *testing.T) {
