@@ -147,25 +147,30 @@ func (m *softTimeMaintainer) GetFieldInfo(
 func (m *softTimeMaintainer) getSoftFieldNameAndType(
 	ctx context.Context, schema, table string, candidateFields []string,
 ) (fieldName string, fieldType LocalType) {
-	// Models of the same table in different schemas must not share the cached field type.
-	// The lookup keeps an empty schema for the driver to resolve its default, while the
-	// cache key needs the configured name of that default.
-	lookupSchema := gutil.GetOrDefaultStr(m.schema, schema)
-	cacheKeySchema := lookupSchema
-	if cacheKeySchema == "" {
-		cacheKeySchema = m.db.GetSchema()
+	metadataCtx := m.GetCtx()
+	parsedTable := m.db.GetTableNameForFields(table)
+	lookupTable, lookupSchema, err := m.tableFieldsTarget(metadataCtx, parsedTable, schema)
+	if err != nil {
+		return "", LocalTypeUndefined
 	}
-	// The key uses the table name as ClearTableFields receives it, without quotes, alias or
-	// schema parts, so that clearing the fields of a table also clears this metadata.
-	charL, charR := m.db.GetChars()
-	cacheKeyTable := gstr.Trim(m.db.GetTableNameForFields(table), charL+charR)
+	cacheKeySchema := gutil.GetOrDefaultStr(m.db.GetSchema(), lookupSchema)
+	cacheKeyTable, normalized, err := m.db.GetCore().normalizeTableFieldsName(metadataCtx, parsedTable, cacheKeySchema)
+	if err != nil {
+		return "", LocalTypeUndefined
+	}
+	if !normalized {
+		charL, charR := m.db.GetChars()
+		cacheKeyTable = gstr.Trim(cacheKeyTable, charL+charR)
+	}
 	cacheKey := genSoftTimeFieldNameTypeCacheKey(cacheKeySchema, cacheKeyTable, candidateFields)
+	if lookupTable != parsedTable {
+		// Keep the logical table prefix for eviction without sharing metadata across shards.
+		cacheKey += "#" + lookupTable
+	}
 
-	// Try to get from cache
 	cache := m.db.GetCore().GetInnerMemCache()
 	result, err := cache.GetOrSetFunc(ctx, cacheKey, func(ctx context.Context) (any, error) {
-		// Get table fields
-		fieldsMap, err := m.TableFields(table, lookupSchema)
+		fieldsMap, err := m.db.TableFields(metadataCtx, lookupTable, lookupSchema)
 		if err != nil || len(fieldsMap) == 0 {
 			return nil, err
 		}

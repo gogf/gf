@@ -198,7 +198,7 @@ func (m *Model) Insert(data ...any) (result sql.Result, err error) {
 	if len(data) > 0 {
 		return m.Data(data...).Insert()
 	}
-	return m.doInsertWithOption(ctx, InsertOptionDefault)
+	return m.doInsertWithOption(ctx, InsertOptionDefault, false)
 }
 
 // InsertAndGetId performs action Insert and returns the last insert id that automatically generated.
@@ -207,7 +207,7 @@ func (m *Model) InsertAndGetId(data ...any) (lastInsertId int64, err error) {
 	if len(data) > 0 {
 		return m.Data(data...).InsertAndGetId()
 	}
-	result, err := m.doInsertWithOption(ctx, InsertOptionDefault)
+	result, err := m.doInsertWithOption(ctx, InsertOptionDefault, true)
 	if err != nil {
 		return 0, err
 	}
@@ -222,7 +222,7 @@ func (m *Model) InsertIgnore(data ...any) (result sql.Result, err error) {
 	if len(data) > 0 {
 		return m.Data(data...).InsertIgnore()
 	}
-	return m.doInsertWithOption(ctx, InsertOptionIgnore)
+	return m.doInsertWithOption(ctx, InsertOptionIgnore, false)
 }
 
 // Replace does "REPLACE INTO ..." statement for the model.
@@ -233,7 +233,7 @@ func (m *Model) Replace(data ...any) (result sql.Result, err error) {
 	if len(data) > 0 {
 		return m.Data(data...).Replace()
 	}
-	return m.doInsertWithOption(ctx, InsertOptionReplace)
+	return m.doInsertWithOption(ctx, InsertOptionReplace, false)
 }
 
 // Save does "INSERT INTO ... ON DUPLICATE KEY UPDATE..." statement for the model.
@@ -247,16 +247,16 @@ func (m *Model) Save(data ...any) (result sql.Result, err error) {
 	if len(data) > 0 {
 		return m.Data(data...).Save()
 	}
-	return m.doInsertWithOption(ctx, InsertOptionSave)
+	return m.doInsertWithOption(ctx, InsertOptionSave, false)
 }
 
 // doInsertWithOption inserts data with option parameter.
-func (m *Model) doInsertWithOption(ctx context.Context, insertOption InsertOption) (result sql.Result, err error) {
+func (m *Model) doInsertWithOption(ctx context.Context, insertOption InsertOption, returnGeneratedID bool) (result sql.Result, err error) {
 	if err = m.checkPartitionForWrite(partitionOperationOfInsert(insertOption)); err != nil {
 		return nil, err
 	}
 	defer func() {
-		if err == nil {
+		if err == nil || result != nil {
 			m.checkAndRemoveSelectCache(ctx)
 		}
 	}()
@@ -329,6 +329,7 @@ func (m *Model) doInsertWithOption(ctx context.Context, insertOption InsertOptio
 	if err != nil {
 		return result, err
 	}
+	doInsertOption.ReturnGeneratedID = returnGeneratedID
 
 	in := &HookInsertInput{
 		internalParamHookInsert: internalParamHookInsert{

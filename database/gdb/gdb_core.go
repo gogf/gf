@@ -119,7 +119,7 @@ func (c *Core) Close(ctx context.Context) (err error) {
 			if err != nil {
 				err = gerror.WrapCode(gcode.CodeDbOperationError, err, `db.Close failed`)
 			}
-			intlog.Printf(ctx, `close link: %s, err: %v`, gconv.String(k), err)
+			intlog.Printf(ctx, `close connection for driver %q, success: %t`, k.Type, err == nil)
 			if err != nil {
 				return
 			}
@@ -473,24 +473,26 @@ func (c *Core) DoInsert(ctx context.Context, link Link, table string, list List,
 		keyListMap.Set(tmpKeysInSequenceStr, itemList)
 	}
 	if keyListMap.Size() > 1 {
-		var (
-			tmpResult    sql.Result
-			sqlResult    SqlResult
-			rowsAffected int64
-		)
+		var sqlResult SqlResult
 		for _, value := range keyListMap.Iterator {
-			tmpResult, err = c.DoInsert(ctx, link, table, value.(List), option)
-			if err != nil {
-				break
+			tmpResult, insertErr := c.DoInsert(ctx, link, table, value.(List), option)
+			if tmpResult != nil {
+				rowsAffected, affectedErr := tmpResult.RowsAffected()
+				if affectedErr == nil {
+					sqlResult.Result = tmpResult
+					sqlResult.Affected += rowsAffected
+				} else if insertErr == nil {
+					insertErr = affectedErr
+				}
 			}
-			rowsAffected, err = tmpResult.RowsAffected()
-			if err != nil {
-				break
+			if insertErr != nil {
+				if sqlResult.Result == nil {
+					return tmpResult, insertErr
+				}
+				return &sqlResult, insertErr
 			}
-			sqlResult.Result = tmpResult
-			sqlResult.Affected += rowsAffected
 		}
-		return &sqlResult, err
+		return &sqlResult, nil
 	}
 
 	keys, err = c.fieldsToSequence(ctx, table, keys)
@@ -546,6 +548,9 @@ func (c *Core) DoInsert(ctx context.Context, link Link, table string, list List,
 				onDuplicateStr,
 			), params...)
 			if err != nil {
+				if stdSqlResult == nil && batchResult.Result != nil {
+					return batchResult, err
+				}
 				return stdSqlResult, err
 			}
 			if affectedRows, err = stdSqlResult.RowsAffected(); err != nil {
@@ -760,24 +765,20 @@ func (c *Core) SetTableFields(ctx context.Context, table string, fields map[stri
 	if table == "" {
 		return gerror.NewCode(gcode.CodeInvalidParameter, "table name cannot be empty")
 	}
-	charL, charR := c.db.GetChars()
-	table = gstr.Trim(table, charL+charR)
-	if gstr.Contains(table, " ") {
-		return gerror.NewCode(
-			gcode.CodeInvalidParameter,
-			"function TableFields supports only single table operations",
-		)
+	database := gutil.GetOrDefaultStr(c.db.GetSchema(), schema...)
+	name, normalized, err := c.normalizeTableFieldsName(ctx, table, database)
+	if err != nil {
+		return err
 	}
-	var (
-		innerMemCache = c.GetInnerMemCache()
-		// prefix:group@schema#table
-		cacheKey = genTableFieldsCacheKey(
-			c.db.GetGroup(),
-			gutil.GetOrDefaultStr(c.db.GetSchema(), schema...),
-			table,
-		)
-	)
-	return innerMemCache.Set(ctx, cacheKey, fields, gcache.DurationNoExpire)
+	if !normalized {
+		charL, charR := c.db.GetChars()
+		name = gstr.Trim(table, charL+charR)
+		if gstr.Contains(name, " ") {
+			return gerror.NewCode(gcode.CodeInvalidParameter, "function TableFields supports only single table operations")
+		}
+	}
+	cacheKey := genTableFieldsCacheKey(c.db.GetGroup(), database, name)
+	return c.GetInnerMemCache().Set(ctx, cacheKey, fields, gcache.DurationNoExpire)
 }
 
 // GetTablesWithCache retrieves and returns the table names of current database with cache.

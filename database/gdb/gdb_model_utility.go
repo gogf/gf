@@ -7,6 +7,7 @@
 package gdb
 
 import (
+	"context"
 	"time"
 
 	"github.com/gogf/gf/v2/container/gset"
@@ -32,11 +33,17 @@ func (m *Model) QuoteWord(s string) string {
 //
 // Also see DriverMysql.TableFields.
 func (m *Model) TableFields(tableStr string, schema ...string) (fields map[string]*TableField, err error) {
-	var (
-		ctx        = m.GetCtx()
-		usedTable  = m.db.GetTableNameForFields(tableStr)
-		usedSchema = gutil.GetOrDefaultStr(m.schema, schema...)
-	)
+	ctx := m.GetCtx()
+	table, database, err := m.tableFieldsTarget(ctx, m.db.GetTableNameForFields(tableStr), schema...)
+	if err != nil {
+		return nil, err
+	}
+	return m.db.TableFields(ctx, table, database)
+}
+
+// tableFieldsTarget resolves a parsed table name to its physical shard and schema.
+func (m *Model) tableFieldsTarget(ctx context.Context, table string, schema ...string) (usedTable, usedSchema string, err error) {
+	usedSchema = gutil.GetOrDefaultStr(m.schema, schema...)
 	// Strip quote characters from schema name, as it may come from cross-database
 	// table parsing (e.g., `schema`.`table`) and contain database-specific quote chars.
 	charL, charR := m.db.GetChars()
@@ -46,13 +53,13 @@ func (m *Model) TableFields(tableStr string, schema ...string) (fields map[strin
 	// Sharding feature.
 	usedSchema, err = m.getActualSchema(ctx, usedSchema)
 	if err != nil {
-		return nil, err
+		return "", "", err
 	}
-	usedTable, err = m.getActualTable(ctx, usedTable)
+	usedTable, err = m.getActualTable(ctx, table)
 	if err != nil {
-		return nil, err
+		return "", "", err
 	}
-	return m.db.TableFields(ctx, usedTable, usedSchema)
+	return usedTable, usedSchema, nil
 }
 
 // getModel creates and returns a cloned model of current model if `safe` is true, or else it returns

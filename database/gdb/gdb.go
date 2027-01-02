@@ -671,6 +671,9 @@ type DoInsertOption struct {
 
 	// BatchCount is the batch count for batch inserting.
 	BatchCount int
+
+	// ReturnGeneratedID indicates that the caller will request LastInsertId from the result.
+	ReturnGeneratedID bool
 }
 
 // TableField is the struct for table field.

@@ -8,6 +8,7 @@ package gdb
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/gogf/gf/v2/test/gtest"
@@ -365,6 +366,16 @@ func Test_parseConfigNodeLink_WithType(t *testing.T) {
 		t.AssertNil(err)
 		t.Assert(newNode.Timezone, ``)
 		t.Assert(newNode.Extra, `Time_Zone=%27%2B08%3A00%27&parseTime=True`)
+	})
+}
+
+// Test_InvalidLinkDoesNotExposeCredentials checks errors returned before a driver opens.
+func Test_InvalidLinkDoesNotExposeCredentials(t *testing.T) {
+	gtest.C(t, func(t *gtest.T) {
+		const secret = "synthetic-link-secret"
+		_, err := parseConfigNodeLink(&ConfigNode{Link: "gbase8s://example:" + secret + "@db.example"})
+		t.AssertNE(err, nil)
+		t.Assert(strings.Contains(err.Error(), secret), false)
 	})
 }
 
