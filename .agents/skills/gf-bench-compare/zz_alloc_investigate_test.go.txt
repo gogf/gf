@@ -148,12 +148,16 @@ func newAllocBigQueryServer(handler any) *Server {
 	return s
 }
 
-func allocBigServe(s *Server, method, path, contentType, body string) {
+func allocBigServe(b *testing.B, s *Server, method, path, contentType, body string) {
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
 	}
-	s.ServeHTTP(httptest.NewRecorder(), req)
+	rec := httptest.NewRecorder()
+	s.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		b.Fatalf("%s %s: unexpected status %d", method, path, rec.Code)
+	}
 }
 
 func BenchmarkAllocInvest_RequestBuildOnly(b *testing.B) {
@@ -171,7 +175,7 @@ func BenchmarkAllocInvest_JSONPost(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		allocBigServe(s, http.MethodPost, "/bench", "application/json", allocBigJSONBody)
+		allocBigServe(b, s, http.MethodPost, "/bench", "application/json", allocBigJSONBody)
 	}
 }
 
@@ -180,7 +184,7 @@ func BenchmarkAllocInvest_JSONPost_NoTag(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		allocBigServe(s, http.MethodPost, "/bench", "application/json", allocBigJSONBody)
+		allocBigServe(b, s, http.MethodPost, "/bench", "application/json", allocBigJSONBody)
 	}
 }
 
@@ -189,7 +193,7 @@ func BenchmarkAllocInvest_QueryGet(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		allocBigServe(s, http.MethodGet, allocBigQuery, "", "")
+		allocBigServe(b, s, http.MethodGet, allocBigQuery, "", "")
 	}
 }
 
@@ -198,7 +202,7 @@ func BenchmarkAllocInvest_QueryGet_Repeated(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		allocBigServe(s, http.MethodGet, allocBigQueryRepeated, "", "")
+		allocBigServe(b, s, http.MethodGet, allocBigQueryRepeated, "", "")
 	}
 }
 
@@ -207,7 +211,7 @@ func BenchmarkCompare_SmallJSONPost(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		allocBigServe(s, http.MethodPost, "/bench", "application/json", cmpSmallJSONBody)
+		allocBigServe(b, s, http.MethodPost, "/bench", "application/json", cmpSmallJSONBody)
 	}
 }
 
@@ -216,7 +220,7 @@ func BenchmarkCompare_SmallJSONPost_NoTag(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		allocBigServe(s, http.MethodPost, "/bench", "application/json", cmpSmallJSONBody)
+		allocBigServe(b, s, http.MethodPost, "/bench", "application/json", cmpSmallJSONBody)
 	}
 }
 
@@ -225,7 +229,7 @@ func BenchmarkCompare_SmallQueryGet(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		allocBigServe(s, http.MethodGet, cmpSmallQuery, "", "")
+		allocBigServe(b, s, http.MethodGet, cmpSmallQuery, "", "")
 	}
 }
 
@@ -261,6 +265,6 @@ func BenchmarkCompare_FormPost(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		allocBigServe(s, http.MethodPost, "/bench", "application/x-www-form-urlencoded", allocBigFormBody)
+		allocBigServe(b, s, http.MethodPost, "/bench", "application/x-www-form-urlencoded", allocBigFormBody)
 	}
 }

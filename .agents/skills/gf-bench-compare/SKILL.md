@@ -24,7 +24,7 @@ compatibility: 需要 git、Docker（官方 golang:1.25 镜像）、bash；容�
 
 ## 环境与目录约定
 
-- 开始前先确认环境可用：`docker info` 正常、`docker run --rm golang:1.25 go version` 可运行（本地无镜像时首次会联网拉取）、当前仓库能建 git worktree、宿主 `GOMODCACHE`/`GOCACHE` 存在可挂载；任一不满足就停下告诉用户缺什么，不要继续。
+- 开始前先确认环境可用：`docker info` 正常、`docker run --rm golang:1.25 go version` 可运行（本地无镜像时首次会联网拉取）、当前仓库能建 git worktree、模块/构建缓存有可用挂载源（宿主 `GOMODCACHE`/`GOCACHE` 存在可挂载，或改用命名 Docker 卷）；任一不满足就停下告诉用户缺什么，不要继续。
 - worktree：`.worktree/perf-base`、`.worktree/perf-target`；若 `.worktree` 未被 `.git/info/exclude`/`.gitignore` 排除，先加入排除或改用仓库外临时目录。
 - 基准产物：`<TEMP>/gf2-bench/`（按本机临时目录自定，如 `/tmp/gf2-bench`、`$TEMP/gf2-bench`）；文件按 `<类型>-<side>-r<n>.txt` 命名（如 `ghttp-target-r1.txt`、`comp-base-r1.txt`、`focus-target-r2.txt`）。
 - 本 skill 附带文件：`zz_alloc_investigate_test.go.txt`（请求级公开 API 基准）、`zz_gstr_bench_test.go.txt`（gstr.Parse 组件基准）、`parse_bench.py`（可选解析脚本，需要 Python 3）。
@@ -54,7 +54,7 @@ git worktree add .worktree/perf-target <target> --detach
 找出两侧基准文件差异（比较 blob hash）：
 
 ```bash
-git grep -l '^func Benchmark' <ref> -- '*_test.go'   # 两侧各自列出后比较
+git grep -l '^func Benchmark' <ref> -- '*_test.go' ':!contrib/*' ':!cmd/*' ':!examples/*'   # 两侧各自列出后比较
 git rev-parse <ref>:<path>                           # 同路径比较 blob 是否一致
 ```
 
@@ -69,7 +69,7 @@ git rev-parse <ref>:<path>                           # 同路径比较 blob 是�
 
 - 负载：24 字段 `allocBigReq`（4 条 v 规则、含 tags 切片）+ 无标签版；6 字段 `cmpSmallReq`（2 条 v 规则）。
 - 场景：JSON POST、JSON NoTag、Query GET、Query 重复 key、Form POST（24 字段 `url.Values.Encode()`）、RequestBuildOnly（脚手架对照）。
-- 要点：`GetServer(name+guid.S())` 后必须 `s.sessionManager = gsession.New(time.Hour, gsession.NewStorageMemory())`、`SetDumpRouterMap(false)`；handler 入参结构体名以 `Req` 结尾；请求 `httptest.NewRequest` + `s.ServeHTTP(httptest.NewRecorder(), req)`。
+- 要点：`GetServer(name+guid.S())` 后必须 `s.sessionManager = gsession.New(time.Hour, gsession.NewStorageMemory())`、`SetDumpRouterMap(false)`；handler 入参结构体名以 `Req` 结尾；请求 `httptest.NewRequest` + `s.ServeHTTP`，记录器校验状态码 200（非 200 立即 `b.Fatal`，避免静默测到错误路径）。
 - 运行：按 A→B→B→A 顺序交替 4 轮，每轮 `-count 3`，合并取中位数；替换下面的 worktree 侧与输出文件名：
 
 ```bash
@@ -77,12 +77,12 @@ MSYS_NO_PATHCONV=1 docker run --rm \
   -v "<repo>/.worktree/perf-target:/gf" -v "<bench-out>:/out" \
   -v <gomod-cache>:/go/pkg/mod -v <gocache>:/root/.cache/go-build \
   -w /gf -e TZ=Asia/Shanghai golang:1.25 \
-  bash -c 'go test ./net/ghttp/ -run "^$" -bench "BenchmarkAllocInvest|BenchmarkCompare_Small" -benchtime 20000x -count 3 > /out/ghttp-target-r1.txt 2>&1'
+  bash -c 'go test ./net/ghttp/ -run "^$" -bench "BenchmarkAllocInvest|BenchmarkCompare_" -benchtime 20000x -count 3 > /out/ghttp-target-r1.txt 2>&1'
 ```
 
 ## 4. 组件级基准（范围含组件级时执行）
 
-- 选包：按第 1 节确认的范围——全包筛选（`git grep -l '^func Benchmark' <ref> -- '*_test.go'` 取路径所在包）或指定包。常测：gjson、gconv、gstr/gregex、gvalid/gstructs/gmeta、gmap/garray/gset/glist/gvar/gtype/gring/gqueue/gpool、gcache、gtime、gfpool、gtimer、gcron、deepcopy、instance、gi18n、gcfg、gutil、grand、guid、gerror、internal/utils；`net/ghttp` 走第 3 节，`os/grpool`、`encoding/ghash` 不测（见第 5 节）。
+- 选包：按第 1 节确认的范围——全包筛选（`git grep -l '^func Benchmark' <ref> -- '*_test.go' ':!contrib/*' ':!cmd/*' ':!examples/*'` 取路径所在包；contrib/cmd/examples 是独立 Go 模块，不在根模块跑）或指定包。常测：gjson、gconv、gstr/gregex、gvalid/gstructs/gmeta、gmap/garray/gset/glist/gvar/gtype/gring/gqueue/gpool、gcache、gtime、gfpool、gtimer、gcron、deepcopy、instance、gi18n、gcfg、gutil、grand、guid、gerror、internal/utils；`net/ghttp` 走第 3 节，`os/grpool`、`encoding/ghash` 不测（见第 5 节）。
 - 同步基准文件与编译检查同第 2 节。
 - 筛选轮（全包时）：`-p 1 <pkgs> -run '^$' -bench . -benchmem -benchtime 100ms -count 3`，交替 2 轮；抓出 `|CPU|>=5%`、B/op 或 allocs 变化的条目。
 - 聚焦轮（筛选轮有变化的包与关键包）：`-benchtime 200ms -count 5`，交替 2 轮。
@@ -116,10 +116,10 @@ git diff <base> <target> -- <pkg> ':!*_test.go'                        # 看实�
 **给用户的回复**（先结论后数据，不复述过程）：
 
 - 开头一句话结论：基线/目标（ref + commit + 日期）、总体幅度、主要收益、主要代价。
-- 请求级表：场景 | 基线 | 目标 | 分配 | allocs | CPU；注明含 `httptest` 脚手架（5524B/13 allocs/约 1.6µs）并给出扣脚手架净额；功能变化（如重复 key 绑定全部值）单独注明。
+- 请求级表：场景 | 基线 | 目标 | 分配 | allocs | CPU；注明含 `httptest` 脚手架并给出扣脚手架净额，脚手架成本取当次 `BenchmarkAllocInvest_RequestBuildOnly` 实测值（24 字段 JSON POST 的请求构造开销），不照抄历史数字；功能变化（如重复 key 绑定全部值）单独注明。
 - 组件级表按组件分组（gjson、gconv、gstr/gregex、gvalid/gstructs/gmeta、实例/配置/定时/时间、gutil/utils/deepcopy、gfpool、容器与其他）；无变化或噪声内的组件一句带过。
 - 变化来源：PR 号 + 合并日期 + 对哪项数字有影响；代价/回归清单：项 | 变化幅度 | 来源 PR（写清绝对量）。
-- 换算类指标写清口径与公式：单核吞吐 = 1s ÷ 每请求耗时；分配速率换算 = 分配速率 ÷ 每请求净分配；GC 为固定请求数内 `gctrace` 计数。
+- 换算类指标写清口径与公式：单核吞吐 = 1s ÷ 每请求耗时；给定分配速率下的等效吞吐 = 分配速率 ÷ 每请求净分配；GC 为固定请求数内 `gctrace` 计数。
 - 表格必须写明单元格顺序与单位（请求级 `分配 / allocs / CPU`，组件级 `耗时 / 分配 / allocs`），首次出现的内部函数名/基准名给一句中文解释，避免裸数字和内部术语。
 - 伪变化与不可比项一句话说明；噪声内或方向不一致的数字不写进结论。
 - 说明原始数据归档位置（`<TEMP>/gf2-bench/`）。
@@ -130,4 +130,4 @@ git diff <base> <target> -- <pkg> ':!*_test.go'                        # 看实�
 - 对外口径：环境写通用描述（如“Linux 容器，Go 1.25，12 线程”），不写本机路径、脚本名、worktree、本机文档引用、CPU 型号。
 - 结构：基线/目标 → 测试方法（含排除项）→ 请求级表与要点 → 组件级表 → 变化来源 → 代价/回归清单；除用户要求外不写「剩余优化空间/后续建议」等扩展段落。
 
-**收尾**：原始输出、基准文件、脚本存 `<TEMP>/gf2-bench/`；`git worktree remove --force .worktree/perf-base .worktree/perf-target`；`git status` 确认仓内无遗留临时基准文件。
+**收尾**：原始输出、基准文件、脚本存 `<TEMP>/gf2-bench/`；`git worktree remove --force .worktree/perf-base && git worktree remove --force .worktree/perf-target`；`git status` 确认仓内无遗留临时基准文件。
