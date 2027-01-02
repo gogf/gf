@@ -225,7 +225,8 @@ func Test_MSSQL_Insert_ToSQL(t *testing.T) {
 		t.AssertNil(err)
 		t.Assert(id, 0)
 		t.Assert(insertUnquote(sqlStr), fmt.Sprintf(
-			"INSERT INTO %s(NAME) OUTPUT INSERTED.ID VALUES('a')", identityTable,
+			"DECLARE @__gf_inserted TABLE (seq BIGINT IDENTITY(1,1), id BIGINT); INSERT INTO %s(NAME) OUTPUT INSERTED.ID INTO @__gf_inserted (id) VALUES('a'); SELECT id FROM @__gf_inserted ORDER BY seq",
+			identityTable,
 		))
 
 		count, err := db.Model(identityTable).Count()
@@ -275,7 +276,8 @@ func Test_MSSQL_Insert_CatchSQL(t *testing.T) {
 		t.Assert(id, 1)
 		t.AssertGT(len(sqlArray), 0)
 		t.Assert(insertUnquote(sqlArray[len(sqlArray)-1]), fmt.Sprintf(
-			"INSERT INTO %s(NAME) OUTPUT INSERTED.ID VALUES('a')", table,
+			"DECLARE @__gf_inserted TABLE (seq BIGINT IDENTITY(1,1), id BIGINT); INSERT INTO %s(NAME) OUTPUT INSERTED.ID INTO @__gf_inserted (id) VALUES('a'); SELECT id FROM @__gf_inserted ORDER BY seq",
+			table,
 		))
 
 		value, err := db.Model(table).Where("id", 1).Value("name")
@@ -291,15 +293,84 @@ func Test_MSSQL_Insert_CatchSQL(t *testing.T) {
 		t.AssertNil(err)
 		t.AssertGE(len(sqlArray), 2)
 		t.Assert(insertUnquote(sqlArray[len(sqlArray)-2]), fmt.Sprintf(
-			"INSERT INTO %s(NAME) OUTPUT INSERTED.ID VALUES('b')", table,
+			"DECLARE @__gf_inserted TABLE (seq BIGINT IDENTITY(1,1), id BIGINT); INSERT INTO %s(NAME) OUTPUT INSERTED.ID INTO @__gf_inserted (id) VALUES('b'); SELECT id FROM @__gf_inserted ORDER BY seq",
+			table,
 		))
 		t.Assert(insertUnquote(sqlArray[len(sqlArray)-1]), fmt.Sprintf(
-			"INSERT INTO %s(NAME) OUTPUT INSERTED.ID VALUES('c')", table,
+			"DECLARE @__gf_inserted TABLE (seq BIGINT IDENTITY(1,1), id BIGINT); INSERT INTO %s(NAME) OUTPUT INSERTED.ID INTO @__gf_inserted (id) VALUES('c'); SELECT id FROM @__gf_inserted ORDER BY seq",
+			table,
 		))
 
 		count, err := db.Model(table).Count()
 		t.AssertNil(err)
 		t.Assert(count, 3)
+	})
+}
+
+// Test_MSSQL_Insert_IdentityTrigger tests inserting into a table that has both an IDENTITY column
+// and an enabled AFTER INSERT trigger, ensuring OUTPUT ... INTO avoids SQL Server Error 334.
+func Test_MSSQL_Insert_IdentityTrigger(t *testing.T) {
+	table := insertCreateIdentityTable()
+	defer dropTable(table)
+
+	triggerName := fmt.Sprintf("tr_%s_i", table)
+	_, err := db.Exec(ctx, fmt.Sprintf(`
+		CREATE TRIGGER %s ON %s
+		AFTER INSERT
+		AS
+		BEGIN
+			SET NOCOUNT ON;
+			UPDATE t
+			SET t.NAME = t.NAME + '_triggered'
+			FROM %s t
+			INNER JOIN inserted i ON t.ID = i.ID;
+		END
+	`, triggerName, table, table))
+	gtest.AssertNil(err)
+
+	gtest.C(t, func(t *gtest.T) {
+		id, err := db.Model(table).Ctx(ctx).Data(g.Map{"name": "a"}).InsertAndGetId()
+		t.AssertNil(err)
+		t.Assert(id, 1)
+
+		res, err := db.Model(table).Ctx(ctx).Data(g.List{{"name": "b"}, {"name": "c"}}).Insert()
+		t.AssertNil(err)
+		affected, err := res.RowsAffected()
+		t.AssertNil(err)
+		t.Assert(affected, 2)
+		firstBatchId, err := res.LastInsertId()
+		t.AssertNil(err)
+		t.Assert(firstBatchId, 2)
+
+		names, err := db.Model(table).OrderAsc("id").Array("name")
+		t.AssertNil(err)
+		t.Assert(names, g.Slice{"a_triggered", "b_triggered", "c_triggered"})
+	})
+}
+
+// Test_MSSQL_Insert_DescendingIdentity checks the capture order and skips trigger result sets.
+func Test_MSSQL_Insert_DescendingIdentity(t *testing.T) {
+	table := insertTableName("insert_descending")
+	insertExec(fmt.Sprintf(
+		`CREATE TABLE [%s] (ID int IDENTITY(10,-1) PRIMARY KEY, NAME varchar(45))`, table,
+	))
+	defer dropTable(table)
+	insertExec(fmt.Sprintf(
+		`CREATE TRIGGER tr_%s ON [%s] AFTER INSERT AS BEGIN SET NOCOUNT ON; SELECT 42; SELECT ID, NAME FROM inserted; END`,
+		table, table,
+	))
+	gtest.C(t, func(t *gtest.T) {
+		result, err := db.Model(table).Data(g.List{{"name": "a"}, {"name": "b"}}).Insert()
+		t.AssertNil(err)
+		affected, err := result.RowsAffected()
+		t.AssertNil(err)
+		t.Assert(affected, 2)
+		id, err := result.LastInsertId()
+		t.AssertNil(err)
+		t.Assert(id, 10)
+		stored, err := db.Model(table).Where("name", "a").Value("id")
+		t.AssertNil(err)
+		t.Assert(stored.Int64(), id)
 	})
 }
 
