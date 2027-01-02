@@ -105,8 +105,7 @@ func (r Result) Array(field ...string) Array {
 func (r Result) MapKeyValue(key string) map[string]Value {
 	var (
 		s              string
-		m              = make(map[string]Value)
-		tempMap        = make(map[string][]any)
+		tempMap        = make(map[string][]any, len(r))
 		hasMultiValues bool
 	)
 	for _, item := range r {
@@ -118,6 +117,7 @@ func (r Result) MapKeyValue(key string) map[string]Value {
 			}
 		}
 	}
+	m := make(map[string]Value, len(tempMap))
 	for k, v := range tempMap {
 		if hasMultiValues {
 			m[k] = gvar.New(v)
@@ -130,7 +130,7 @@ func (r Result) MapKeyValue(key string) map[string]Value {
 
 // MapKeyStr converts `r` to a map[string]Map of which key is specified by `key`.
 func (r Result) MapKeyStr(key string) map[string]Map {
-	m := make(map[string]Map)
+	m := make(map[string]Map, len(r))
 	for _, item := range r {
 		if v, ok := item[key]; ok {
 			m[v.String()] = item.Map()
@@ -141,7 +141,7 @@ func (r Result) MapKeyStr(key string) map[string]Map {
 
 // MapKeyInt converts `r` to a map[int]Map of which key is specified by `key`.
 func (r Result) MapKeyInt(key string) map[int]Map {
-	m := make(map[int]Map)
+	m := make(map[int]Map, len(r))
 	for _, item := range r {
 		if v, ok := item[key]; ok {
 			m[v.Int()] = item.Map()
@@ -152,7 +152,7 @@ func (r Result) MapKeyInt(key string) map[int]Map {
 
 // MapKeyUint converts `r` to a map[uint]Map of which key is specified by `key`.
 func (r Result) MapKeyUint(key string) map[uint]Map {
-	m := make(map[uint]Map)
+	m := make(map[uint]Map, len(r))
 	for _, item := range r {
 		if v, ok := item[key]; ok {
 			m[v.Uint()] = item.Map()
@@ -163,7 +163,7 @@ func (r Result) MapKeyUint(key string) map[uint]Map {
 
 // RecordKeyStr converts `r` to a map[string]Record of which key is specified by `key`.
 func (r Result) RecordKeyStr(key string) map[string]Record {
-	m := make(map[string]Record)
+	m := make(map[string]Record, len(r))
 	for _, item := range r {
 		if v, ok := item[key]; ok {
 			m[v.String()] = item
@@ -174,7 +174,7 @@ func (r Result) RecordKeyStr(key string) map[string]Record {
 
 // RecordKeyInt converts `r` to a map[int]Record of which key is specified by `key`.
 func (r Result) RecordKeyInt(key string) map[int]Record {
-	m := make(map[int]Record)
+	m := make(map[int]Record, len(r))
 	for _, item := range r {
 		if v, ok := item[key]; ok {
 			m[v.Int()] = item
@@ -185,7 +185,7 @@ func (r Result) RecordKeyInt(key string) map[int]Record {
 
 // RecordKeyUint converts `r` to a map[uint]Record of which key is specified by `key`.
 func (r Result) RecordKeyUint(key string) map[uint]Record {
-	m := make(map[uint]Record)
+	m := make(map[uint]Record, len(r))
 	for _, item := range r {
 		if v, ok := item[key]; ok {
 			m[v.Uint()] = item

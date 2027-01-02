@@ -29,7 +29,7 @@ func (r Record) Xml(rootTag ...string) string {
 
 // Map converts `r` to map[string]any.
 func (r Record) Map() Map {
-	m := make(map[string]any)
+	m := make(map[string]any, len(r))
 	for k, v := range r {
 		m[k] = v.Val()
 	}

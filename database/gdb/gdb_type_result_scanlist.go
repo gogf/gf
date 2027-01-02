@@ -388,8 +388,9 @@ func doScanList(in doScanListInput) (err error) {
 			if len(relationDataMap) > 0 {
 				relationFromAttrField = relationFromAttrValue.FieldByName(relationBindToFieldName)
 				if relationFromAttrField.IsValid() {
-					results := make(Result, 0)
-					for _, v := range relationDataMap[gconv.String(relationFromAttrField.Interface())].Slice() {
+					relationData := relationDataMap[gconv.String(relationFromAttrField.Interface())].Slice()
+					results := make(Result, 0, len(relationData))
+					for _, v := range relationData {
 						results = append(results, v.(Record))
 					}
 					if err = results.Structs(bindToAttrValue.Addr()); err != nil {

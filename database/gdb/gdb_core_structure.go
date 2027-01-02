@@ -27,22 +27,25 @@ import (
 // GetFieldTypeStr retrieves and returns the field type string for certain field by name.
 func (c *Core) GetFieldTypeStr(ctx context.Context, fieldName, table, schema string) string {
 	field := c.GetFieldType(ctx, fieldName, table, schema)
-	if field != nil {
-		// Kinds of data type examples:
-		// year(4)
-		// datetime
-		// varchar(64)
-		// bigint(20)
-		// int(10) unsigned
-		typeName := gstr.StrTillEx(field.Type, "(") // int(10) unsigned -> int
-		if typeName != "" {
-			typeName = gstr.Trim(typeName)
-		} else {
-			typeName = field.Type
-		}
-		return typeName
+	if field == nil {
+		return ""
 	}
-	return ""
+	return getFieldTypeStrFromTableField(field)
+}
+
+// getFieldTypeStrFromTableField retrieves and returns the field type string from `field`.
+func getFieldTypeStrFromTableField(field *TableField) string {
+	// Kinds of data type examples:
+	// year(4)
+	// datetime
+	// varchar(64)
+	// bigint(20)
+	// int(10) unsigned
+	typeName := gstr.StrTillEx(field.Type, "(") // int(10) unsigned -> int
+	if typeName != "" {
+		return gstr.Trim(typeName)
+	}
+	return field.Type
 }
 
 // GetFieldType retrieves and returns the field type object for certain field by name.
@@ -56,12 +59,7 @@ func (c *Core) GetFieldType(ctx context.Context, fieldName, table, schema string
 		)
 		return nil
 	}
-	for tableFieldName, tableField := range fieldsMap {
-		if tableFieldName == fieldName {
-			return tableField
-		}
-	}
-	return nil
+	return fieldsMap[fieldName]
 }
 
 // ConvertDataForRecord is a very important function, which does converting for any data that
@@ -70,12 +68,32 @@ func (c *Core) GetFieldType(ctx context.Context, fieldName, table, schema string
 // The parameter `value` should be type of *map/map/*struct/struct.
 // It supports embedded struct definition for struct.
 func (c *Core) ConvertDataForRecord(ctx context.Context, value any, table string) (map[string]any, error) {
+	data := MapOrStructToMapDeep(value, true)
+	if len(data) == 0 {
+		return data, nil
+	}
 	var (
-		err  error
-		data = MapOrStructToMapDeep(value, true)
+		err    error
+		schema = c.GetSchema()
 	)
+	// The fields are looked up once for the whole record, rather than for every
+	// field of it.
+	fieldsMap, err := c.db.TableFields(ctx, c.tableNameForFields(table), schema)
+	if err != nil {
+		intlog.Errorf(
+			ctx,
+			`TableFields failed for table "%s", schema "%s": %+v`,
+			table, schema, err,
+		)
+		// A driver might return partial fields along with the error, which are discarded
+		// as the single field lookups do on failure.
+		fieldsMap = nil
+	}
 	for fieldName, fieldValue := range data {
-		var fieldType = c.GetFieldTypeStr(ctx, fieldName, table, c.GetSchema())
+		var fieldType string
+		if field := fieldsMap[fieldName]; field != nil {
+			fieldType = getFieldTypeStrFromTableField(field)
+		}
 		data[fieldName], err = c.db.ConvertValueForField(
 			ctx,
 			fieldType,
