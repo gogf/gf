@@ -178,29 +178,41 @@ func (s *Server) handleResponse(request *Request, sessionId string) {
 	request.Response.Flush()
 }
 
+// handleAfterRequestDone does the logging, closing and metrics jobs after the request is served.
+// ServeHTTP defers it, so it also recovers the panics of hook handlers and status handlers.
 func (s *Server) handleAfterRequestDone(request *Request) {
+	// It must recover even if the request already has an error. Otherwise, the panic goes up to
+	// http.Server, which closes the connection without any response.
+	exception := recover()
 	request.LeaveTime = gtime.Now()
 	// error log handling.
 	if request.error != nil {
 		s.handleErrorLog(request.error, request)
-	} else {
-		if exception := recover(); exception != nil {
-			request.Response.WriteStatus(http.StatusInternalServerError)
-			if v, ok := exception.(error); ok {
-				if code := gerror.Code(v); code != gcode.CodeNil {
-					s.handleErrorLog(v, request)
-				} else {
-					s.handleErrorLog(
-						gerror.WrapCodeSkip(gcode.CodeInternalPanic, 1, v, ""),
-						request,
-					)
-				}
+	}
+	if exception != nil {
+		// Record the error even after output, but keep the status already sent to the client.
+		if !request.Response.IsHeaderWrote() {
+			if request.Response.BufferLength() > 0 {
+				request.Response.WriteHeader(http.StatusInternalServerError)
+			} else {
+				request.Response.WriteStatus(http.StatusInternalServerError)
+			}
+			request.Response.Flush()
+		}
+		if v, ok := exception.(error); ok {
+			if code := gerror.Code(v); code != gcode.CodeNil {
+				s.handleErrorLog(v, request)
 			} else {
 				s.handleErrorLog(
-					gerror.NewCodeSkipf(gcode.CodeInternalPanic, 1, "%+v", exception),
+					gerror.WrapCodeSkip(gcode.CodeInternalPanic, 1, v, ""),
 					request,
 				)
 			}
+		} else {
+			s.handleErrorLog(
+				gerror.NewCodeSkipf(gcode.CodeInternalPanic, 1, "%+v", exception),
+				request,
+			)
 		}
 	}
 	// access log handling.
