@@ -445,6 +445,9 @@ type formatWhereHolderInput struct {
 	OmitEmpty bool
 	Schema    string
 	Table     string // Table is used for fields mapping and filtering internally.
+	// TableKnown is true if Table is the table that the prefix refers to, like an alias or a
+	// qualified name resolved by the builder, so it is not looked up by the prefix again.
+	TableKnown bool
 }
 
 func isKeyValueCanBeOmitEmpty(omitEmpty bool, whereType string, key, value any) bool {
@@ -539,8 +542,9 @@ func formatWhereHolder(ctx context.Context, db DB, in formatWhereHolderInput) (n
 			structField reflect.StructField
 			data        = MapOrStructToMapDeep(in.Where, true)
 		)
-		// If `Prefix` is given, it checks and retrieves the table name.
-		if in.Prefix != "" {
+		// If `Prefix` is given, it checks and retrieves the table name, unless the builder has
+		// already resolved the table of the prefix from the table references of the model.
+		if in.Prefix != "" && !in.TableKnown {
 			hasTable, _ := db.GetCore().HasTable(in.Prefix)
 			if hasTable {
 				in.Table = in.Prefix
