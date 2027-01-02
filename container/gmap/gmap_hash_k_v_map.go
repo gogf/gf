@@ -654,7 +654,12 @@ func (m *KVMap[K, V]) DeepCopy() any {
 	defer m.mu.RUnlock()
 	data := make(map[K]V, len(m.data))
 	for k, v := range m.data {
-		data[k] = deepcopy.Copy(v).(V)
+		// The copy of a nil value is an untyped nil, which leaves the zero value of V here.
+		var value V
+		if copied := deepcopy.Copy(v); copied != nil {
+			value = copied.(V)
+		}
+		data[k] = value
 	}
 	return NewKVMapFrom(data, m.mu.IsSafe())
 }
