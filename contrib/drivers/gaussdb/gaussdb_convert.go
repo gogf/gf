@@ -8,6 +8,7 @@ package gaussdb
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"reflect"
 	"strings"
@@ -38,15 +39,78 @@ func (d *Driver) ConvertValueForField(ctx context.Context, fieldType string, fie
 		}
 		// For gaussdb, json or jsonb require '[]'
 		if !gstr.Contains(fieldType, "json") {
-			fieldValue = gstr.ReplaceByMap(gconv.String(fieldValue),
-				map[string]string{
-					"[": "{",
-					"]": "}",
-				},
-			)
+			fieldValue = formatSliceValue(fieldType, fieldValue)
 		}
 	}
 	return d.Core.ConvertValueForField(ctx, fieldType, fieldValue)
+}
+
+// arrayElementReplacer escapes the characters that are special in a quoted array element.
+var arrayElementReplacer = strings.NewReplacer(`\`, `\\`, `"`, `\"`)
+
+// formatSliceValue formats the slice `value` for a field of the non-json type `fieldType`.
+//
+// Bytes are text already, for example the result of json.Marshal written to a text field, so
+// they are kept as they are. The exception is a JSON array in bytes for an array field, whose
+// type name starts with "_": like any other slice, it is formatted as an array literal.
+func formatSliceValue(fieldType string, value any) string {
+	if reflect.TypeOf(value).Elem().Kind() == reflect.Uint8 {
+		// Read named byte slices directly. JSON marshaling may compact or base64-encode them.
+		content := string(reflect.ValueOf(value).Bytes())
+		// The bytes of a type like net.IP are not text, its String method gives the text.
+		if stringer, ok := value.(fmt.Stringer); ok {
+			content = stringer.String()
+		}
+		if strings.HasPrefix(fieldType, "_") && strings.HasPrefix(strings.TrimSpace(content), "[") {
+			return formatArrayLiteral(content)
+		}
+		return content
+	}
+	return formatArrayLiteral(gconv.String(value))
+}
+
+// formatArrayLiteral converts the JSON array `content` to an array literal, for example
+// `["a","b[1]"]` to `{"a","b[1]"}`. Only the brackets outside of strings are replaced.
+func formatArrayLiteral(content string) string {
+	var builder strings.Builder
+	builder.Grow(len(content))
+	for i := 0; i < len(content); i++ {
+		switch char := content[i]; char {
+		case '[':
+			builder.WriteByte('{')
+		case ']':
+			builder.WriteByte('}')
+		case '"':
+			end := i + 1
+			for end < len(content) && content[end] != '"' {
+				if content[end] == '\\' {
+					end++
+				}
+				end++
+			}
+			end = min(end+1, len(content))
+			builder.WriteString(formatArrayElement(content[i:end]))
+			i = end - 1
+		default:
+			builder.WriteByte(char)
+		}
+	}
+	return builder.String()
+}
+
+// formatArrayElement converts the quoted JSON string `element` to a quoted array element.
+// A backslash in an array literal only quotes the next character, it has no escape sequences
+// like `\n` or `\u003c`, so these are decoded first. It returns `element` unchanged if there is
+// nothing to decode or if it is not a valid JSON string.
+func formatArrayElement(element string) string {
+	if !strings.Contains(element, `\`) {
+		return element
+	}
+	var text string
+	if err := json.Unmarshal([]byte(element), &text); err != nil {
+		return element
+	}
+	return `"` + arrayElementReplacer.Replace(text) + `"`
 }
 
 // CheckLocalTypeForField checks and returns corresponding local golang type for given db type.

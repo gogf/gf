@@ -8,12 +8,15 @@ package gaussdb_test
 
 import (
 	"context"
+	"encoding/json"
+	"net"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/gogf/gf/v2/database/gdb"
+	"github.com/gogf/gf/v2/frame/g"
 	"github.com/gogf/gf/v2/test/gtest"
 
 	"github.com/gogf/gf/contrib/drivers/gaussdb/v2"
@@ -445,6 +448,52 @@ func Test_ConvertValueForLocal(t *testing.T) {
 		t.Assert(ok, true)
 		t.Assert(len(resultBytes), len(input))
 		t.Assert(resultBytes, input)
+	})
+}
+
+// Test_ConvertValueForField_Slice tests that only the structure of a slice is converted for an
+// array field, and that its strings, and bytes written to a text field, keep their content.
+func Test_ConvertValueForField_Slice(t *testing.T) {
+	type payload []byte
+	var (
+		ctx    = context.Background()
+		driver = gaussdb.Driver{}
+	)
+
+	gtest.C(t, func(t *gtest.T) {
+		for _, item := range []struct {
+			fieldType string
+			value     any
+			expect    string
+		}{
+			{"_text", []string{}, `{}`},
+			{"_text", []string{"a[1]", "{x}", ""}, `{"a[1]","{x}",""}`},
+			{"_text", []string{"a<b & c>d", "Привет, мир"}, `{"a<b & c>d","Привет, мир"}`},
+			{"_text", []string{"a\nb\tc"}, "{\"a\nb\tc\"}"},
+			{"_text", []string{`C:\new "[x]"`}, `{"C:\\new \"[x]\""}`},
+			{"_text", [][]string{{"a[", "b"}, {"c", "]d"}}, `{{"a[","b"},{"c","]d"}}`},
+			{"_text", g.Slice{"a[1]", 1, nil, true}, `{"a[1]",1,null,true}`},
+			{"_int4", []int{1, 2, 3}, `{1,2,3}`},
+			// Bytes for an array field: a JSON array, an array literal, and an invalid JSON string.
+			{"_text", []byte(` ["a[1]","b\u003cc"]`), ` {"a[1]","b<c"}`},
+			{"_text", []byte(`{"a[1]","b"}`), `{"a[1]","b"}`},
+			{"_text", []byte(`["a\'b"]`), `{"a\'b"}`},
+			{"_text", []byte(`["a\`), `{"a\`},
+			// Bytes for other fields.
+			{"text", []byte(`{"a":["b\u003cc"]}`), `{"a":["b\u003cc"]}`},
+			{"varchar", json.RawMessage(`[1,2]`), `[1,2]`},
+			{"text", []byte(`[ 1, 2 ]`), `[ 1, 2 ]`},
+			{"text", json.RawMessage(`[ 1, 2 ]`), `[ 1, 2 ]`},
+			{"text", payload(`[ 1, 2 ]`), `[ 1, 2 ]`},
+			{"_int4", json.RawMessage(`[ 1, 2 ]`), `{ 1, 2 }`},
+			// Bytes with their own text.
+			{"inet", net.ParseIP("192.168.1.10"), `192.168.1.10`},
+			{"text", net.ParseIP("::1"), `::1`},
+		} {
+			result, err := driver.ConvertValueForField(ctx, item.fieldType, item.value)
+			t.AssertNil(err)
+			t.Assert(result, item.expect)
+		}
 	})
 }
 

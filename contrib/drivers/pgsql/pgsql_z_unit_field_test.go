@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/gogf/gf/v2/frame/g"
+	"github.com/gogf/gf/v2/os/gtime"
 	"github.com/gogf/gf/v2/test/gtest"
 )
 
@@ -950,5 +951,58 @@ func Test_Field_UUID_Query(t *testing.T) {
 		t.Assert(len(all), 2)
 		t.Assert(all[0]["id"].Int(), 3)
 		t.Assert(all[1]["id"].Int(), 4)
+	})
+}
+
+// Test_Field_Slice_Write tests that texts in a slice and bytes for a text field are stored unchanged.
+func Test_Field_Slice_Write(t *testing.T) {
+	table := fmt.Sprintf(`%s_%d`, TablePrefix+"slice_write", gtime.TimestampNano())
+	if _, err := db.Exec(ctx, fmt.Sprintf(`
+		CREATE TABLE %s (
+			id      bigserial PRIMARY KEY,
+			tags    text[],
+			content text
+		);`, table,
+	)); err != nil {
+		gtest.Fatal(err)
+	}
+	defer dropTable(table)
+
+	type Item struct {
+		Tags    []string
+		Content []byte
+	}
+
+	gtest.C(t, func(t *gtest.T) {
+		var (
+			item   Item
+			insert = Item{
+				Tags:    []string{"a[1]", "{b}", "c<d", "e\nf", `g\h "i"`, "Привет"},
+				Content: []byte(`{"list":["a[1]","b"]}`),
+			}
+			update = Item{
+				Tags:    []string{"[x]", "y&z"},
+				Content: []byte(`[1,2]`),
+			}
+		)
+		_, err := db.Model(table).Data(insert).Insert()
+		t.AssertNil(err)
+		err = db.Model(table).Where("id", 1).Scan(&item)
+		t.AssertNil(err)
+		t.Assert(item.Tags, insert.Tags)
+		t.Assert(string(item.Content), string(insert.Content))
+
+		// The stored elements, not only the ones converted back.
+		value, err := db.GetValue(ctx, fmt.Sprintf(`SELECT tags[1] FROM %s`, table))
+		t.AssertNil(err)
+		t.Assert(value, "a[1]")
+
+		_, err = db.Model(table).Data(update).Where("id", 1).Update()
+		t.AssertNil(err)
+		item = Item{}
+		err = db.Model(table).Where("id", 1).Scan(&item)
+		t.AssertNil(err)
+		t.Assert(item.Tags, update.Tags)
+		t.Assert(string(item.Content), string(update.Content))
 	})
 }
