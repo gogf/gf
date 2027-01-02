@@ -4,17 +4,18 @@
 // If a copy of the MIT was not distributed with this file,
 // You can obtain one at https://github.com/gogf/gf.
 
+// Package utils provides source formatting and module path utilities for the gf CLI.
 package utils
 
 import (
 	"context"
 	"fmt"
 
+	"golang.org/x/mod/modfile"
 	"golang.org/x/tools/imports"
 
 	"github.com/gogf/gf/v2/os/gfile"
 	"github.com/gogf/gf/v2/os/gproc"
-	"github.com/gogf/gf/v2/text/gregex"
 	"github.com/gogf/gf/v2/text/gstr"
 
 	"github.com/gogf/gf/cmd/gf/v2/internal/consts"
@@ -92,14 +93,20 @@ func GetImportPath(dirPath string) string {
 	// If `filePath` does not exist, create it firstly to find the import path.
 	var realPath = gfile.RealPath(dirPath)
 	if realPath == "" {
-		_ = gfile.Mkdir(dirPath)
+		if err := gfile.Mkdir(dirPath); err != nil {
+			return ""
+		}
 		realPath = gfile.RealPath(dirPath)
+		if realPath == "" {
+			return ""
+		}
 	}
 
 	var (
-		newDir     = gfile.Dir(realPath)
+		// The requested directory can itself be a nested module root.
+		newDir     = realPath
 		oldDir     string
-		suffix     = gfile.Basename(dirPath)
+		suffix     string
 		goModName  = "go.mod"
 		goModPath  string
 		importPath string
@@ -107,8 +114,12 @@ func GetImportPath(dirPath string) string {
 	for {
 		goModPath = gfile.Join(newDir, goModName)
 		if gfile.Exists(goModPath) {
-			match, _ := gregex.MatchString(`^module\s+(.+)\s*`, gfile.GetContents(goModPath))
-			importPath = gstr.Trim(match[1]) + "/" + suffix
+			// Parse the directive instead of assuming it starts on the first line.
+			var modulePath = modfile.ModulePath([]byte(gfile.GetContents(goModPath)))
+			if modulePath == "" {
+				return ""
+			}
+			importPath = modulePath + "/" + suffix
 			importPath = gstr.Replace(importPath, `\`, `/`)
 			importPath = gstr.TrimRight(importPath, `/`)
 			return importPath
