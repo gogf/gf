@@ -27,6 +27,12 @@ type Config map[string]ConfigGroup
 type ConfigGroup []ConfigNode
 
 // ConfigNode is configuration for one node.
+//
+// Supply unescaped connection fields such as Host, User, Pass and Name.
+// Each driver determines which values its connection syntax can represent.
+//
+// GoFrame parses Link and may apply query options to the node.
+// The syntax and handling of Extra depend on the driver.
 type ConfigNode struct {
 	// Host specifies the server address, can be either IP address or domain name
 	// Example: "127.0.0.1", "localhost"
@@ -49,11 +55,13 @@ type ConfigNode struct {
 	// Example: mysql, mariadb, sqlite, mssql, pgsql, oracle, clickhouse, dm.
 	Type string `json:"type"`
 
-	// Link provides custom connection string that combines all configuration in one string
+	// Link provides custom connection string that combines all configuration in one string.
+	// GoFrame parses Link and may apply query options to the node.
 	// Optional field
 	Link string `json:"link"`
 
-	// Extra provides additional configuration options for third-party database drivers
+	// Extra provides additional configuration options for third-party database drivers.
+	// The syntax and handling of Extra depend on the driver.
 	// Optional field
 	Extra string `json:"extra"`
 
