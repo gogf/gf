@@ -759,7 +759,10 @@ func (m *Model) doGetAllBySql(
 func (m *Model) getFormattedSqlAndArgs(
 	ctx context.Context, selectType SelectType, limit1 bool,
 ) (sqlWithHolder string, holderArgs []any) {
-	tableExpression := m.getPartitionedTableExpression()
+	// Compute the soft delete condition and the table expression once: the soft delete conditions
+	// of LEFT JOIN tables are moved into their ON clauses, then the partition clause is applied.
+	softDeletingCondition, tableExpression := m.softTimeMaintainer().GetDeleteConditionForSelect(ctx)
+	tableExpression = m.getPartitionedTableExpression(tableExpression)
 	switch selectType {
 	case SelectTypeCount:
 		queryFields := "COUNT(1)"
@@ -770,14 +773,14 @@ func (m *Model) getFormattedSqlAndArgs(
 		}
 		// Raw SQL Model.
 		if m.rawSql != "" {
-			conditionWhere, conditionExtra, conditionArgs := m.formatCondition(ctx, false, true)
+			conditionWhere, conditionExtra, conditionArgs := m.formatCondition(ctx, false, true, softDeletingCondition)
 			sqlWithHolder = fmt.Sprintf(
 				"SELECT %s FROM (%s%s) AS T",
 				queryFields, m.rawSql, conditionWhere+conditionExtra,
 			)
 			return sqlWithHolder, conditionArgs
 		}
-		conditionWhere, conditionExtra, conditionArgs := m.formatCondition(ctx, false, true)
+		conditionWhere, conditionExtra, conditionArgs := m.formatCondition(ctx, false, true, softDeletingCondition)
 		sqlWithHolder = fmt.Sprintf("SELECT %s FROM %s%s", queryFields, tableExpression, conditionWhere+conditionExtra)
 		if len(m.groupBy) > 0 {
 			sqlWithHolder = fmt.Sprintf("SELECT COUNT(1) FROM (%s) count_alias", sqlWithHolder)
@@ -785,7 +788,7 @@ func (m *Model) getFormattedSqlAndArgs(
 		return sqlWithHolder, conditionArgs
 
 	default:
-		conditionWhere, conditionExtra, conditionArgs := m.formatCondition(ctx, limit1, false)
+		conditionWhere, conditionExtra, conditionArgs := m.formatCondition(ctx, limit1, false, softDeletingCondition)
 		// Raw SQL Model, especially for UNION/UNION ALL featured SQL.
 		if m.rawSql != "" {
 			sqlWithHolder = fmt.Sprintf(
@@ -805,28 +808,28 @@ func (m *Model) getFormattedSqlAndArgs(
 	}
 }
 
-// getPartitionedTableExpression returns the table expression of the model with the
+// getPartitionedTableExpression returns the table expression `tables` of the model with the
 // partition clause of its driver inserted after the first table name, keeping a
 // following alias or JOIN valid: "`user` PARTITION (p0) AS u LEFT JOIN ...".
 // It returns the table expression unchanged if no partition is set, or if the driver
 // has no syntax for selecting partitions.
-func (m *Model) getPartitionedTableExpression() string {
-	if len(m.partition) == 0 || m.tables == "" {
-		return m.tables
+func (m *Model) getPartitionedTableExpression(tables string) string {
+	if len(m.partition) == 0 || tables == "" {
+		return tables
 	}
 	clause := m.db.FormatPartitionClause(m.partition)
 	if clause == "" {
-		return m.tables
+		return tables
 	}
 	// The clause goes right after the first table name, before its alias or a JOIN.
-	var index = len(m.tables)
-	if i := gstr.Pos(m.tables, " "); i != -1 && i < index {
+	var index = len(tables)
+	if i := gstr.Pos(tables, " "); i != -1 && i < index {
 		index = i
 	}
-	if i := gstr.Pos(m.tables, ","); i != -1 && i < index {
+	if i := gstr.Pos(tables, ","); i != -1 && i < index {
 		index = i
 	}
-	return m.tables[:index] + " " + clause + m.tables[index:]
+	return tables[:index] + " " + clause + tables[index:]
 }
 
 func (m *Model) getHolderAndArgsAsSubModel(ctx context.Context) (holder string, args []any) {
@@ -1005,8 +1008,10 @@ func (m *Model) unquoteIdentifier(s string) string {
 // Note that this function does not change any attribute value of the `m`.
 //
 // The parameter `limit1` specifies whether limits querying only one record if m.limit is not set.
+// The parameter `softDeletingCondition` is the soft delete condition to put in the WHERE clause,
+// which the caller computes as it differs between select and write statements.
 func (m *Model) formatCondition(
-	ctx context.Context, limit1 bool, isCountStatement bool,
+	ctx context.Context, limit1 bool, isCountStatement bool, softDeletingCondition string,
 ) (conditionWhere string, conditionExtra string, conditionArgs []any) {
 	var autoPrefix = m.getAutoPrefix()
 	// GROUP BY.
@@ -1015,7 +1020,6 @@ func (m *Model) formatCondition(
 	}
 	// WHERE
 	conditionWhere, conditionArgs = m.whereBuilder.Build()
-	softDeletingCondition := m.softTimeMaintainer().GetDeleteCondition(ctx)
 	if m.rawSql != "" && conditionWhere != "" {
 		if gstr.ContainsI(m.rawSql, sqlWhere) {
 			conditionWhere = sqlAnd + conditionWhere

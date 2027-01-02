@@ -7,6 +7,7 @@
 package sqlite_test
 
 import (
+	"context"
 	"fmt"
 	"testing"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/gogf/gf/v2/frame/g"
 	"github.com/gogf/gf/v2/os/gtime"
 	"github.com/gogf/gf/v2/test/gtest"
+	"github.com/gogf/gf/v2/text/gstr"
 )
 
 // CreateAt/UpdateAt/DeleteAt.
@@ -793,9 +795,183 @@ CREATE TABLE %s (
 		t.AssertNil(err)
 		t.Assert(one.IsEmpty(), true)
 
+		// The soft delete condition of the LEFT JOIN table goes into its ON clause, so the row
+		// of the main table is kept even if its joined row is soft deleted.
 		one, err = db.Model(table2, "t2").LeftJoin(table1, "t1", "t2.id=t1.id").Fields("t2.name").One()
 		t.AssertNil(err)
-		t.Assert(one.IsEmpty(), true)
+		t.Assert(one["name"], "name_2")
+	})
+}
+
+// Test_SoftDelete_LeftJoin asserts that the soft delete condition of a LEFT JOIN table is put
+// into its ON clause instead of the WHERE clause, so that the LEFT JOIN does not degrade into
+// an INNER JOIN when the joined table has no matching row or its matching row is soft deleted.
+// See https://github.com/gogf/gf/issues/4754.
+func Test_SoftDelete_LeftJoin(t *testing.T) {
+	table1 := "soft_delete_left_join_table1"
+	if _, err := db.Exec(ctx, fmt.Sprintf(`
+CREATE TABLE %s (
+  id        INTEGER NOT NULL,
+  name      VARCHAR(45) DEFAULT NULL,
+  delete_at DATETIME DEFAULT NULL,
+  PRIMARY KEY (id)
+);
+    `, table1)); err != nil {
+		gtest.Error(err)
+	}
+	defer dropTable(table1)
+
+	table2 := "soft_delete_left_join_table2"
+	if _, err := db.Exec(ctx, fmt.Sprintf(`
+CREATE TABLE %s (
+  id        INTEGER NOT NULL,
+  name      VARCHAR(45) DEFAULT NULL,
+  delete_at DATETIME DEFAULT NULL,
+  PRIMARY KEY (id)
+);
+    `, table2)); err != nil {
+		gtest.Error(err)
+	}
+	defer dropTable(table2)
+
+	gtest.C(t, func(t *gtest.T) {
+		for i := 1; i <= 3; i++ {
+			_, err := db.Model(table1).Data(g.Map{"id": i, "name": fmt.Sprintf("a%d", i)}).Insert()
+			t.AssertNil(err)
+		}
+		for i := 1; i <= 2; i++ {
+			_, err := db.Model(table2).Data(g.Map{"id": i, "name": fmt.Sprintf("b%d", i)}).Insert()
+			t.AssertNil(err)
+		}
+		// Soft delete the joined row matching the main row of id 2; the main row of id 3 has
+		// no matching joined row at all.
+		_, err := db.Model(table2).Where("id", 2).Delete()
+		t.AssertNil(err)
+	})
+
+	gtest.C(t, func(t *gtest.T) {
+		all, err := db.Model(table1, "t1").LeftJoin(table2, "t2", "t2.id=t1.id").
+			Fields("t1.id, t2.name as joined_name").Order("t1.id").All()
+		t.AssertNil(err)
+		t.Assert(len(all), 3)
+		t.Assert(all[0]["joined_name"], "b1")
+		t.Assert(all[1]["joined_name"].String(), "")
+		t.Assert(all[2]["joined_name"].String(), "")
+	})
+
+	gtest.C(t, func(t *gtest.T) {
+		// Reusing the same Model across Count and All must not duplicate the condition.
+		sqlArray, err := gdb.CatchSQL(ctx, func(ctx context.Context) error {
+			model := db.Ctx(ctx).Model(table1, "t1").LeftJoin(table2, "t2", "t2.id=t1.id").Fields("t1.id")
+			count, e := model.Count()
+			if e != nil {
+				return e
+			}
+			t.Assert(count, 3)
+			all, e := model.All()
+			if e != nil {
+				return e
+			}
+			t.Assert(len(all), 3)
+			all, e = model.All()
+			if e != nil {
+				return e
+			}
+			t.Assert(len(all), 3)
+			return nil
+		})
+		t.AssertNil(err)
+		t.Assert(len(sqlArray), 3)
+		t.Assert(sqlArray[1], sqlArray[2])
+		for _, sql := range sqlArray {
+			t.Assert(gstr.Contains(sql, "ON (`t2`.`delete_at` IS NULL) AND (t2.id=t1.id)"), true)
+			t.Assert(gstr.Count(sql, "`t2`.`delete_at` IS NULL"), 1)
+			t.Assert(gstr.Contains(sql, "WHERE `t1`.`delete_at` IS NULL"), true)
+		}
+	})
+
+	gtest.C(t, func(t *gtest.T) {
+		// INNER JOIN keeps filtering the rows of the main table by the joined table condition.
+		all, err := db.Model(table1, "t1").InnerJoin(table2, "t2", "t2.id=t1.id").Fields("t1.id").All()
+		t.AssertNil(err)
+		t.Assert(len(all), 1)
+		t.Assert(all[0]["id"], 1)
+	})
+
+	gtest.C(t, func(t *gtest.T) {
+		// Unscoped disables the soft delete condition of both tables.
+		all, err := db.Model(table1, "t1").LeftJoin(table2, "t2", "t2.id=t1.id").Unscoped().
+			Fields("t1.id, t2.name as joined_name").Order("t1.id").All()
+		t.AssertNil(err)
+		t.Assert(len(all), 3)
+		t.Assert(all[1]["joined_name"], "b2")
+	})
+
+	gtest.C(t, func(t *gtest.T) {
+		// The soft delete condition of the main table stays in the WHERE clause.
+		_, err := db.Model(table1).Where("id", 3).Delete()
+		t.AssertNil(err)
+		all, err := db.Model(table1, "t1").LeftJoin(table2, "t2", "t2.id=t1.id").Fields("t1.id").All()
+		t.AssertNil(err)
+		t.Assert(len(all), 2)
+	})
+}
+
+// Test_SoftDelete_LeftJoin_OrCondition asserts that a soft-deleted joined row matching the ON
+// condition only through its OR branch does not enter the LEFT JOIN result: the soft delete
+// condition must hold for the whole ON condition, not only its first AND operand.
+// See https://github.com/gogf/gf/issues/4754.
+func Test_SoftDelete_LeftJoin_OrCondition(t *testing.T) {
+	table1 := "soft_delete_left_join_or_table1"
+	if _, err := db.Exec(ctx, fmt.Sprintf(`
+CREATE TABLE %s (
+  id        INTEGER NOT NULL,
+  name      VARCHAR(45) DEFAULT NULL,
+  delete_at DATETIME DEFAULT NULL,
+  PRIMARY KEY (id)
+);
+    `, table1)); err != nil {
+		gtest.Error(err)
+	}
+	defer dropTable(table1)
+
+	table2 := "soft_delete_left_join_or_table2"
+	if _, err := db.Exec(ctx, fmt.Sprintf(`
+CREATE TABLE %s (
+  id        INTEGER NOT NULL,
+  parent_id INTEGER NOT NULL,
+  name      VARCHAR(45) DEFAULT NULL,
+  delete_at DATETIME DEFAULT NULL,
+  PRIMARY KEY (id)
+);
+    `, table2)); err != nil {
+		gtest.Error(err)
+	}
+	defer dropTable(table2)
+
+	gtest.C(t, func(t *gtest.T) {
+		for i := 1; i <= 2; i++ {
+			_, err := db.Model(table1).Data(g.Map{"id": i, "name": fmt.Sprintf("a%d", i)}).Insert()
+			t.AssertNil(err)
+		}
+		// Neither joined row matches the "t2.id=t1.id" branch; both match only through the
+		// "t2.parent_id=t1.id" OR branch.
+		_, err := db.Model(table2).Data(g.Map{"id": 10, "parent_id": 2, "name": "live"}).Insert()
+		t.AssertNil(err)
+		_, err = db.Model(table2).Data(g.Map{"id": 11, "parent_id": 1, "name": "deleted"}).Insert()
+		t.AssertNil(err)
+		_, err = db.Model(table2).Where("id", 11).Delete()
+		t.AssertNil(err)
+	})
+
+	gtest.C(t, func(t *gtest.T) {
+		all, err := db.Model(table1, "t1").LeftJoin(table2, "t2", "t2.id=t1.id OR t2.parent_id=t1.id").
+			Fields("t1.id, t2.name as joined_name").Order("t1.id").All()
+		t.AssertNil(err)
+		t.Assert(len(all), 2)
+		// The soft-deleted row must not join through the OR branch.
+		t.Assert(all[0]["joined_name"].IsNil(), true)
+		t.Assert(all[1]["joined_name"], "live")
 	})
 }
 
