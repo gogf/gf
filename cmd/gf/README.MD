@@ -68,6 +68,7 @@ The `gf` commands are grouped into three categories: project and runtime, code g
 | `gf gen pb` | Parse `proto` files and generate protobuf code |
 | `gf gen pbentity` | Generate `entity` message files in protobuf3 format |
 | `gf gen enums` | Parse Go files in the project and generate enum definition files |
+| `gf gen tpl` | Generate go files from database tables and templates; `gf gen tpl init` writes the builtin templates to `hack/template` for customization |
 
 ### 2.3 Environment and helpers
 
