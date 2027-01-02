@@ -1,0 +1,125 @@
+// Concurrency benchmark for the request path: RunParallel over full ServeHTTP,
+// reusing the request payloads, handlers and server setup from
+// zz_alloc_investigate_test.go.
+package ghttp
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+// parallelServe issues one request; failures use b.Errorf because testing
+// forbids b.Fatal from RunParallel worker goroutines.
+func parallelServe(b *testing.B, s *Server, method, path, contentType, body string) {
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
+	rec := httptest.NewRecorder()
+	s.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		b.Errorf("%s %s: unexpected status %d", method, path, rec.Code)
+	}
+}
+
+func BenchmarkParallel_RequestBuildOnly(b *testing.B) {
+	b.ReportAllocs()
+	b.ResetTimer()
+	b.RunParallel(func(pb *testing.PB) {
+		for pb.Next() {
+			req := httptest.NewRequest(http.MethodPost, "/bench", strings.NewReader(allocBigJSONBody))
+			req.Header.Set("Content-Type", "application/json")
+			_ = httptest.NewRecorder()
+		}
+	})
+}
+
+func BenchmarkParallel_AllocBig_JSONPost(b *testing.B) {
+	s := newAllocBigServer(allocBigHandler)
+	b.ReportAllocs()
+	b.ResetTimer()
+	b.RunParallel(func(pb *testing.PB) {
+		for pb.Next() {
+			parallelServe(b, s, http.MethodPost, "/bench", "application/json", allocBigJSONBody)
+		}
+	})
+}
+
+func BenchmarkParallel_AllocBig_JSONPost_NoTag(b *testing.B) {
+	s := newAllocBigServer(allocBigHandlerNoTag)
+	b.ReportAllocs()
+	b.ResetTimer()
+	b.RunParallel(func(pb *testing.PB) {
+		for pb.Next() {
+			parallelServe(b, s, http.MethodPost, "/bench", "application/json", allocBigJSONBody)
+		}
+	})
+}
+
+func BenchmarkParallel_AllocBig_QueryGet(b *testing.B) {
+	s := newAllocBigQueryServer(allocBigHandler)
+	b.ReportAllocs()
+	b.ResetTimer()
+	b.RunParallel(func(pb *testing.PB) {
+		for pb.Next() {
+			parallelServe(b, s, http.MethodGet, allocBigQuery, "", "")
+		}
+	})
+}
+
+func BenchmarkParallel_AllocBig_QueryGet_Repeated(b *testing.B) {
+	s := newAllocBigQueryServer(allocBigHandler)
+	b.ReportAllocs()
+	b.ResetTimer()
+	b.RunParallel(func(pb *testing.PB) {
+		for pb.Next() {
+			parallelServe(b, s, http.MethodGet, allocBigQueryRepeated, "", "")
+		}
+	})
+}
+
+func BenchmarkParallel_AllocBig_FormPost(b *testing.B) {
+	s := newAllocBigServer(allocBigHandler)
+	b.ReportAllocs()
+	b.ResetTimer()
+	b.RunParallel(func(pb *testing.PB) {
+		for pb.Next() {
+			parallelServe(b, s, http.MethodPost, "/bench", "application/x-www-form-urlencoded", allocBigFormBody)
+		}
+	})
+}
+
+func BenchmarkParallel_Small_JSONPost(b *testing.B) {
+	s := newAllocBigServer(cmpSmallHandler)
+	b.ReportAllocs()
+	b.ResetTimer()
+	b.RunParallel(func(pb *testing.PB) {
+		for pb.Next() {
+			parallelServe(b, s, http.MethodPost, "/bench", "application/json", cmpSmallJSONBody)
+		}
+	})
+}
+
+func BenchmarkParallel_Small_JSONPost_NoTag(b *testing.B) {
+	s := newAllocBigServer(cmpSmallHandlerNoTag)
+	b.ReportAllocs()
+	b.ResetTimer()
+	b.RunParallel(func(pb *testing.PB) {
+		for pb.Next() {
+			parallelServe(b, s, http.MethodPost, "/bench", "application/json", cmpSmallJSONBody)
+		}
+	})
+}
+
+func BenchmarkParallel_Small_QueryGet(b *testing.B) {
+	s := newAllocBigQueryServer(cmpSmallHandler)
+	b.ReportAllocs()
+	b.ResetTimer()
+	b.RunParallel(func(pb *testing.PB) {
+		for pb.Next() {
+			parallelServe(b, s, http.MethodGet, cmpSmallQuery, "", "")
+		}
+	})
+}
