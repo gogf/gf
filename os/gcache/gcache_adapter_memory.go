@@ -469,8 +469,6 @@ func (c *AdapterMemory) syncEventAndClearExpired(ctx context.Context) {
 			// Iterating the set to delete all keys in it.
 			for key := range expireSet.Iterator {
 				c.deleteExpiredKey(key)
-				// remove auto expired key for lru.
-				c.lru.Remove(key)
 			}
 			// Deleting the set after all of its keys are deleted.
 			c.expireSets.Delete(expireTime)
@@ -488,11 +486,19 @@ func (c *AdapterMemory) handleLruKey(ctx context.Context, keys ...any) {
 	}
 }
 
-// clearByKey deletes the key-value pair with given `key`.
-// The parameter `force` specifies whether doing this deleting forcibly.
+// deleteExpiredKey deletes the key-value pair with given `key` if it is expired.
+//
+// The `key` may have been written again since its expiration was synchronized. The item is kept
+// in that case, and its current expiration is synchronized again.
 func (c *AdapterMemory) deleteExpiredKey(key any) {
-	// Doubly check before really deleting it from cache.
-	c.data.Delete(key)
 	// Deleting its expiration time from `expireTimes`.
 	c.expireTimes.Delete(key)
+	// Doubly check before really deleting it from cache.
+	if item, kept := c.data.DeleteExpired(key, c.lru); kept {
+		// It is pushed to the front, as the events of later changes should take precedence over it.
+		c.eventList.PushFront(&adapterMemoryEvent{
+			k: key,
+			e: item.e,
+		})
+	}
 }
